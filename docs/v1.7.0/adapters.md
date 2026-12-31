@@ -10,6 +10,9 @@ application ── SDK ──► plung daemon ── local pipe ──► adapte
                        crypto, audit                                     policy, keyring
 ```
 
+Each application host runs its own daemon and adapter. All of them use the same database
+(§6).
+
 - The daemon starts the adapter itself, under the rules for helper programs in
   [v1.5.0](../v1.5.0/key-sources.md#3-helper-contract), but without the time limit. It is
   restarted if it ends.
@@ -32,6 +35,11 @@ people with rights on that server.
 This also applies to SQLite, but there the attacker needs the file. Here it is an ordinary
 `UPDATE`. The guide has to say so. Binding the primary key as well would prevent it, but
 would change the ciphertext format and is not part of this proposal.
+
+**Several hosts hold the master key** when several daemons run. Whoever takes over one of
+them can read everything, as before, but there are more of them to protect. A KMS or HSM
+([v1.5.0](../v1.5.0/README.md)) avoids copies of the key file. Access can then be withdrawn
+from a single host, which takes effect when its daemon next starts.
 
 ## 3. Names
 
@@ -67,12 +75,57 @@ With `users.email` as associated data for both, ciphertext could be moved betwee
 | --- | --- |
 | Sessions | A client connection uses one server connection for as long as a transaction is open; otherwise from a pool of limited size. |
 | Writes | The single-writer queue exists because of SQLite. The server orders its own writes, so writes run in parallel. Policy changes still run alone. |
-| Policy version | Every statement on a protected table checks the policy version inside its own transaction, as [v1.1.0](../v1.1.0/reencrypt.md#5-deterministic-columns) does for deterministic columns. |
+| Policy version | Checked at the start of every transaction, and fixed until its end (§6). |
 | Lost connection | Open transactions fail. Nothing is repeated automatically. |
 | **Lost during commit** | Nobody knows whether the data was written. `DB_ERROR` is marked as retryable, and a retry could write twice. This case gets its own error, `COMMIT_UNKNOWN`, which is not retryable. |
-| One daemon | A lock on the server, held as long as the daemon runs, stops a second one. If the lock is lost, the daemon stops serving. |
 
-## 6. An old policy restored on the server
+## 6. Several daemons on one database
+
+### 6.1 No transaction under an old policy
+
+Policy and keyring share one version number. Every change to either raises it, in the same
+transaction.
+
+1. The daemon runs every statement in a transaction, also a single one. The first thing in
+   it is a **shared** lock on the policy version. Transactions do not block each other.
+2. The daemon then reads the version. If it differs from the one in memory, the daemon loads
+   policy and keyring, checks the signature and §7, and checks the column maps of prepared
+   statements again. Nothing has been written yet, so the client notices only a delay.
+3. A change of policy or keys takes the same lock **exclusively**. It waits for open
+   transactions, and new ones wait for it.
+
+After a change commits, no daemon can write under the previous policy or key, and none had
+to be told.
+
+- **The lock comes first, before any query.** With the isolation level `REPEATABLE READ`, the
+  first query fixes what the transaction sees. If the lock came later, the daemon could hold
+  it and still read the old version.
+- **Long transactions** delay a change, and a waiting change delays everyone. It therefore
+  gives up after a short time limit, and `plungctl` reports which connections it waited for.
+- **Statements that commit by themselves**, such as schema changes in MySQL, release the
+  lock. The daemon treats them as the end of the transaction.
+- The version check that [v1.1.0](../v1.1.0/reencrypt.md#5-deterministic-columns) needs for
+  deterministic columns is covered by this.
+
+### 6.2 What is shared and what is not
+
+| Topic | Rule |
+| --- | --- |
+| Master key | The same for all daemons. A daemon with another one cannot verify the policy and does not start. |
+| Policy, keyring, clients and rights | In the database. A client removed through one daemon is refused by the others from their next transaction on. A daemon also reads the version at every login and before every seal, open and reseal, because these use no transaction. |
+| Re-encryption and other jobs | One per database. The daemon that runs it holds a lock on the server. If it loses the lock, the job stops and can be started again. |
+| Audit log | One per daemon, on its host, with a name for the daemon that the operator sets. `plungctl audit --verify` checks one log. The whole picture needs all of them. |
+| Login rate limit, open limit of [v1.6.0](../v1.6.0/seal-open.md#3-policy) | Per daemon. With three daemons, three times the open limit is possible in total. |
+| Highest policy version seen (§7) | Per daemon. |
+
+### 6.3 Updating
+
+Daemons of two versions run side by side during an update. A new version therefore never
+changes the stored format when it starts. When all daemons are updated, the operator runs a
+`plungctl` command that changes it. The format number is read together with the policy
+version, so a daemon that was forgotten stops serving instead of misreading data.
+
+## 7. An old policy restored on the server
 
 Signatures show that a policy row was made by plung. They do not show that it is the
 current one, or that rows are missing. An administrator could put back last year's policy,
@@ -83,22 +136,25 @@ in which a column was not yet protected, and new values would be stored in plain
   log.
 - An older or incomplete policy stops the start with `POLICY_TAMPERED`.
 - After a real restore from backup, the operator confirms the older version with a
-  `plungctl` command, which is audited.
+  `plungctl` command, which is audited. Each daemon has its own state, so this is done on
+  every host.
 
 The local state must be backed up separately. If it is lost, this check begins again from
 the version it finds.
 
-## 7. Differences between the two adapters
+## 8. Differences between the two adapters
 
 | Topic | PostgreSQL | MySQL |
 | --- | --- | --- |
-| Client library | `libpq`, permissive license | To be decided (README, open question 3) |
+| Client library | `libpq`, permissive license | To be decided (README, open question 2) |
 | TLS | `sslmode=verify-full`; weaker modes are refused | Certificate and host name checked; no fallback to plaintext |
 | Schema changes in a transaction | Possible | They commit at once, so policy changes must never include one |
-| Lock for one daemon | Advisory lock | `GET_LOCK` |
+| Policy lock, shared | `LOCK TABLE … IN ROW SHARE MODE` on the version table | `SELECT … FOR SHARE` on the version row |
+| Policy lock, exclusive | `LOCK TABLE … IN EXCLUSIVE MODE` | `SELECT … FOR UPDATE` |
+| Lock for jobs | Advisory lock | `GET_LOCK` |
 | Storage engine | — | InnoDB only; others have no transactions |
 
-## 8. Tests
+## 9. Tests
 
 | Test | Checks |
 | --- | --- |
@@ -107,4 +163,8 @@ the version it finds.
 | Two schemas with the same table; renamed table; view; changed search path | Gates 4 and 7 |
 | Direct `INSERT` and `UPDATE` with the server's own client | Gate 5 |
 | Restored, removed and mixed policy rows | Gate 6 |
+| Three daemons writing while policy and keys change, at every isolation level | Gate 8 |
+| Daemon stopped or cut off while it holds each kind of lock | Gate 9 |
+| Long transaction during a policy change | The change gives up, others continue |
+| Two versions side by side, then the format change with one daemon forgotten | §6.3 |
 | The whole v1.0 suite on SQLite after the storage interface is introduced | No change for existing users |

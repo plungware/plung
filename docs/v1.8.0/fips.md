@@ -70,10 +70,27 @@ it back and stores it in the blob. The format on disk does not change. Decryptio
 stored IV is allowed.
 
 With random 96-bit IVs, NIST limits one key to 2^32 encryptions. v1.0 states this limit but
-does not count. In FIPS mode the daemon has to count per DEK, store the count in steps so
-that a crash can only make it too high, and refuse to encrypt at the limit.
+does not count. In FIPS mode the daemon has to count per DEK and refuse to encrypt at the
+limit.
+
+The limit applies to the key, not to one daemon, and since
+[v1.7.0](../v1.7.0/adapters.md#6-several-daemons-on-one-database) several daemons can use the
+same key. The count is therefore kept in the database:
+
+- A daemon reserves a block of encryptions by raising the count in a transaction of its own,
+  **before** it uses the first one.
+- It uses only blocks it has reserved. What is left of a block after a stop or crash is lost,
+  so the count can only be too high.
+- When the count has reached the limit, no daemon gets another block, and encryption with
+  this key fails until a new DEK is in use.
+
+Restoring a backup also restores an old count. After a restore, every DEK is replaced by a
+new one before anything is encrypted.
 
 ## 5. Moving an existing database
+
+If several daemons use the database, all but one are stopped first. They come back as
+`plung-fips`.
 
 `plungctl fips migrate`, with `--dry-run` first:
 
@@ -112,4 +129,4 @@ elsewhere, so the application must reseal them.
 | Module changed by one byte; older module; missing configuration; `OPENSSL_CONF` pointing elsewhere | Gate 2 |
 | Database with every algorithm, migrated with a stop at every step | Gate 4 |
 | Values written by `plung-fips`, read by the normal build of the same version | Going back |
-| DEK counter at its limit, and after a crash | §4 |
+| DEK counter at its limit, after a crash, after a restore, and with several daemons | Gate 8 |

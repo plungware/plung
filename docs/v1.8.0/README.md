@@ -30,6 +30,9 @@ FIPS module.
    that turns it off in a running system.
 5. The project says "uses a FIPS 140-3 validated module, certificate #…" and names the
    tested platforms. It never says that plung is validated, certified or compliant.
+6. `plung-fips` is free and open source, under the same license as the core and in the same
+   repository. There is no commercial edition.
+7. Work starts only when a user with a concrete requirement helps to define it.
 
 **Rationale.**
 
@@ -39,6 +42,11 @@ FIPS module.
   of a static binary, so this has to be a separate build. The normal build keeps the
   properties of decision 6.
 - The current module offers neither ChaCha20-Poly1305 nor AES-SIV (fips.md §2).
+- The first principle is **OPEN SOURCE**: everything that protects the data can be read,
+  audited and forked. A closed build for the users with the strictest rules would break it.
+- This is the most expensive of the proposals to keep up: a second build, slower security
+  updates and outside advice. Without a user who needs it, nobody could say whether it meets
+  a real requirement.
 
 **Changes to other decisions.**
 
@@ -49,6 +57,8 @@ FIPS module.
 
 **Rejected alternatives.**
 
+- *A commercial edition.* Earlier v1 documents mentioned one. Support or a share of the
+  laboratory's cost can be paid for, but the code is the same for everyone.
 - *One build with a switch.* The normal build would lose static linking, and a
   configuration mistake would turn FIPS mode off unnoticed.
 - *Use the validated module only for AES.* Key derivation and random numbers matter just as
@@ -71,12 +81,15 @@ FIPS module.
 
 ## Tasks
 
+- [ ] Find a user with a concrete requirement and write it down: rules, platforms,
+  algorithms.
 - [ ] Get an opinion from an accredited laboratory or a FIPS consultant on fips.md §3 and
   §4 **before** anything is built.
 - [ ] Load the provider with a library context of its own; check the approval indicator of
   every operation.
 - [ ] Second key derivation, recorded in the database.
 - [ ] Migration command with a dry run.
+- [ ] Count of encryptions per DEK, shared by all daemons on a database.
 - [ ] Build, package and container image for `plung-fips` on tested platforms.
 - [ ] Guide with exact wording, certificate, versions and platforms.
 - [ ] A person who watches the status of the certificate and security fixes.
@@ -98,16 +111,12 @@ algorithms this build has, plus:
 6. **Wording.** Release notes, image description and documents contain no claim that plung
    itself is validated.
 7. The certificate is active on the day of the release.
+8. **Counter.** Several daemons together never exceed the limit of one key, also after
+   crashes.
 
 ## Open questions
 
-1. **Who is this for?** It is the most expensive of these proposals to keep up: a second
-   build, slower security updates and outside advice. This proposal says to start only when
-   a user with a concrete requirement helps to define it.
-2. **Free or commercial?** The v1 documents mention a commercial edition at this point. The
-   core license allows either, but it should be decided before work starts and stated
-   openly, because the first principle is **OPEN SOURCE**.
-3. **Equality search.** A separate column with HMAC-SHA-256 of the value would use only
+1. **Equality search.** A separate column with HMAC-SHA-256 of the value would use only
    approved parts. [Decision 12](../v1/decisions.md#12-deterministic-encryption) rejected
    such an index because it must be kept in step with the value. FIPS users may see that
    differently.

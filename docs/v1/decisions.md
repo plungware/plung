@@ -120,7 +120,7 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 **Rationale.**
 - EVP is a well-audited interface that provides AEAD and is constant-time-capable. Using it directly avoids hand-written crypto.
 - Pinning a static 3.x removes ABI drift and system-library surprises across distros.
-- The vtable keeps call sites backend-agnostic, so a future PKCS#11 or FIPS module is a new vtable entry and needs no refactor. A commercial FIPS/HSM edition would later plug in at the same point (decision on licensing, 13 in the licensing sense; see below).
+- The vtable keeps call sites backend-agnostic, so a future PKCS#11 or FIPS module is a new vtable entry and needs no refactor. Such modules are published under the same license as the core; there is no commercial edition.
 - Static linking also makes the NOTICE obligations well defined: credit OpenSSL (Apache-2.0) and SQLite (public domain).
 
 **Rejected alternatives.**

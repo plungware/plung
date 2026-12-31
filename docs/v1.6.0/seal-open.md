@@ -63,6 +63,8 @@ Only randomized algorithms are allowed for contexts.
 
 - Request **and** answer must fit in 1 MiB. Ciphertext is larger than plaintext, so the
   daemon checks the size of the answer before it starts.
+- A missing right gives `PERMISSION_DENIED` (`0x000B`, per statement). It is checked first,
+  so a client cannot find out which other contexts exist.
 - An undeclared context gives `POLICY_MAP_UNAVAILABLE`. A value that does not open gives
   `DECRYPT_FAILED`. The error does not say which value or why. The audit log records only
   the context.
@@ -71,23 +73,61 @@ Only randomized algorithms are allowed for contexts.
 
 ## 5. Abuse of `open`
 
-Whoever has the token can open every value of every context they have blobs for. That is
-the purpose of the feature, and also its main risk. What limits it:
+Whoever has a token with the right `open` can open every value of that context they have
+blobs for. That is the purpose of the feature, and also its main risk. What limits it:
 
 | Control | Effect |
 | --- | --- |
 | Separate contexts and keys | The database file is not exposed through this interface |
-| `API_OPEN` audit event per request: context, count, connection; no values | Mass decryption is visible |
+| `API_OPEN` audit event per request: client, context, count, connection; no values | Mass decryption is visible |
 | Open limit per context | Mass decryption takes time |
 | `DECRYPT_FAIL` audit event | Guessing `bind` or context is visible |
-| Rights per client (README, open question 1) | Most clients could not open at all |
+| Rights per client (§6) | Most clients cannot open at all |
 
 The audit log is limited in size and drops the oldest entries
 ([security.md §7](../v1/security.md#7-audit-log)). Many small open requests would push out
 older events, so requests of one connection and context within a second are combined into
 one event with a total.
 
-## 6. Key rotation
+## 6. Clients and rights
+
+```sh
+plungctl client add checkout-web --allow seal:orders.card --token-out PATH
+plungctl client add billing --allow sql --allow open:orders.card --token-out PATH
+plungctl client list
+plungctl client remove checkout-web
+```
+
+| Right | Allows |
+| --- | --- |
+| `sql` | Statements on all tables, as with the v1.0 token. Protected columns are returned in plaintext. |
+| `seal:NAME` | `SEAL` for this context |
+| `open:NAME` | `OPEN` for this context |
+| `reseal:NAME` | `RESEAL` for this context. The client sees no plaintext, but learns whether a blob is valid. |
+
+- **Storage.** The policy holds the client's name, its rights and the SHA-256 of its token.
+  A plain hash is enough, because the token is 256 random bits and cannot be guessed. The
+  token itself is only in the file that `plungctl` creates, with the permissions v1.0
+  requires of a token file.
+- **Login.** The `AUTH` message does not change. The daemon hashes the token it receives and
+  compares it in constant time with every entry, without stopping at a match. The rate
+  limit applies as before.
+- **The v1.0 token** belongs to a client named `default`, with `sql` only. Its rights can be
+  changed like any other client's.
+- **Replacing a token.** A client can have two valid tokens for a while, so that a service
+  can be moved to the new one without an interruption.
+- **Changes** apply to open connections from the next request on. The connections of a
+  removed client are closed.
+- **Protocol 1.0** offers nothing but SQL. A client without `sql` that connects with it is
+  refused at login with `AUTH_FAILED`. This does not count as a failed attempt.
+- **Operator commands** are not a right. No named client can be given them.
+- **Audit.** `CLIENT_LOGIN` records the client's name and connection, `PERMISSION_DENIED`
+  also the refused right.
+
+What rights do not do: a client that can seal can produce a valid value for its context.
+That a value opens shows that some client with the right sealed it, not which one.
+
+## 7. Key rotation
 
 For columns, `rotate --check` counts every value per key. For sealed values that is
 **impossible**: they are in queues, caches and systems plung does not know.
@@ -103,7 +143,7 @@ For columns, `rotate --check` counts every value per key. For sealed values that
 "Last used" is a hint, not proof: a yearly archive is used once a year. Retired keys are
 therefore blocked first and deleted only by a second command.
 
-## 7. Tests
+## 8. Tests
 
 | Test | Checks |
 | --- | --- |
@@ -112,4 +152,7 @@ therefore blocked first and deleted only by a second command.
 | Vectors for associated data, with empty `bind` and `bind` containing zero bytes | Interoperability of SDKs |
 | Batch with one bad value | Gate 5 |
 | Answer that would exceed 1 MiB | Refused, connection stays usable |
-| Reseal, then retire the old key | §6 |
+| Reseal, then retire the old key | §7 |
+| Every message type with every combination of rights, over protocol 1.0 and 1.1 | Gate 8 |
+| Right removed, client removed and token replaced while a connection is open | Gate 9 |
+| v1.0 token after an upgrade | SQL works; seal and open are refused |

@@ -1,8 +1,8 @@
 # plung v1.6.0 — Seal and open at the API layer
 
 > **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 21 below
-> is accepted. Until then plung encrypts database columns only.
+> documents in [docs/v1](../v1/README.md) stay in force until decisions 21 and 24
+> below are accepted. Until then plung encrypts database columns only.
 
 ## Scope
 
@@ -11,6 +11,7 @@
 | `seal` and `open` calls: a value goes in, ciphertext comes out, and back | Storing the ciphertext; the application does that |
 | Named contexts with their own keys and policy | Large files: one request must fit in a frame of 1 MiB |
 | `reseal`, to move a ciphertext to a new key | Deterministic sealing and search |
+| Clients with a token and rights of their own, such as seal but not open | Rights per table or column for SQL |
 | Protocol version 1.1 and support in every shipped SDK | An HTTP or RPC interface to the daemon |
 
 This is for values that leave the database: a message queue, a cache, an export, another
@@ -48,28 +49,68 @@ Adds a second way to use plung next to the database driver of
   avoid.
 - *Let the caller choose the algorithm or key.* The policy decides, as for columns.
 
+## Decision 24 — Every client has its own token and rights
+
+Extends [decisions.md §4](../v1/decisions.md#4-transport), which has one token with full
+rights. The number follows the decisions already proposed for v1.7.0 and v1.8.0.
+
+**Decision.**
+
+1. The policy can name clients. Each has its own 256-bit token and a list of rights.
+2. The rights are `sql`, and `seal`, `open` and `reseal` for one named context each. What
+   is not granted is refused.
+3. The token file of v1.0 keeps working. It has the right `sql` and nothing else until the
+   operator grants more.
+4. Rights are part of the signed policy and are checked on every request, not only at
+   login.
+
+**Rationale.**
+
+- A web server that takes card numbers does not need to read them back. If it is taken
+  over, sealed values stay closed. This is the strongest use of seal and open.
+- `sql` has to be a right as well. A client that may only seal, but can still run queries,
+  could read every protected column.
+- Tokens work on every transport and operating system.
+
+**Rejected alternatives.**
+
+- *Use the user identity of [v1.2.0](../v1.2.0/README.md) instead.* It exists only on local
+  sockets, and two services often run as the same user. It stays an additional check on
+  who may connect.
+- *One second token that can only seal.* It could not separate two contexts or two
+  services, and could not be withdrawn from one of them.
+- *Rights in the daemon's configuration.* They would not be signed or change together with
+  the contexts they name.
+
 ## Compatibility
 
-- **Protocol:** version 1.1 adds six message types. Existing ones do not change. A 1.0
+- **Protocol:** version 1.1 adds six message types and the error code `PERMISSION_DENIED`.
+  Login and existing messages do not change. A 1.0
   client and a 1.1 daemon, or the reverse, agree on 1.0 and work as before. `seal` then
   fails in the SDK with a clear error before anything is sent.
-- **Database:** the policy and keyring tables gain a kind of entry for contexts. An older
-  daemon must refuse entries it does not know, not skip them.
-- **Going back to v1.5:** possible only after the contexts are removed from the policy.
+- **Existing clients:** keep their token and their SQL access. They cannot seal or open
+  until that is granted.
+- **Database:** the policy and keyring tables gain a kind of entry for contexts, and the
+  policy one for clients. An older daemon must refuse entries it does not know, not skip
+  them.
+- **Going back to v1.5:** possible only after the contexts and clients are removed from the
+  policy. Named clients can then no longer log in.
   **Values sealed until then can no longer be opened,** so they must be opened and stored
   another way first.
-- **Audit:** adds one event, `API_OPEN` (seal-open.md §5). Older verification must accept
-  it, which [v1.1.0](../v1.1.0/README.md#compatibility) already requires.
+- **Audit:** adds three events, `API_OPEN`, `CLIENT_LOGIN` and `PERMISSION_DENIED`
+  (seal-open.md §5 and §6). Existing events do not change. Older verification must accept
+  new ones, which [v1.1.0](../v1.1.0/README.md#compatibility) already requires.
 
 ## Tasks
 
 - [ ] Wire specification 1.1: messages, limits, error cases, vectors.
 - [ ] Contexts in policy, keyring and `plungctl`.
+- [ ] Clients and rights in policy and `plungctl`; check on every request.
 - [ ] Seal, open and reseal on the worker pool.
-- [ ] Audit event and rate limit for opens.
+- [ ] Audit events, and the rate limit for opens.
 - [ ] `plungctl rotate --retire` for context keys, with explicit confirmation.
 - [ ] Support in every shipped SDK, each with its own release.
-- [ ] Guide with a queue example, including rotation.
+- [ ] Guide with a queue example, including rotation and a client that can only seal.
 
 ## Release gates
 
@@ -87,13 +128,13 @@ All six gates of [release-clearance.md](../v1/release-clearance.md) again, plus:
 6. **Fuzzing** covers the new messages.
 7. **Load.** A client that seals at full speed does not push query latency beyond the
    bound of the v1.0 load test.
+8. **Rights.** For every right, a client without it is refused, over every message that
+   could reach the same data. A client that may only seal gets no plaintext from the
+   daemon, by SQL or otherwise.
+9. **Withdrawal.** A right that is removed stops working on connections that are already
+   open.
 
 ## Open questions
 
-1. **Should a client be allowed to seal but not open?** A web server that takes card
-   numbers does not need to read them back. This is the strongest use of the feature, but
-   v1.0 has one token with full rights. It needs a second token with limited rights, or
-   the per-user identity of [v1.2.0](../v1.2.0/README.md). It should be answered before
-   this is built.
-2. Is one frame enough, or do users need files? Files need a streaming format of their
+1. Is one frame enough, or do users need files? Files need a streaming format of their
    own and would be a separate decision.
