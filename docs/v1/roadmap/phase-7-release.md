@@ -73,6 +73,21 @@ boxes stay open:
   mounted read-only as secrets (**never** baked into the image, **never** passed
   as env vars); loopback-only port exposure documented; compose/k8s snippet.
 
+### Release rollback (`.github/workflows/`)
+
+- [ ] Manual rollback workflow: moves `latest`, the shared version tags and the
+  documentation site back to an earlier stable release. It can only choose a
+  version that passed the release gate and whose image has a valid provenance
+  attestation; it re-tags that image and never builds or publishes a new one.
+- [ ] Runs from `main` only, asks for confirmation through a protected
+  environment, and shares the concurrency groups of the publishing jobs.
+- [ ] A re-run of the withdrawn release must not move the tags or the site
+  forward again; the next higher stable release does.
+- [ ] The decision logic is a tested script, like the release gate. Dry run
+  before `v1.0.0`.
+- [ ] Rollback guide: pinning a version, withdrawing a release, and restoring a
+  database backup when the bad release had upgraded the schema (Phase 3).
+
 ### `NOTICE` and licensing
 
 - [ ] Finalize NOTICE contents: Apache-2.0 core attribution, OpenSSL
@@ -128,6 +143,8 @@ boxes stay open:
    succeeds on both OSes.
 7. v1.1 backlog exists with at least the five items listed above, each with a
    one-line scope note.
+8. Rollback: the script tests pass, a dry run selects the right image and
+   documentation, and an unknown, pre-release or unattested version is refused.
 
 ## Risks & mitigations
 

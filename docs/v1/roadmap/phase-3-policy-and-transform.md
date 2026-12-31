@@ -34,6 +34,16 @@ ROWS chunks.
 - [ ] Meta tables DDL: `plung_meta` (schema version, audit chain head),
   `plung_policy`, `plung_keyring`, `plung_audit`; idempotent migration on
   startup driven by a version row in `plung_meta`.
+- [ ] Refuse to start on a database whose schema version is newer than this
+  build supports: operator-safe error, database left unchanged.
+- [ ] Back up before every schema upgrade: a consistent copy taken through
+  SQLite (WAL included), with the same file permissions as the database and
+  checked for integrity before the upgrade starts. If the backup fails, there is
+  no upgrade and no start. The upgrade itself is one transaction. Backups are
+  never deleted automatically.
+- [ ] Document going back to an older version: stop the daemon, restore the
+  backup, start the older build. Writes made after the upgrade are lost, and so
+  are key, policy and audit changes. There are no reverse migrations.
 
 ### `src/policy/` — signed policy & registry
 
@@ -82,6 +92,10 @@ ROWS chunks.
 
 - [ ] Meta tables exist with expected schema; migration idempotent across
   restarts.
+- [ ] Newer schema version: startup is refused and the file is unchanged.
+- [ ] Upgrade safety: a failed backup or a failure in the middle of the upgrade
+  leaves the old database usable; a restored backup opens with the older schema
+  and its data still decrypts.
 - [ ] Tampered policy row (flip one byte): startup hard-fails with
   operator-safe error.
 - [ ] RCU swap concurrency test: readers during a policy swap see either old
@@ -133,6 +147,9 @@ ROWS chunks.
    data unchanged.
 8. Slow-query probe (preliminary): one worker executing a large query leaves
   the other workers responsive. Full isolation proof is in Phase 6.
+9. Going back: a database from a newer version is refused and left unchanged; a
+   failed backup or an interrupted upgrade leaves the old database usable; a
+   restored backup works with the older schema.
 
 ## Risks & mitigations
 
