@@ -98,6 +98,7 @@ STATEMENTS = {
     "lexer": ("SELECT /* c */ \"a\"\"b\", [a], `a`, x'00ff', 0x1F, 1e5, .5, 'it''s' -- c\nFROM plain",
               ""),
     "two": ("SELECT 1; DROP TABLE plain", ""),
+    "empty-name": ("SELECT ssn FROM``OFFSET", ""),
     "rollback": ("INSERT OR ROLLBACK INTO users(id) VALUES (1)", ""),
 }
 SEQUENCES = {

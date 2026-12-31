@@ -220,12 +220,14 @@ static void *grow(parser_t *p, void *items, uint32_t count, uint32_t *cap, size_
   return bigger;
 }
 
-/* Take the current token as a name. */
+/* Take the current token as a name. SQLite allows an empty one in quotes; no
+ * rule of a policy can have it. */
 static uint32_t take_name(parser_t *p) {
   uint32_t start = (uint32_t)p->names_len;
 
-  if (!at_name(p) || plung_sql_name(&p->token, p->out->names + p->names_len,
-                                    p->names_cap - p->names_len) != PLUNG_OK) {
+  if (!at_name(p) ||
+      plung_sql_name(&p->token, p->out->names + start, p->names_cap - p->names_len) != PLUNG_OK ||
+      p->out->names[start] == '\0') {
     unsupported(p);
     return PLUNG_SQL_NO_COLUMN;
   }
