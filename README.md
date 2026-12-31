@@ -11,8 +11,13 @@ The documentation index is [docs/v1/README.md](docs/v1/README.md). Start with
 [architecture.md](docs/v1/architecture.md), then read
 [decisions.md](docs/v1/decisions.md). Proposals for later releases:
 [v1.1.0](docs/v1.1.0/README.md) (re-encryption),
-[v1.2.0](docs/v1.2.0/README.md) (transport) and
-[v1.3.0](docs/v1.3.0/README.md) (deterministic encryption).
+[v1.2.0](docs/v1.2.0/README.md) (transport),
+[v1.3.0](docs/v1.3.0/README.md) (deterministic encryption),
+[v1.4.0](docs/v1.4.0/README.md) (Go, Node, Dart and PHP SDKs),
+[v1.5.0](docs/v1.5.0/README.md) (PKCS#11 and KMS),
+[v1.6.0](docs/v1.6.0/README.md) (seal and open),
+[v1.7.0](docs/v1.7.0/README.md) (PostgreSQL and MySQL) and
+[v1.8.0](docs/v1.8.0/README.md) (FIPS).
 
 ## Three principles
 

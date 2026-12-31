@@ -20,6 +20,11 @@ INPUT                  = docs/doxygen/mainpage.md \
                          docs/v1.1.0 \
                          docs/v1.2.0 \
                          docs/v1.3.0 \
+                         docs/v1.4.0 \
+                         docs/v1.5.0 \
+                         docs/v1.6.0 \
+                         docs/v1.7.0 \
+                         docs/v1.8.0 \
                          include/plung
 RECURSIVE              = YES
 FILE_PATTERNS          = *.h *.md

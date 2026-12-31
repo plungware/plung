@@ -90,11 +90,11 @@ Run these conformance cases against **every** SDK being shipped:
 
 | Item | Notes |
 | --- | --- |
-| Go / Node / Dart / PHP SDKs | Post-v1; build order Python→Go→Node→Dart→PHP (see [integration.md](integration.md) §3). |
-| MySQL / Postgres adapters | External adapters reusing the parser (see [decisions.md](decisions.md) §5). |
-| PKCS#11 / KMS key sources | Additional `plung_key_source` backends (see [decisions.md](decisions.md) §10). |
-| FIPS | FIPS-validated crypto path (commercial edition seam). |
-| API-layer seal/open | Sealing at the API layer rather than the driver boundary. |
+| Go / Node / Dart / PHP SDKs | Post-v1; build order Python→Go→Node→Dart→PHP (see [integration.md](integration.md) §3; proposed for [v1.4.0](../v1.4.0/README.md)). |
+| MySQL / Postgres adapters | External adapters reusing the parser (see [decisions.md](decisions.md) §5; proposed for [v1.7.0](../v1.7.0/README.md)). |
+| PKCS#11 / KMS key sources | Additional `plung_key_source` backends (see [decisions.md](decisions.md) §10; proposed for [v1.5.0](../v1.5.0/README.md)). |
+| FIPS | FIPS-validated crypto path (commercial edition seam; proposed for [v1.8.0](../v1.8.0/README.md)). |
+| API-layer seal/open | Sealing at the API layer rather than the driver boundary (proposed for [v1.6.0](../v1.6.0/README.md)). |
 
 ## 5. Sign-off
 

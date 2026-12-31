@@ -25,6 +25,11 @@ These describe planned work. None of it is implemented.
 - [v1.1.0](../v1.1.0/README.md): key rotation with re-encryption.
 - [v1.2.0](../v1.2.0/README.md): Unix domain sockets, named pipes and TLS.
 - [v1.3.0](../v1.3.0/README.md): deterministic encryption out of experimental.
+- [v1.4.0](../v1.4.0/README.md): Go, Node, Dart and PHP SDKs.
+- [v1.5.0](../v1.5.0/README.md): master key from PKCS#11 devices and KMS.
+- [v1.6.0](../v1.6.0/README.md): seal and open values outside the database.
+- [v1.7.0](../v1.7.0/README.md): PostgreSQL and MySQL adapters.
+- [v1.8.0](../v1.8.0/README.md): build with a FIPS-validated crypto module.
 
 ## C API
 

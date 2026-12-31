@@ -113,6 +113,8 @@ boxes stay open:
   - other SDKs in build order: Go → Node → Dart → PHP
   - pluggable master-key sources: pkcs11/KMS implementations of the
     Phase 2 interface
+  - MySQL/Postgres adapters, API-layer seal/open, FIPS-validated crypto path
+  - proposals for all of these are in `docs/v1.1.0` to `docs/v1.8.0`
 
 ## Deliverables / artifacts
 
