@@ -10,8 +10,8 @@
 
 #ifdef _WIN32
 #include <windows.h> /* SecureZeroMemory */
-#elif defined(__GLIBC__) || defined(__APPLE__) || defined(__FreeBSD__) || \
-    defined(__OpenBSD__) || defined(__NetBSD__)
+#elif defined(__GLIBC__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) ||  \
+    defined(__NetBSD__)
 #include <string.h> /* explicit_bzero */
 #endif
 
@@ -21,8 +21,8 @@ void plung_memzero(void *p, size_t len) {
   }
 #if defined(_WIN32)
   SecureZeroMemory(p, len);
-#elif defined(__GLIBC__) || defined(__APPLE__) || defined(__FreeBSD__) || \
-    defined(__OpenBSD__) || defined(__NetBSD__)
+#elif defined(__GLIBC__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) ||  \
+    defined(__NetBSD__)
   explicit_bzero(p, len);
 #else
   {

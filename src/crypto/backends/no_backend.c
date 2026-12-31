@@ -7,7 +7,6 @@
  * to start rather than running without encryption (decisions.md #6/#10).
  */
 #include <plung/plung_crypto.h>
+#include <plung/plung_status.h>
 
-int plung_crypto_register_default_backends(void) {
-  return PLUNG_ERR_UNSUPPORTED;
-}
+int plung_crypto_register_default_backends(void) { return PLUNG_ERR_UNSUPPORTED; }

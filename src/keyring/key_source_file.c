@@ -20,14 +20,18 @@
  *     buffer is zeroed before load() returns.
  */
 #include <plung/plung_alloc.h>
+#include <plung/plung_crypto.h>
 #include <plung/plung_key_source.h>
 #include <plung/plung_mem.h>
+#include <plung/plung_status.h>
 
+#include <stdint.h>
 #include <string.h>
 
 #ifdef _WIN32
 #include <windows.h>
-#include <aclapi.h>
+
+#include <aclapi.h> /* needs the windows.h types */
 #else
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -130,7 +134,8 @@ static int win_dacl_check(const char *path, plung_perm_check_t *depth) {
   DWORD sid_len;
 
   *depth = PLUNG_PERM_UNAVAILABLE;
-  err = GetNamedSecurityInfoA(path, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL, &sd);
+  err = GetNamedSecurityInfoA(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl,
+                              NULL, &sd);
   if (err != ERROR_SUCCESS) {
     if (sd != NULL) {
       LocalFree(sd);
@@ -330,8 +335,7 @@ static int file_load(struct plung_key_source *source, uint8_t out[PLUNG_KEY_LEN]
       break;
     }
     ctx->perm = PLUNG_PERM_EXACT;
-    if (key_file_read(fd, raw, sizeof(raw), &total) != 0 ||
-        strict_b64_32(raw, total, out) != 0) {
+    if (key_file_read(fd, raw, sizeof(raw), &total) != 0 || strict_b64_32(raw, total, out) != 0) {
       rc = PLUNG_ERR_KEY;
       break;
     }

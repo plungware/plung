@@ -17,8 +17,7 @@ static inline void plung_put_u32_be(uint8_t *p, uint32_t v) {
 }
 
 static inline uint32_t plung_get_u32_be(const uint8_t *p) {
-  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) |
-         (uint32_t)p[3];
+  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
 static inline void plung_put_u64_be(uint8_t *p, uint64_t v) {
@@ -39,20 +38,12 @@ static inline uint64_t plung_get_u64_be(const uint8_t *p) {
 }
 
 /* Two's-complement int64/int32 travel in their unsigned bit patterns. */
-static inline void plung_put_i64_be(uint8_t *p, int64_t v) {
-  plung_put_u64_be(p, (uint64_t)v);
-}
+static inline void plung_put_i64_be(uint8_t *p, int64_t v) { plung_put_u64_be(p, (uint64_t)v); }
 
-static inline int64_t plung_get_i64_be(const uint8_t *p) {
-  return (int64_t)plung_get_u64_be(p);
-}
+static inline int64_t plung_get_i64_be(const uint8_t *p) { return (int64_t)plung_get_u64_be(p); }
 
-static inline void plung_put_i32_be(uint8_t *p, int32_t v) {
-  plung_put_u32_be(p, (uint32_t)v);
-}
+static inline void plung_put_i32_be(uint8_t *p, int32_t v) { plung_put_u32_be(p, (uint32_t)v); }
 
-static inline int32_t plung_get_i32_be(const uint8_t *p) {
-  return (int32_t)plung_get_u32_be(p);
-}
+static inline int32_t plung_get_i32_be(const uint8_t *p) { return (int32_t)plung_get_u32_be(p); }
 
 #endif /* PLUNG_BYTES_UTIL_H */

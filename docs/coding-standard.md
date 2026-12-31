@@ -111,7 +111,7 @@ recorded there; use this file as the checklist when writing and reviewing code.
 | --- | --- |
 | Warnings-as-errors (GCC/Clang/MSVC) | every CI build |
 | `clang-format --dry-run -Werror` | CI format job |
-| `clang-tidy` (`bugprone-*`, `cert-*`, `clang-analyzer-*`, `misc-*`, `performance-*`) | CI tidy job; **gate 6** |
+| `clang-tidy` (`bugprone-*`, `cert-*`, `clang-analyzer-*`, `concurrency-*`, `misc-*`, `performance-*`) | CI tidy job; **gate 6** |
 | ASan + UBSan every commit; TSan for concurrency; nightly valgrind | CI; **gate 6** |
 | Fuzz targets green | **gate 6** |
 

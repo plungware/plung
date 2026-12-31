@@ -9,14 +9,14 @@ reproducible Windows + Linux baseline with statically linked OpenSSL 3.x.
 ## Entry criteria
 
 - None. This is the first phase.
-- Project root `D:\Project\plung` exists and is under version control with a
+- The project root exists and is under version control with a
   single `main` branch and clean history policy agreed (DCO sign-off).
 
 ## Tasks by module
 
 ### Repository layout (`src/`, `sdk/`, `include/plung/`, `tests/`, `docs/`)
 
-- [ ] Create the directory tree exactly as consumed by later phases:
+- [x] Create the directory tree exactly as consumed by later phases:
   - `src/core/`: reactor, framing, auth, error frames (Phase 1)
   - `src/transform/`: transform engine, stmt cache (Phase 3)
   - `src/policy/`: policy registry, SQL parser fallback (Phase 3)
@@ -28,29 +28,29 @@ reproducible Windows + Linux baseline with statically linked OpenSSL 3.x.
   - `include/plung/`: public headers (crypto facade, IO shim, error codes)
   - `tests/`: `unit/`, `conformance/`, `fuzz/`, `perf/`, `integration/`
   - `docs/`: `docs/v1/` and roadmap (this directory)
-- [ ] Add a stub `CMakeLists.txt` per directory defining target skeletons:
+- [x] Add a stub `CMakeLists.txt` per directory defining target skeletons:
   `plung_core`, `plung_transform`, `plung_policy`, `plung_crypto_openssl`,
   `plung_keyring`, `plung_db`, `plungctl`. All link nothing yet and build empty.
-- [ ] Add `.gitignore` (build dirs, vcpkg artifacts, Python `__pycache__`,
+- [x] Add `.gitignore` (build dirs, vcpkg artifacts, Python `__pycache__`,
   `.venv/`, IDE files).
 
 ### Build & dependencies (root `CMakeLists.txt`, `CMakePresets.json`, `vcpkg.json`)
 
-- [ ] CMake ≥ 3.25 with `CMakePresets.json` for `debug` / `release` on both
+- [x] CMake ≥ 3.25 with `CMakePresets.json` for `debug` / `release` on both
   Windows (MSVC) and Linux (gcc/clang); warnings-as-errors on project code.
-- [ ] `vcpkg.json` manifest mode pinning OpenSSL 3.x **static** via a committed
+- [x] `vcpkg.json` manifest mode pinning OpenSSL 3.x **static** via a committed
   vcpkg baseline (triplets: `x64-windows-static`, `x64-linux` static linkage);
   verify no system-OpenSSL fallback exists.
-- [ ] Options: `PLUNG_BUILD_TESTS`, `PLUNG_BUILD_CTL`, `PLUNG_BUILD_SDK_PYTHON`
+- [x] Options: `PLUNG_BUILD_TESTS`, `PLUNG_BUILD_CTL`, `PLUNG_BUILD_SDK_PYTHON`
   (off until Phase 4), static CRT on Windows.
-- [ ] Compiler/linker hardening flags for the core (both compilers). For
+- [x] Compiler/linker hardening flags for the core (both compilers). For
   GCC/Clang: `-Wall -Wextra -Werror`, `-fstack-protector-strong`,
   `-D_FORTIFY_SOURCE`, `-fstack-clash-protection`,
   `-Wl,-z,relro,-z,now`, C11. For MSVC: `/GS`, `/sdl`, `/guard:cf`.
-- [ ] Sanitizer build type in CMake (e.g. `PLUNG_SANITIZE=address,undefined`
+- [x] Sanitizer build type in CMake (e.g. `PLUNG_SANITIZE=address,undefined`
   mapping to `-fsanitize=address,undefined -fno-omit-frame-pointer`) selectable
   on the Linux presets.
-- [ ] Top-level target `plung` (server) and `plungctl` wired into CTest later.
+- [x] Top-level target `plung` (server) and `plungctl` wired into CTest later.
 
 ### CI skeleton (`.github/workflows/ci.yml`)
 
@@ -68,7 +68,7 @@ reproducible Windows + Linux baseline with statically linked OpenSSL 3.x.
 
 ### Coding standards & governance (`docs/`, repo root)
 
-- [ ] Coding standard doc: C11, naming (`plung_` prefix, `snake_case`),
+- [x] Coding standard doc: C11, naming (`plung_` prefix, `snake_case`),
   ownership/lifetime rules for buffers, error-handling convention (return
   codes, no `errno` leakage across the wire), "no OpenSSL outside
   `src/crypto/backends/`" rule, plus the safe-C coding standard for the
@@ -79,17 +79,17 @@ reproducible Windows + Linux baseline with statically linked OpenSSL 3.x.
   unchecked format strings (`-Wformat-security`). Referenced from
   `CONTRIBUTING.md`'s PR checklist (see [../decisions.md](../decisions.md)
   §14).
-- [ ] Root `LICENSE` is **Apache-2.0** for the core; note in `docs/` that
+- [x] Root `LICENSE` is **Apache-2.0** for the core; note in `docs/` that
   `sdk/` is **MIT** (dual-license statement recorded for Phase 7 NOTICE).
-- [ ] `NOTICE` seed file (Apache-2.0 attribution placeholder; filled in
+- [x] `NOTICE` seed file (Apache-2.0 attribution placeholder; filled in
   Phase 7).
-- [ ] `CONTRIBUTING.md` with DCO sign-off requirement
+- [x] `CONTRIBUTING.md` with DCO sign-off requirement
   (`Signed-off-by:` enforced by a CI check) and PR checklist.
-- [ ] `SECURITY.md` contact pointer (full policy later in `docs/v1/`).
+- [x] `SECURITY.md` contact pointer (full policy later in `docs/v1/`).
 
 ### Tooling config (repo root)
 
-- [ ] `.clang-format` (based on a mainstream style, 100-col limit) applied to
+- [x] `.clang-format` (based on a mainstream style, 100-col limit) applied to
   the scaffold so `main` starts format-clean.
 - [ ] `.clang-tidy` (the `bugprone-*` and `cert-*` check sets plus
   concurrency checks, no false-positive-heavy sets) with a suppression list
@@ -97,11 +97,11 @@ reproducible Windows + Linux baseline with statically linked OpenSSL 3.x.
 
 ### Test harness (`tests/`)
 
-- [ ] **Choice (locked for v1):** CTest as the runner; a single-header,
+- [x] **Choice (locked for v1):** CTest as the runner; a single-header,
   vendored C unit framework under `tests/unit/third_party/` (spike Unity vs a
   minimal assert-based harness first, and decide by end of week 1); Python side
   uses pytest for `sdk/python`.
-- [ ] Thin wrapper header `tests/harness/plung_test.h` so the framework can be
+- [x] Thin wrapper header `tests/harness/plung_test.h` so the framework can be
   swapped without touching test bodies (mitigates harness lock-in).
 - [ ] One smoke unit test per OS job proving the harness executes and reports
   through `ctest`.

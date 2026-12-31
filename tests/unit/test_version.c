@@ -3,6 +3,8 @@
 
 #include "plung_test.h"
 
+#include <stddef.h>
+
 static void test_version_string(void) {
   PT_CHECK(plung_version() != NULL);
   PT_CHECK_STR_EQ(PLUNG_VERSION_STRING, plung_version());

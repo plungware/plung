@@ -21,6 +21,7 @@ function(plung_set_target_flags target)
       /sdl           # additional security checks (MSVC safe-C enforcement)
       /GS            # stack buffer overrun protection (stated explicitly per #14)
       /guard:cf      # Control Flow Guard — compile side
+      /experimental:c11atomics # <stdatomic.h> in C11 mode is behind this switch
     )
     target_link_options(${target} PRIVATE
       /guard:cf      # Control Flow Guard — link side
@@ -57,7 +58,9 @@ function(plung_set_target_flags target)
     target_link_options(${target} PRIVATE -fsanitize=thread)
   elseif(PLUNG_SANITIZE)
     target_compile_options(${target} PRIVATE
-      "-fsanitize=${PLUNG_SANITIZE}" -fno-omit-frame-pointer -g)
+      "-fsanitize=${PLUNG_SANITIZE}" -fno-omit-frame-pointer -g
+      # UBSan only prints by default; make every finding fail the test.
+      -fno-sanitize-recover=all)
     target_link_options(${target} PRIVATE "-fsanitize=${PLUNG_SANITIZE}")
   endif()
 endfunction()

@@ -25,19 +25,23 @@ The documentation index is [docs/v1/README.md](docs/v1/README.md). Start with
 
 ## Status
 
-Phase 0 (foundation) is in progress. The repository skeleton, build system,
-CI, coding standards, and test harness are in place. Some source for the next
-two phases is also in the tree, without unit tests so far:
+plung cannot protect any data yet. Phase 0 (foundation) is in place: the
+repository skeleton, build system, CI, coding standards and test harness, and
+the pipeline for the API documentation and the container image, which publishes
+only stable releases from v1.0.0 on. Source for the next two phases is also in
+the tree:
 
-- **Phase 1:** the frame codec and socket shim in `src/transport`, which are
-  not part of the CMake build yet, and the public headers for auth and the
-  reactor.
+- **Phase 1:** the frame codec, socket shim, token auth, connection state
+  machine and reactor. They are built but have no tests yet, and `plung` does
+  not use them.
 - **Phase 2:** the crypto facade, type serialization, the OpenSSL and DET
-  backends, the master key file source, and the keyring.
+  backends, the master key file source, and the keyring. Only a basic
+  seal/open check of the OpenSSL backend exists so far.
 
-The `plung` and `plungctl` executables are placeholders. The policy engine,
-SQL parser, audit log, and SDKs have no implementation yet; they arrive in
-Phases 3–5 ([roadmap](docs/v1/roadmap/README.md)).
+The `plung` and `plungctl` executables are placeholders that print their
+version. The policy engine, SQL parser, audit log, and SDKs have no
+implementation yet; they arrive in Phases 3–5
+([roadmap](docs/v1/roadmap/README.md)).
 
 ## Building
 
@@ -50,34 +54,47 @@ cmake --build build/release --config Release
 ctest --test-dir build/release --build-config Release --output-on-failure
 ```
 
-The presets are `debug`, `release`, and (Linux only) `sanitize-asan-ubsan` and
-`sanitize-tsan`. They are defined in [CMakePresets.json](CMakePresets.json).
+The presets are `debug`, `release`, (Linux only) `sanitize-asan-ubsan` and
+`sanitize-tsan`, and the two OpenSSL presets below. They are defined in
+[CMakePresets.json](CMakePresets.json).
 
 ### Dependencies (vcpkg, static)
 
-Phase 0 consumes no external libraries. The SQLite amalgamation is vendored
-under [`third_party/sqlite/`](third_party/sqlite/README.md) to keep the daemon
+The default build needs no external libraries; without OpenSSL, plung refuses
+all crypto operations. The SQLite amalgamation is vendored under [`third_party/sqlite/`](third_party/sqlite/README.md) to keep the daemon
 a single binary ([decisions.md #5](docs/v1/decisions.md#5-storage-engine)).
 
-OpenSSL 3.x is pinned in the [vcpkg.json](vcpkg.json) manifest and is first
-consumed in Phase 2. A build that uses it must use the vcpkg toolchain with a
-static triplet. Falling back to a system OpenSSL is forbidden by
-[decisions.md #6](docs/v1/decisions.md#6-crypto-backend). Configure with:
+OpenSSL 3.x is pinned in the [vcpkg.json](vcpkg.json) manifest and linked
+statically. Falling back to a system OpenSSL is forbidden by
+[decisions.md #6](docs/v1/decisions.md#6-crypto-backend). Set `VCPKG_ROOT` to a
+vcpkg checkout that contains the pinned baseline, then:
 
 ```sh
-# Windows (MSVC), static CRT + static OpenSSL:
-cmake -S . -B build -A x64 ^
-  -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake ^
-  -DVCPKG_TARGET_TRIPLET=x64-windows-static
-
-# Linux, static linkage:
-cmake -S . -B build \
-  -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake \
-  -DVCPKG_TARGET_TRIPLET=x64-linux
+cmake --preset openssl-linux      # or: openssl-windows
+cmake --build build/openssl-linux --config Release
+ctest --test-dir build/openssl-linux --build-config Release --output-on-failure
 ```
 
 The CMake configure step fails with a clear error if a dynamic Windows triplet
-is used or if `PLUNG_WITH_OPENSSL=ON` is set outside vcpkg.
+is used, if `PLUNG_WITH_OPENSSL=ON` is set outside vcpkg, or if CMake finds an
+OpenSSL that vcpkg did not build.
+
+### API documentation
+
+The site is generated with [Doxygen](https://www.doxygen.nl) from the public
+headers, this README and `docs/`:
+
+```sh
+mkdir -p build/docs
+doxygen docs/doxygen/Doxyfile
+python3 docs/doxygen/check_links.py build/docs/html
+```
+
+Any undocumented public item, malformed comment or broken link is an error.
+
+### Container image
+
+See [docs/container.md](docs/container.md).
 
 ### Sanitizers (Linux)
 

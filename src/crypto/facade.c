@@ -14,10 +14,10 @@
 #include <plung/plung_alloc.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_mem.h>
-
-#include "bytes_util.h"
+#include <plung/plung_status.h>
 
 #include <stdatomic.h>
+#include <stdint.h>
 #include <string.h>
 
 static plung_crypto_backend_t g_backends[PLUNG_CRYPTO_BACKEND_MAX];
@@ -26,17 +26,17 @@ static atomic_int g_det_enabled; /* invariant I4: 0 = off (default) */
 
 static int algo_cap(uint8_t algo, uint32_t *cap_out) {
   switch (algo) {
-    case PLUNG_ALGO_AES_256_GCM:
-      *cap_out = PLUNG_CAP_AES_GCM;
-      return 0;
-    case PLUNG_ALGO_CHACHA20_POLY1305:
-      *cap_out = PLUNG_CAP_CHACHA;
-      return 0;
-    case PLUNG_ALGO_DET_GCM_256:
-      *cap_out = PLUNG_CAP_DET;
-      return 0;
-    default:
-      return -1;
+  case PLUNG_ALGO_AES_256_GCM:
+    *cap_out = PLUNG_CAP_AES_GCM;
+    return 0;
+  case PLUNG_ALGO_CHACHA20_POLY1305:
+    *cap_out = PLUNG_CAP_CHACHA;
+    return 0;
+  case PLUNG_ALGO_DET_GCM_256:
+    *cap_out = PLUNG_CAP_DET;
+    return 0;
+  default:
+    return -1;
   }
 }
 
@@ -97,9 +97,7 @@ const plung_crypto_backend_t *plung_crypto_backend_with(uint32_t cap) {
   return NULL;
 }
 
-size_t plung_crypto_backend_count(void) {
-  return g_backend_count;
-}
+size_t plung_crypto_backend_count(void) { return g_backend_count; }
 
 void plung_crypto_reset_registry(void) {
   memset(g_backends, 0, sizeof(g_backends));
@@ -134,12 +132,9 @@ void plung_crypto_set_det_enabled(int enabled) {
   atomic_store(&g_det_enabled, enabled != 0 ? 1 : 0);
 }
 
-int plung_crypto_det_enabled(void) {
-  return atomic_load(&g_det_enabled);
-}
+int plung_crypto_det_enabled(void) { return atomic_load(&g_det_enabled); }
 
-int plung_crypto_aad(const char *table, const char *column, uint8_t *out, size_t cap,
-                     size_t *len) {
+int plung_crypto_aad(const char *table, const char *column, uint8_t *out, size_t cap, size_t *len) {
   size_t tlen;
   size_t clen;
   size_t need;
@@ -149,8 +144,7 @@ int plung_crypto_aad(const char *table, const char *column, uint8_t *out, size_t
   }
   tlen = strlen(table);
   clen = strlen(column);
-  if (tlen == 0U || clen == 0U || strchr(table, '.') != NULL ||
-      strchr(column, '.') != NULL) {
+  if (tlen == 0U || clen == 0U || strchr(table, '.') != NULL || strchr(column, '.') != NULL) {
     /* Empty or dotted fields make "table.column" ambiguous — fail closed
      * (invariant I2 depends on the join being unambiguous). */
     return PLUNG_ERR_ARG;
@@ -170,7 +164,7 @@ int plung_crypto_aad(const char *table, const char *column, uint8_t *out, size_t
   return PLUNG_OK;
 }
 
-int plung_crypto_seal(const plung_crypto_key_t *key, uint64_t key_id, uint8_t algo,
+int plung_crypto_seal(uint8_t algo, const plung_crypto_key_t *key, uint64_t key_id,
                       const uint8_t *aad, size_t aad_len, const uint8_t *pt, size_t pt_len,
                       uint8_t *out, size_t out_cap, size_t *out_len) {
   const plung_crypto_backend_t *be;
@@ -313,8 +307,8 @@ int plung_crypto_random_bytes(uint8_t *out, size_t len) {
 }
 
 int plung_crypto_hkdf_sha256(const uint8_t *ikm, size_t ikm_len, const uint8_t *salt,
-                             size_t salt_len, const uint8_t *info, size_t info_len,
-                             uint8_t *out, size_t out_len) {
+                             size_t salt_len, const uint8_t *info, size_t info_len, uint8_t *out,
+                             size_t out_len) {
   const plung_crypto_backend_t *be = plung_crypto_backend_with(PLUNG_CAP_HKDF);
 
   if (ikm == NULL || ikm_len == 0U || out == NULL || out_len == 0U ||
@@ -327,8 +321,8 @@ int plung_crypto_hkdf_sha256(const uint8_t *ikm, size_t ikm_len, const uint8_t *
   return be->hkdf_sha256(ikm, ikm_len, salt, salt_len, info, info_len, out, out_len);
 }
 
-int plung_crypto_hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *msg,
-                             size_t msg_len, uint8_t out[32]) {
+int plung_crypto_hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *msg, size_t msg_len,
+                             uint8_t out[32]) {
   const plung_crypto_backend_t *be = plung_crypto_backend_with(PLUNG_CAP_HMAC);
 
   if (key == NULL || key_len == 0U || out == NULL || (msg == NULL && msg_len > 0U)) {

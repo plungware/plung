@@ -36,7 +36,9 @@
 
 #include <plung/plung_crypto.h>
 #include <plung/plung_mem.h>
+#include <plung/plung_status.h>
 
+#include <stdint.h>
 #include <string.h>
 
 #define PLUNG_DET_KMAC_INFO "plung.det.kmac"
@@ -46,8 +48,7 @@ static int det_subkeys(const uint8_t dek[PLUNG_KEY_LEN], uint8_t k_mac[PLUNG_KEY
                        uint8_t k_enc[PLUNG_KEY_LEN]) {
   int rc;
 
-  rc = plung_backend_hkdf_sha256(dek, PLUNG_KEY_LEN, NULL, 0U,
-                                 (const uint8_t *)PLUNG_DET_KMAC_INFO,
+  rc = plung_backend_hkdf_sha256(dek, PLUNG_KEY_LEN, NULL, 0U, (const uint8_t *)PLUNG_DET_KMAC_INFO,
                                  strlen(PLUNG_DET_KMAC_INFO), k_mac, PLUNG_KEY_LEN);
   if (rc != PLUNG_OK) {
     return rc;
@@ -71,17 +72,17 @@ static int det_nonce(const uint8_t k_mac[PLUNG_KEY_LEN], const uint8_t *pt, size
 }
 
 static int det_seal(const plung_crypto_key_t *key, uint8_t algo, const uint8_t *nonce_in,
-                    size_t nonce_in_len, const uint8_t *aad, size_t aad_len,
-                    const uint8_t *pt, size_t pt_len, uint8_t *nonce_out,
-                    size_t nonce_out_cap, size_t *nonce_out_len, uint8_t *ct, size_t ct_cap,
-                    size_t *ct_len, uint8_t *tag, size_t tag_cap, size_t *tag_len) {
+                    size_t nonce_in_len, const uint8_t *aad, size_t aad_len, const uint8_t *pt,
+                    size_t pt_len, uint8_t *nonce_out, size_t nonce_out_cap, size_t *nonce_out_len,
+                    uint8_t *ct, size_t ct_cap, size_t *ct_len, uint8_t *tag, size_t tag_cap,
+                    size_t *tag_len) {
   uint8_t k_mac[PLUNG_KEY_LEN];
   uint8_t k_enc[PLUNG_KEY_LEN];
   int rc;
 
   (void)nonce_in_len;
-  if (key == NULL || nonce_out == NULL || nonce_out_len == NULL || ct_len == NULL ||
-      tag == NULL || tag_len == NULL) {
+  if (key == NULL || nonce_out == NULL || nonce_out_len == NULL || ct_len == NULL || tag == NULL ||
+      tag_len == NULL) {
     return PLUNG_ERR_ARG;
   }
   if (algo != PLUNG_ALGO_DET_GCM_256) {
@@ -100,7 +101,7 @@ static int det_seal(const plung_crypto_key_t *key, uint8_t algo, const uint8_t *
     rc = det_nonce(k_mac, pt, pt_len, nonce_out);
   }
   if (rc == PLUNG_OK) {
-    rc = plung_backend_aes_gcm_seal(k_enc, nonce_out, aad, aad_len, pt, pt_len, ct, tag);
+    rc = plung_backend_aes_gcm_seal(k_enc, nonce_out, aad, aad_len, tag, pt, pt_len, ct);
   }
   plung_memzero(k_mac, sizeof(k_mac));
   plung_memzero(k_enc, sizeof(k_enc));
@@ -115,8 +116,8 @@ static int det_seal(const plung_crypto_key_t *key, uint8_t algo, const uint8_t *
 
 static int det_open(const plung_crypto_key_t *key, uint8_t algo, const uint8_t *nonce,
                     size_t nonce_len, const uint8_t *aad, size_t aad_len, const uint8_t *ct,
-                    size_t ct_len, const uint8_t *tag, size_t tag_len, uint8_t *pt,
-                    size_t pt_cap, size_t *pt_len) {
+                    size_t ct_len, const uint8_t *tag, size_t tag_len, uint8_t *pt, size_t pt_cap,
+                    size_t *pt_len) {
   uint8_t k_mac[PLUNG_KEY_LEN];
   uint8_t k_enc[PLUNG_KEY_LEN];
   int rc;
@@ -156,19 +157,10 @@ static size_t det_tag_len(uint8_t algo) {
 }
 
 static const plung_crypto_backend_t g_det_backend = {
-    "det-gcm-256",
-    PLUNG_CAP_DET,
-    NULL,
-    NULL,
-    det_nonce_len,
-    det_tag_len,
-    det_seal,
-    det_open,
-    NULL, /* no RNG: DET draws nothing random, by definition */
-    NULL,
-    NULL,
+    "det-gcm-256", PLUNG_CAP_DET, NULL,     NULL, det_nonce_len,
+    det_tag_len,   det_seal,      det_open, NULL, /* no RNG: DET draws nothing random, by definition
+                                                   */
+    NULL,          NULL,
 };
 
-int plung_det_backend_register(void) {
-  return plung_crypto_register_backend(&g_det_backend);
-}
+int plung_det_backend_register(void) { return plung_crypto_register_backend(&g_det_backend); }

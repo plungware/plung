@@ -4,6 +4,20 @@
 # PLUNG_WITH_OPENSSL=ON outside the vcpkg toolchain (decisions.md #6).
 if(PLUNG_WITH_OPENSSL)
   find_package(OpenSSL 3 REQUIRED)
+  # The vcpkg toolchain still searches system paths when the manifest does
+  # not provide a package. Refuse anything that is not the pinned build.
+  # (The library is a list with optimized/debug keywords on Windows.)
+  set(_plung_ssl_paths ${OPENSSL_CRYPTO_LIBRARY} ${OPENSSL_INCLUDE_DIR})
+  list(REMOVE_ITEM _plung_ssl_paths optimized debug)
+  foreach(_plung_ssl_path IN LISTS _plung_ssl_paths)
+    cmake_path(IS_PREFIX VCPKG_INSTALLED_DIR "${_plung_ssl_path}" NORMALIZE _plung_ssl_pinned)
+    if(NOT _plung_ssl_pinned)
+      message(FATAL_ERROR
+        "plung: OpenSSL was found at '${_plung_ssl_path}', outside the vcpkg "
+        "tree '${VCPKG_INSTALLED_DIR}'. A system OpenSSL is forbidden "
+        "(docs/v1/decisions.md #6).")
+    endif()
+  endforeach()
   add_library(plung_crypto_openssl STATIC
     openssl_backend.c
     det_gcm_backend.c

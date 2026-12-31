@@ -1,5 +1,19 @@
-# src/transport — loopback listener, token auth, frame codec, connection
-# state (docs/v1/architecture.md §2). No target yet: Phase 1 adds the
-# transport/framing sources here (or under core, per
-# docs/v1/roadmap/phase-1-wire-and-skeleton.md) using plung_add_stub_library()
-# / add_library() once real sources exist.
+# src/transport — socket shim, frame codec, token auth, connection state
+# (docs/v1/architecture.md §2). The reactor that drives it is in src/core.
+add_library(plung_transport STATIC
+  plung_auth.c
+  plung_conn.c
+  plung_error_frame.c
+  plung_frame.c
+  plung_io.c
+  plung_ring.c
+  plung_wire.c
+)
+plung_set_target_flags(plung_transport)
+target_include_directories(plung_transport PUBLIC "${PROJECT_SOURCE_DIR}/include")
+# plung_keyring supplies the strict secret-file loader, plung_crypto the value
+# decoder and explicit zeroization.
+target_link_libraries(plung_transport PUBLIC plung_crypto PRIVATE plung_keyring)
+if(WIN32)
+  target_link_libraries(plung_transport PUBLIC ws2_32)
+endif()

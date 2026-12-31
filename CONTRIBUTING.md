@@ -55,8 +55,8 @@ parts are non-negotiable in review:
 ## Static analysis gates
 
 CI runs `clang-tidy` with the check sets in [.clang-tidy](.clang-tidy):
-`bugprone-*`, `cert-*`, `clang-analyzer-*`, `misc-*`, `performance-*`, with
-warnings treated as errors, and `clang-format --dry-run -Werror`.
+`bugprone-*`, `cert-*`, `clang-analyzer-*`, `concurrency-*`, `misc-*`,
+`performance-*`, with warnings treated as errors, and `clang-format --dry-run -Werror`.
 
 `cert-*` and `bugprone-*` are enforced as part of release gate 6 (memory
 safety); see [release-clearance.md](docs/v1/release-clearance.md). A finding in
@@ -64,8 +64,8 @@ these sets is a release blocker, so fix it before review and don't suppress it.
 The suppression list in `.clang-tidy` is kept empty by default; adding an
 exclusion requires a comment justifying it and a maintainer's approval.
 
-CI also runs AddressSanitizer + UndefinedBehaviorSanitizer on every commit, a
-ThreadSanitizer preset for concurrency code, and a nightly valgrind run.
+CI also runs AddressSanitizer + UndefinedBehaviorSanitizer and ThreadSanitizer
+on every push, and valgrind nightly and for every release tag.
 **Zero sanitizer findings are required to merge.**
 
 One `clang-analyzer` check, `insecureAPI.DeprecatedOrUnsafeBufferHandling`, is
@@ -75,7 +75,7 @@ the safe-C subset mandates. It wants the C11 Annex K `*_s` variants, which are
 optional in the standard and not available on our targets. The checks that flag
 the *unbounded* functions (`strcpy`, `strcat`, `sprintf`, `gets`;
 `insecureAPI.strcpy` etc.) remain enabled, as do all of `bugprone-*`, `cert-*`,
-`misc-*`, and `performance-*`.
+`concurrency-*`, `misc-*`, and `performance-*`.
 
 ## DCO sign-off
 
@@ -142,14 +142,16 @@ The CI `dco` job rejects any pull request whose commits lack this trailer.
       (CI enforces it).
 - [ ] `clang-format` clean over `src/`, `include/`, `tests/` (CI enforces).
 - [ ] `clang-tidy` clean for `bugprone-*`, `cert-*`, `clang-analyzer-*`,
-      `misc-*`, `performance-*` (CI enforces; gate 6).
+      `concurrency-*`, `misc-*`, `performance-*` (CI enforces; gate 6).
 - [ ] Warnings-as-errors clean on GCC, Clang, and MSVC (CI builds all three).
 - [ ] New/changed behavior covered by tests; `ctest` green.
 - [ ] Safe-C subset respected: no `strcpy`/`sprintf`/`strcat`/`gets`/
       `alloca`/VLAs; all allocations go through the checked wrappers;
       format strings are literals.
 - [ ] Parser changes include a recursion-depth cap and a fuzz target.
-- [ ] ASan+UBSan job green (CI enforces).
+- [ ] Public headers documented; the docs job accepts no Doxygen warning (CI
+      enforces).
+- [ ] ASan+UBSan and TSan jobs green (CI enforces).
 - [ ] `docs/v1/` changes are discussed first, because normative documents are
       versioned and owned per their README.
 

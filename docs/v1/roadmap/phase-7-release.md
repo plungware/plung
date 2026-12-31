@@ -14,6 +14,19 @@ v1.1 backlog.
   Linux; security review has zero open critical/high findings.
 - All implementation phases (0–5) done; no open release-blocking issues.
 
+## Delivered early
+
+Parts of this phase already exist. They do not complete any task below, so the
+boxes stay open:
+
+- A documentation site with a link checker, and a container image with a smoke
+  test, are built for every push and pull request
+  ([pipeline.yml](../../../.github/workflows/pipeline.yml)).
+- The same pipeline publishes both, for stable release tags only
+  ([container.md](../../container.md)). Still missing: the check for a signed
+  clearance file, the Windows and Linux binaries, and the image test with
+  mounted secrets and a working daemon.
+
 ## Tasks by module
 
 ### `docs/` — complete and link the v1 doc set

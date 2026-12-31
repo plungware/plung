@@ -13,6 +13,12 @@
 CMakeLists.txt text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
+.clang-format text eol=lf
+.clang-tidy text eol=lf
+.dockerignore text eol=lf
+Dockerfile text eol=lf
+Doxyfile text eol=lf
+*.sh text eol=lf
 LICENSE text eol=lf
 NOTICE text eol=lf
 

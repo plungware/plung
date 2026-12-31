@@ -12,3 +12,16 @@ endfunction()
 
 plung_add_unit_test(test_version)
 plung_add_unit_test(test_alloc)
+
+# Links whatever backend this build has, so it covers both the fail-closed
+# build and the one with OpenSSL.
+plung_add_unit_test(test_backends)
+target_link_libraries(test_backends PRIVATE plung_crypto_openssl)
+if(PLUNG_WITH_OPENSSL)
+  target_compile_definitions(test_backends PRIVATE PLUNG_TEST_WITH_OPENSSL=1)
+  add_test(NAME openssl_is_static
+    COMMAND "${CMAKE_COMMAND}"
+      "-DPLUNG_BINARY=$<TARGET_FILE:test_backends>"
+      "-DPLUNG_COMPILER=${CMAKE_C_COMPILER}"
+      -P "${PROJECT_SOURCE_DIR}/tests/integration/static_openssl_check.cmake")
+endif()

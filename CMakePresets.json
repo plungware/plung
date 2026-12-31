@@ -35,6 +35,27 @@
       "inherits": "debug",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
       "cacheVariables": { "PLUNG_TSAN": "ON" }
+    },
+    {
+      "name": "openssl-base",
+      "hidden": true,
+      "inherits": "release",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": { "PLUNG_WITH_OPENSSL": "ON" }
+    },
+    {
+      "name": "openssl-linux",
+      "displayName": "Release + pinned static OpenSSL (Linux, needs VCPKG_ROOT)",
+      "inherits": "openssl-base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-linux" }
+    },
+    {
+      "name": "openssl-windows",
+      "displayName": "Release + pinned static OpenSSL (Windows, needs VCPKG_ROOT)",
+      "inherits": "openssl-base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-windows-static" }
     }
   ],
   "buildPresets": [

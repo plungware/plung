@@ -1,4 +1,5 @@
-/*
+/**
+ * @file
  * Canonical type serialization — the 9-tag set of docs/v1/wire-spec.md §5
  * (decision #13), fixed endianness, no padding, type byte first.
  *
@@ -33,50 +34,62 @@
 extern "C" {
 #endif
 
+/** Type tag, the first byte of every encoded value (wire-spec §5). */
 typedef enum plung_tag {
-  PLUNG_TAG_NULL = 0x00,
-  PLUNG_TAG_INT64 = 0x01,
-  PLUNG_TAG_FLOAT64 = 0x02,
-  PLUNG_TAG_STRING = 0x03,
-  PLUNG_TAG_BYTES = 0x04,
-  PLUNG_TAG_BOOL = 0x05,
-  PLUNG_TAG_DATETIME = 0x06,
-  PLUNG_TAG_DECIMAL = 0x07,
-  PLUNG_TAG_DATE = 0x08,
-  PLUNG_TAG_COUNT = 9
+  PLUNG_TAG_NULL = 0x00,     /**< NULL, no body */
+  PLUNG_TAG_INT64 = 0x01,    /**< signed 64-bit integer */
+  PLUNG_TAG_FLOAT64 = 0x02,  /**< IEEE-754 binary64 */
+  PLUNG_TAG_STRING = 0x03,   /**< length-prefixed UTF-8 */
+  PLUNG_TAG_BYTES = 0x04,    /**< length-prefixed raw bytes */
+  PLUNG_TAG_BOOL = 0x05,     /**< one byte, 0 or 1 */
+  PLUNG_TAG_DATETIME = 0x06, /**< microseconds since the epoch, UTC */
+  PLUNG_TAG_DECIMAL = 0x07,  /**< unscaled integer and scale */
+  PLUNG_TAG_DATE = 0x08,     /**< days since the epoch */
+  PLUNG_TAG_COUNT = 9        /**< number of tags; not a tag itself */
 } plung_tag_t;
 
+/** Largest decimal scale (wire-spec §5). */
 #define PLUNG_DECIMAL_SCALE_MAX 18u
 
+/** String or bytes body. */
+typedef struct plung_blob {
+  const uint8_t *ptr; /**< borrowed (serialize) / borrowed from input
+                       * (deserialize) — never freed by this module */
+  uint32_t len;       /**< length in bytes */
+} plung_blob_t;
+
+/** Decimal body: unscaled / 10^scale. */
+typedef struct plung_decimal {
+  int64_t unscaled; /**< value times 10^scale */
+  uint8_t scale;    /**< 0..PLUNG_DECIMAL_SCALE_MAX */
+} plung_decimal_t;
+
+/** Body of a value; plung_value_t::tag selects the valid member. */
+typedef union plung_value_body {
+  int64_t i64;             /**< int64, datetime (µs) */
+  double f64;              /**< float64 — transported as its IEEE-754 bits */
+  plung_blob_t blob;       /**< string and bytes */
+  uint8_t boolean;         /**< bool: exactly 0 or 1 */
+  plung_decimal_t decimal; /**< decimal */
+  int32_t date_days;       /**< date: days since epoch */
+} plung_value_body_t;
+
+/** One typed value. */
 typedef struct plung_value {
-  uint8_t tag; /* one of plung_tag_t */
-  union {
-    int64_t i64; /* int64, datetime (µs) */
-    double f64;  /* float64 — transported as its IEEE-754 bits */
-    struct {
-      const uint8_t *ptr; /* borrowed (serialize) / borrowed from input
-                           * (deserialize) — never freed by this module */
-      uint32_t len;
-    } blob; /* string and bytes */
-    uint8_t boolean; /* bool: exactly 0 or 1 */
-    struct {
-      int64_t unscaled;
-      uint8_t scale; /* 0..PLUNG_DECIMAL_SCALE_MAX */
-    } decimal;
-    int32_t date_days; /* date: days since epoch */
-  } as;
+  uint8_t tag;           /**< one of plung_tag_t */
+  plung_value_body_t as; /**< the value; unused for NULL */
 } plung_value_t;
 
-/* Encoded size of `v` (including the tag byte); PLUNG_ERR_ARG if `v` holds
+/** Encoded size of `v` (including the tag byte); PLUNG_ERR_ARG if `v` holds
  * an invalid combination (bad tag, scale > 18, bool not 0/1, NULL body,
  * string/bytes NULL pointer with non-zero length). */
 int plung_serialized_size(const plung_value_t *v, size_t *out);
 
-/* Serialize `v` into out; *written receives bytes written (never partial:
+/** Serialize `v` into out; *written receives bytes written (never partial:
  * on error *written is left untouched). */
 int plung_serialize_value(const plung_value_t *v, uint8_t *out, size_t cap, size_t *written);
 
-/* Parse one value from buf; *consumed receives bytes used. String/bytes
+/** Parse one value from buf; *consumed receives bytes used. String/bytes
  * pointers in `v` borrow from `buf`. Rejects: unknown tag, truncated
  * body, length prefixes larger than the remaining input, scale > 18,
  * bool byte not 0/1. */

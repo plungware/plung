@@ -8,10 +8,15 @@
  * status codes (no input bytes ever reach a message).
  */
 #include <plung/plung_crypto.h>
+#include <plung/plung_status.h>
 
 #include "bytes_util.h"
 
+#include <stdint.h>
 #include <string.h>
+
+/* PLUNG_CT_MAGIC as bytes: a fixed 4-byte field, not a C string. */
+static const uint8_t ct_magic[PLUNG_CT_MAGIC_LEN] = {'P', 'L', 'N', 'G'};
 
 static int algo_is_known(uint8_t algo) {
   return algo == PLUNG_ALGO_AES_256_GCM || algo == PLUNG_ALGO_CHACHA20_POLY1305 ||
@@ -29,7 +34,7 @@ int plung_ct_header_serialize(const plung_ct_header_t *header, uint8_t *out, siz
   if (cap < PLUNG_CT_HEADER_LEN) {
     return PLUNG_ERR_RANGE;
   }
-  memcpy(out, PLUNG_CT_MAGIC, PLUNG_CT_MAGIC_LEN);
+  memcpy(out, ct_magic, sizeof(ct_magic));
   out[4] = header->version;
   plung_put_u64_be(out + 5, header->key_id);
   out[13] = header->algo;
@@ -46,7 +51,7 @@ int plung_ct_header_parse(const uint8_t *buf, size_t len, plung_ct_header_t *hea
   if (len < PLUNG_CT_HEADER_LEN) {
     return PLUNG_ERR_FORMAT;
   }
-  if (memcmp(buf, PLUNG_CT_MAGIC, PLUNG_CT_MAGIC_LEN) != 0) {
+  if (memcmp(buf, ct_magic, sizeof(ct_magic)) != 0) {
     return PLUNG_ERR_FORMAT;
   }
   if (buf[4] != PLUNG_CT_VERSION) {

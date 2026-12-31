@@ -6,40 +6,54 @@
  * See include/plung/plung_keyring.h for the contract.
  */
 #include <plung/plung_alloc.h>
+#include <plung/plung_crypto.h>
 #include <plung/plung_keyring.h>
 #include <plung/plung_mem.h>
+#include <plung/plung_status.h>
 
 #include "../crypto/bytes_util.h"
 
 #include <stdatomic.h>
+#include <stdint.h>
 #include <string.h>
 
-#define PLUNG_DEK_WRAP_AAD_PREFIX "plung.dek"       /* 9 bytes */
-#define PLUNG_DEK_WRAP_AAD_LEN 21u                  /* + key_id(8) + version(4) */
-#define PLUNG_KEYRING_EXPORT_MAGIC "PKR1"
+#define PLUNG_DEK_WRAP_AAD_LEN 21u /* "plung.dek"(9) + key_id(8) + version(4) */
 #define PLUNG_KEYRING_EXPORT_VERSION 1u
+
+/* Fixed-width byte fields, not C strings: no terminator is ever copied. */
+static const uint8_t dek_wrap_aad_prefix[9] = {'p', 'l', 'u', 'n', 'g', '.', 'd', 'e', 'k'};
+static const uint8_t keyring_export_magic[4] = {'P', 'K', 'R', '1'};
 
 /* AAD binding the wrapped DEK to its identity (key_id + version): a
  * swapped key_id makes the unwrap fail instead of silently mislabeling. */
-static void dek_wrap_aad(uint64_t key_id, uint32_t version, uint8_t aad[PLUNG_DEK_WRAP_AAD_LEN]) {
-  memcpy(aad, PLUNG_DEK_WRAP_AAD_PREFIX, 9U);
+static void dek_wrap_aad(uint64_t key_id, uint8_t aad[PLUNG_DEK_WRAP_AAD_LEN], uint32_t version) {
+  memcpy(aad, dek_wrap_aad_prefix, sizeof(dek_wrap_aad_prefix));
   plung_put_u64_be(aad + 9U, key_id);
   plung_put_u32_be(aad + 17U, version);
 }
 
-static const plung_dek_t *find_dek(const plung_keyring_t *kr, uint64_t key_id) {
+/* Index of the entry for key_id, or dek_count when it is not in the ring. */
+static uint32_t dek_index(const plung_keyring_t *kr, uint64_t key_id) {
   uint32_t i;
 
   for (i = 0U; i < kr->dek_count; i++) {
     if (kr->deks[i].key_id == key_id) {
-      return &kr->deks[i];
+      break;
     }
   }
-  return NULL;
+  return i;
+}
+
+static const plung_dek_t *find_dek(const plung_keyring_t *kr, uint64_t key_id) {
+  uint32_t i = dek_index(kr, key_id);
+
+  return (i < kr->dek_count) ? &kr->deks[i] : NULL;
 }
 
 static plung_dek_t *find_dek_mut(plung_keyring_t *kr, uint64_t key_id) {
-  return (plung_dek_t *)(uintptr_t)find_dek(kr, key_id);
+  uint32_t i = dek_index(kr, key_id);
+
+  return (i < kr->dek_count) ? &kr->deks[i] : NULL;
 }
 
 int plung_keyring_init(plung_keyring_t *kr, const uint8_t master_key[PLUNG_KEY_LEN]) {
@@ -48,12 +62,11 @@ int plung_keyring_init(plung_keyring_t *kr, const uint8_t master_key[PLUNG_KEY_L
   }
   memset(kr, 0, sizeof(*kr));
   return plung_crypto_hkdf_sha256(master_key, PLUNG_KEY_LEN, NULL, 0U,
-                                  (const uint8_t *)PLUNG_KEK_INFO,
-                                  strlen(PLUNG_KEK_INFO), kr->kek.bytes, PLUNG_KEY_LEN);
+                                  (const uint8_t *)PLUNG_KEK_INFO, strlen(PLUNG_KEK_INFO),
+                                  kr->kek.bytes, PLUNG_KEY_LEN);
 }
 
-int plung_keyring_add_dek(plung_keyring_t *kr, uint64_t key_id, uint32_t version,
-                          uint8_t algo) {
+int plung_keyring_add_dek(plung_keyring_t *kr, const plung_dek_spec_t *spec) {
   const plung_crypto_backend_t *be;
   plung_dek_t *entry;
   uint8_t dek_pt[PLUNG_KEY_LEN];
@@ -61,19 +74,16 @@ int plung_keyring_add_dek(plung_keyring_t *kr, uint64_t key_id, uint32_t version
   size_t nonce_len = 0U;
   size_t ct_len = 0U;
   size_t tag_len = 0U;
-  uint32_t i;
   int rc;
 
-  if (kr == NULL || key_id == 0U) {
+  if (kr == NULL || spec == NULL || spec->key_id == 0U) {
     return PLUNG_ERR_ARG; /* key_id 0 is reserved: "no primary" */
   }
   if (kr->dek_count >= PLUNG_KEYRING_MAX_DEKS) {
     return PLUNG_ERR_RANGE;
   }
-  for (i = 0U; i < kr->dek_count; i++) {
-    if (kr->deks[i].key_id == key_id) {
-      return PLUNG_ERR_ARG;
-    }
+  if (find_dek(kr, spec->key_id) != NULL) {
+    return PLUNG_ERR_ARG;
   }
   be = plung_crypto_backend_for(PLUNG_ALGO_AES_256_GCM);
   if (be == NULL) {
@@ -81,22 +91,21 @@ int plung_keyring_add_dek(plung_keyring_t *kr, uint64_t key_id, uint32_t version
   }
   entry = &kr->deks[kr->dek_count];
   memset(entry, 0, sizeof(*entry));
-  entry->key_id = key_id;
-  entry->version = version;
-  entry->algo = algo;
+  entry->key_id = spec->key_id;
+  entry->version = spec->version;
+  entry->algo = spec->algo;
   entry->status = PLUNG_DEK_ACTIVE;
 
   rc = plung_crypto_random_bytes(dek_pt, PLUNG_KEY_LEN);
   if (rc != PLUNG_OK) {
     return rc;
   }
-  dek_wrap_aad(key_id, version, aad);
+  dek_wrap_aad(spec->key_id, aad, spec->version);
   /* nonce_in = NULL: the backend draws a fresh random 96-bit wrap nonce
    * directly into the entry (nonce reuse is impossible by construction). */
-  rc = be->seal(&kr->kek, PLUNG_ALGO_AES_256_GCM, NULL, 0U, aad, sizeof(aad), dek_pt,
-                PLUNG_KEY_LEN, entry->wrap_nonce, PLUNG_NONCE_LEN, &nonce_len,
-                entry->wrapped, PLUNG_KEY_LEN, &ct_len, entry->wrapped + PLUNG_KEY_LEN,
-                PLUNG_TAG_LEN, &tag_len);
+  rc = be->seal(&kr->kek, PLUNG_ALGO_AES_256_GCM, NULL, 0U, aad, sizeof(aad), dek_pt, PLUNG_KEY_LEN,
+                entry->wrap_nonce, PLUNG_NONCE_LEN, &nonce_len, entry->wrapped, PLUNG_KEY_LEN,
+                &ct_len, entry->wrapped + PLUNG_KEY_LEN, PLUNG_TAG_LEN, &tag_len);
   plung_memzero(dek_pt, sizeof(dek_pt));
   if (rc != PLUNG_OK) {
     return rc;
@@ -107,7 +116,7 @@ int plung_keyring_add_dek(plung_keyring_t *kr, uint64_t key_id, uint32_t version
   kr->dek_count++;
   kr->active_count++;
   if (kr->primary_key_id == 0U) {
-    kr->primary_key_id = key_id; /* first DEK becomes primary */
+    kr->primary_key_id = spec->key_id; /* first DEK becomes primary */
   }
   kr->generation++;
   return PLUNG_OK;
@@ -149,8 +158,8 @@ int plung_keyring_retire_dek(plung_keyring_t *kr, uint64_t key_id) {
   return PLUNG_OK;
 }
 
-int plung_keyring_lookup(const plung_keyring_t *kr, uint64_t key_id,
-                         plung_crypto_key_t *dek_out, uint8_t *status_out) {
+int plung_keyring_lookup(const plung_keyring_t *kr, uint64_t key_id, plung_crypto_key_t *dek_out,
+                         uint8_t *status_out) {
   const plung_crypto_backend_t *be;
   const plung_dek_t *entry;
   uint8_t aad[PLUNG_DEK_WRAP_AAD_LEN];
@@ -168,11 +177,10 @@ int plung_keyring_lookup(const plung_keyring_t *kr, uint64_t key_id,
   if (be == NULL) {
     return PLUNG_ERR_NO_BACKEND;
   }
-  dek_wrap_aad(entry->key_id, entry->version, aad);
+  dek_wrap_aad(entry->key_id, aad, entry->version);
   rc = be->open(&kr->kek, PLUNG_ALGO_AES_256_GCM, entry->wrap_nonce, PLUNG_NONCE_LEN, aad,
-                sizeof(aad), entry->wrapped, PLUNG_KEY_LEN,
-                entry->wrapped + PLUNG_KEY_LEN, PLUNG_TAG_LEN, dek_out->bytes,
-                PLUNG_KEY_LEN, &pt_len);
+                sizeof(aad), entry->wrapped, PLUNG_KEY_LEN, entry->wrapped + PLUNG_KEY_LEN,
+                PLUNG_TAG_LEN, dek_out->bytes, PLUNG_KEY_LEN, &pt_len);
   if (rc != PLUNG_OK) {
     return rc; /* wrong KEK or tampered entry: PLUNG_ERR_AUTH */
   }
@@ -189,9 +197,9 @@ uint32_t plung_keyring_active_count(const plung_keyring_t *kr) {
   return (kr != NULL) ? kr->active_count : 0U;
 }
 
-int plung_keyring_seal(const plung_keyring_t *kr, uint8_t algo, const uint8_t *aad,
-                       size_t aad_len, const uint8_t *pt, size_t pt_len, uint8_t *out,
-                       size_t out_cap, size_t *out_len) {
+int plung_keyring_seal(const plung_keyring_t *kr, uint8_t algo, const uint8_t *aad, size_t aad_len,
+                       const uint8_t *pt, size_t pt_len, uint8_t *out, size_t out_cap,
+                       size_t *out_len) {
   const plung_dek_t *primary;
   plung_crypto_key_t dek;
   uint8_t use_algo;
@@ -207,21 +215,20 @@ int plung_keyring_seal(const plung_keyring_t *kr, uint8_t algo, const uint8_t *a
   if (primary->status != PLUNG_DEK_ACTIVE) {
     return PLUNG_ERR_STATE;
   }
-  use_algo = (algo != 0U) ? algo : ((primary->algo != 0U) ? primary->algo
-                                                          : PLUNG_ALGO_AES_256_GCM);
+  use_algo = (algo != 0U) ? algo : ((primary->algo != 0U) ? primary->algo : PLUNG_ALGO_AES_256_GCM);
   rc = plung_keyring_lookup(kr, primary->key_id, &dek, NULL);
   if (rc != PLUNG_OK) {
     return rc;
   }
-  rc = plung_crypto_seal(&dek, primary->key_id, use_algo, aad, aad_len, pt, pt_len, out,
-                         out_cap, out_len);
+  rc = plung_crypto_seal(use_algo, &dek, primary->key_id, aad, aad_len, pt, pt_len, out, out_cap,
+                         out_len);
   plung_memzero(&dek, sizeof(dek));
   return rc;
 }
 
-int plung_keyring_open(const plung_keyring_t *kr, const uint8_t *blob, size_t blob_len,
-                       const uint8_t *aad, size_t aad_len, uint8_t *out, size_t out_cap,
-                       size_t *out_len, uint64_t *key_id_out) {
+int plung_keyring_open(const plung_keyring_t *kr, uint64_t *key_id_out, const uint8_t *blob,
+                       size_t blob_len, const uint8_t *aad, size_t aad_len, uint8_t *out,
+                       size_t out_cap, size_t *out_len) {
   plung_ct_header_t hdr;
   plung_crypto_key_t dek;
   size_t header_len = 0U;
@@ -246,8 +253,7 @@ int plung_keyring_open(const plung_keyring_t *kr, const uint8_t *blob, size_t bl
   return rc;
 }
 
-int plung_keyring_export(const plung_keyring_t *kr, uint8_t *out, size_t cap,
-                         size_t *written) {
+int plung_keyring_export(const plung_keyring_t *kr, uint8_t *out, size_t cap, size_t *written) {
   size_t need;
   size_t off;
   uint32_t i;
@@ -262,7 +268,7 @@ int plung_keyring_export(const plung_keyring_t *kr, uint8_t *out, size_t cap,
   if (cap < need) {
     return PLUNG_ERR_RANGE;
   }
-  memcpy(out, PLUNG_KEYRING_EXPORT_MAGIC, 4U);
+  memcpy(out, keyring_export_magic, sizeof(keyring_export_magic));
   out[4] = PLUNG_KEYRING_EXPORT_VERSION;
   {
     uint8_t *p = out + 5;
@@ -301,8 +307,8 @@ int plung_keyring_export(const plung_keyring_t *kr, uint8_t *out, size_t cap,
   return PLUNG_OK;
 }
 
-int plung_keyring_import(const uint8_t *buf, size_t len,
-                         const uint8_t master_key[PLUNG_KEY_LEN], plung_keyring_t *kr) {
+int plung_keyring_import(const uint8_t *buf, size_t len, const uint8_t master_key[PLUNG_KEY_LEN],
+                         plung_keyring_t *kr) {
   size_t need;
   uint32_t count;
   uint32_t i;
@@ -312,7 +318,8 @@ int plung_keyring_import(const uint8_t *buf, size_t len,
     return PLUNG_ERR_ARG;
   }
   if (len < PLUNG_KEYRING_EXPORT_HDR ||
-      memcmp(buf, PLUNG_KEYRING_EXPORT_MAGIC, 4U) != 0 || buf[4] != PLUNG_KEYRING_EXPORT_VERSION) {
+      memcmp(buf, keyring_export_magic, sizeof(keyring_export_magic)) != 0 ||
+      buf[4] != PLUNG_KEYRING_EXPORT_VERSION) {
     return PLUNG_ERR_FORMAT;
   }
   count = ((uint32_t)buf[5] << 8) | (uint32_t)buf[6];
@@ -396,8 +403,7 @@ int plung_policy_auth_key(const uint8_t master_key[PLUNG_KEY_LEN], plung_crypto_
                                   strlen(PLUNG_POLICY_AUTH_INFO), out->bytes, PLUNG_KEY_LEN);
 }
 
-void plung_keyring_snapshot_init(plung_keyring_snapshot_t *snap,
-                                 const plung_keyring_t *initial) {
+void plung_keyring_snapshot_init(plung_keyring_snapshot_t *snap, const plung_keyring_t *initial) {
   if (snap != NULL) {
     atomic_store(&snap->current, initial);
   }
