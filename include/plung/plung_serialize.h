@@ -25,7 +25,7 @@
 #ifndef PLUNG_SERIALIZE_H
 #define PLUNG_SERIALIZE_H
 
-#include <plung/plung_status.h>
+#include <plung/plung_bytes.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -80,20 +80,22 @@ typedef struct plung_value {
   plung_value_body_t as; /**< the value; unused for NULL */
 } plung_value_t;
 
-/** Encoded size of `v` (including the tag byte); PLUNG_ERR_ARG if `v` holds
- * an invalid combination (bad tag, scale > 18, bool not 0/1, NULL body,
- * string/bytes NULL pointer with non-zero length). */
+/** Encoded size of `v`, including the tag byte. Returns PLUNG_ERR_ARG if `v`
+ * is not a legal value: unknown tag, scale above 18, bool other than 0 or 1,
+ * a NULL pointer with a length, or a string that is not UTF-8. */
 int plung_serialized_size(const plung_value_t *v, size_t *out);
 
-/** Serialize `v` into out; *written receives bytes written (never partial:
- * on error *written is left untouched). */
-int plung_serialize_value(const plung_value_t *v, uint8_t *out, size_t cap, size_t *written);
+/** Encode `v` at out->ptr and set out->len.
+ * Returns PLUNG_ERR_ARG as above or PLUNG_ERR_RANGE if it does not fit; then
+ * nothing is written and out->len is 0. */
+int plung_serialize_value(const plung_value_t *v, plung_buf_t *out);
 
-/** Parse one value from buf; *consumed receives bytes used. String/bytes
- * pointers in `v` borrow from `buf`. Rejects: unknown tag, truncated
- * body, length prefixes larger than the remaining input, scale > 18,
- * bool byte not 0/1. */
-int plung_deserialize_value(const uint8_t *buf, size_t len, plung_value_t *v, size_t *consumed);
+/** Parse the value at the start of `in`; *consumed receives its length.
+ * String and bytes bodies borrow from `in`. Returns PLUNG_ERR_FORMAT, with
+ * `v` zeroed, for an unknown tag, a truncated body, a length beyond the end
+ * of `in`, scale above 18, a bool other than 0 or 1, or a string that is not
+ * UTF-8 (wire-spec §5). */
+int plung_deserialize_value(plung_bytes_t in, plung_value_t *v, size_t *consumed);
 
 #ifdef __cplusplus
 }

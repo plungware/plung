@@ -3,12 +3,14 @@
 #include "test_native.h"
 
 #include <plung/plung_alloc.h>
+#include <plung/plung_bytes.h>
 #include <plung/plung_io.h>
 #include <plung/plung_wire.h>
 
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -53,7 +55,11 @@ void pt_remove_file(const char *path) { (void)remove(path); }
 
 int pt_write_secret(const char *path, pt_access_t access, const void *data, size_t len) {
   /* Protected DACLs, so nothing is inherited from the test directory. */
-  const char *sddl = (access == PT_ACCESS_OWNER_ONLY) ? "D:P(A;;FA;;;OW)" : "D:P(A;;FA;;;WD)";
+  return pt_write_secret_sddl(
+      path, (access == PT_ACCESS_OWNER_ONLY) ? "D:P(A;;FA;;;OW)" : "D:P(A;;FA;;;WD)", data, len);
+}
+
+int pt_write_secret_sddl(const char *path, const char *sddl, const void *data, size_t len) {
   SECURITY_ATTRIBUTES attributes = {sizeof(attributes), NULL, FALSE};
   HANDLE file;
   DWORD written = 0U;
@@ -73,6 +79,14 @@ int pt_write_secret(const char *path, pt_access_t access, const void *data, size
   ok = len == 0U || (WriteFile(file, data, (DWORD)len, &written, NULL) && written == (DWORD)len);
   CloseHandle(file);
   return ok ? 0 : -1;
+}
+
+/* Reads this process's memory without touching it, so an unmapped page is an
+ * error and not a crash. */
+static int read_self(uintptr_t address, uint8_t *out, size_t len) {
+  SIZE_T got = 0U;
+
+  return ReadProcessMemory(GetCurrentProcess(), (LPCVOID)address, out, len, &got) && got == len;
 }
 
 long pt_open_handles(void) {
@@ -122,6 +136,20 @@ int pt_write_secret(const char *path, pt_access_t access, const void *data, size
   return ok ? 0 : -1;
 }
 
+/* Reads this process's memory without touching it, so an unmapped page is an
+ * error and not a crash, and no sanitizer objects to a dead stack frame. */
+static int read_self(uintptr_t address, uint8_t *out, size_t len) {
+  int fd = open("/proc/self/mem", O_RDONLY | O_CLOEXEC);
+  ssize_t got;
+
+  if (fd < 0) {
+    return 0;
+  }
+  got = pread(fd, out, len, (off_t)address);
+  (void)close(fd);
+  return got == (ssize_t)len;
+}
+
 long pt_open_handles(void) {
   long count = 0;
   int fd;
@@ -153,6 +181,75 @@ static int native_thread_start(pt_thread_t *thread) {
 static void native_thread_join(pt_thread_t *thread) { (void)pthread_join(thread->handle, NULL); }
 
 #endif /* _WIN32 */
+
+#define SCAN_PAGE 4096U
+#define SCAN_PAGES 65U
+
+/* With ASan the locals of instrumented functions may live on the heap; these
+ * two are about the real stack. */
+#ifdef _WIN32
+#define ON_REAL_STACK
+#else
+#define ON_REAL_STACK __attribute__((noinline, no_sanitize_address))
+#endif
+
+ON_REAL_STACK void pt_call_deep(void (*body)(void *arg), void *arg) {
+  uint8_t room[2U * SCAN_PAGE];
+  uint8_t *volatile used = room; /* keeps the array in the frame */
+
+  used[0] = 0U;
+  body(arg);
+  used[sizeof(room) - 1U] = 0U;
+}
+
+static int contains(plung_bytes_t data, plung_bytes_t pattern) {
+  size_t i;
+
+  for (i = 0U; i + pattern.len <= data.len; i++) {
+    if (memcmp(data.ptr + i, pattern.ptr, pattern.len) == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int pt_memory_contains(uintptr_t address, plung_bytes_t pattern, size_t size) {
+  static uint8_t copy[SCAN_PAGE];
+
+  if (size > sizeof(copy) || !read_self(address, copy, size)) {
+    return -1;
+  }
+  return contains(plung_bytes(copy, size), pattern);
+}
+
+ON_REAL_STACK int pt_stack_contains(const void *pattern, size_t len) {
+  static uint8_t copy[(size_t)SCAN_PAGES * SCAN_PAGE];
+  uint8_t here = 0U;
+  uintptr_t top = ((uintptr_t)&here / SCAN_PAGE + 1U) * SCAN_PAGE;
+  size_t start = sizeof(copy); /* filled from the end, downwards */
+
+  if (read_self(top, copy, SCAN_PAGE)) {
+    top += SCAN_PAGE; /* the callers' frames, unless the stack ends here */
+  }
+  while (start > 0U &&
+         read_self(top - (sizeof(copy) - start) - SCAN_PAGE, copy + start - SCAN_PAGE, SCAN_PAGE)) {
+    start -= SCAN_PAGE;
+  }
+  if (start == sizeof(copy)) {
+    return -1;
+  }
+  return contains(plung_bytes(copy + start, sizeof(copy) - start), plung_bytes(pattern, len));
+}
+
+ON_REAL_STACK int pt_stack_scan_works(void) {
+  static const uint8_t pattern[16] = {0x9A, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0xA9};
+  uint8_t planted[sizeof(pattern)];
+  uint8_t *volatile target = planted; /* keeps it one array in memory */
+  int before = pt_stack_contains(pattern, sizeof(pattern));
+
+  memcpy(target, pattern, sizeof(pattern));
+  return before == 0 && pt_stack_contains(pattern, sizeof(pattern)) == 1 && target[0] == 0x9AU;
+}
 
 pt_thread_t *pt_thread_start(void (*body)(void *arg), void *arg) {
   pt_thread_t *thread = (pt_thread_t *)plung_malloc(sizeof(*thread));

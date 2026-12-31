@@ -1,0 +1,54 @@
+name: Set up vcpkg
+description: >-
+  Check out and bootstrap vcpkg at the baseline pinned in vcpkg.json and set
+  VCPKG_ROOT for the following steps.
+inputs:
+  triplet:
+    description: vcpkg triplet; part of the cache key
+    required: true
+  use-cache:
+    description: "'false' builds every package from source"
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Read the pinned vcpkg baseline
+      id: pin
+      shell: bash
+      run: |
+        set -euo pipefail
+        baseline="$(jq -er '."builtin-baseline"' vcpkg.json)"
+        [[ "${baseline}" =~ ^[0-9a-f]{40}$ ]]
+        echo "baseline=${baseline}" >> "${GITHUB_OUTPUT}"
+        # The compiler is part of the vcpkg cache key and changes with the
+        # runner image.
+        echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "${GITHUB_OUTPUT}"
+        root="${GITHUB_WORKSPACE//\\//}"
+        {
+          echo "VCPKG_ROOT=${root}/.vcpkg"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=${root}/.vcpkg-cache"
+          echo "VCPKG_DISABLE_METRICS=1"
+        } >> "${GITHUB_ENV}"
+        mkdir -p .vcpkg-cache
+    - name: Check out vcpkg at the baseline
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: microsoft/vcpkg
+        ref: ${{ steps.pin.outputs.baseline }}
+        path: .vcpkg
+        persist-credentials: false
+    - name: Restore the vcpkg binary cache
+      if: inputs.use-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .vcpkg-cache
+        key: vcpkg-${{ inputs.triplet }}-${{ hashFiles('vcpkg.json') }}-${{ steps.pin.outputs.image }}
+        restore-keys: vcpkg-${{ inputs.triplet }}-${{ hashFiles('vcpkg.json') }}-
+    - name: Bootstrap vcpkg (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: .vcpkg/bootstrap-vcpkg.sh -disableMetrics
+    - name: Bootstrap vcpkg (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: ./.vcpkg/bootstrap-vcpkg.bat -disableMetrics

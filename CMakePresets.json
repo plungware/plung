@@ -66,6 +66,21 @@
       "inherits": "openssl-base",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
       "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-windows-static" }
+    },
+    {
+      "name": "openssl-debug",
+      "displayName": "Debug + pinned static OpenSSL, for valgrind (Linux, needs VCPKG_ROOT)",
+      "inherits": [ "debug", "openssl-linux" ]
+    },
+    {
+      "name": "openssl-asan-ubsan",
+      "displayName": "Debug + ASan/UBSan + pinned static OpenSSL (Linux, needs VCPKG_ROOT)",
+      "inherits": [ "sanitize-asan-ubsan", "openssl-linux" ]
+    },
+    {
+      "name": "openssl-tsan",
+      "displayName": "Debug + TSan + pinned static OpenSSL (Linux, needs VCPKG_ROOT)",
+      "inherits": [ "sanitize-tsan", "openssl-linux" ]
     }
   ],
   "buildPresets": [

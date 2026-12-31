@@ -1,7 +1,7 @@
 /**
  * @file
- * Wire protocol primitives — framing, version encoding, tagged-value
- * validation, error-frame layout. Byte-for-byte mirror of docs/v1/wire-spec.md (LOCKED).
+ * Wire protocol primitives — framing, version encoding, error-frame layout.
+ * Tagged values are in plung_serialize.h. Byte-for-byte mirror of docs/v1/wire-spec.md (LOCKED).
  *
  * All multi-byte integers on the wire are big-endian (wire-spec §1).
  */
@@ -9,7 +9,6 @@
 #define PLUNG_WIRE_H
 
 #include <plung/plung_err.h>
-#include <plung/plung_serialize.h> /* value tags and plung_value_t (wire-spec §5) */
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -194,22 +193,6 @@ int plung_frame_reader_next(plung_frame_reader_t *reader, plung_frame_view_t *ou
 /** Erase already-consumed bytes (they may hold a token or plaintext) and
  * release the buffer when nothing is left in it. Invalidates views. */
 void plung_frame_reader_trim(plung_frame_reader_t *reader);
-
-/* ------------------------------------------------------------------ */
-/* Tagged values (wire-spec §5)                                        */
-/* ------------------------------------------------------------------ */
-
-/**
- * Decode one tagged value received from a peer: the canonical decoder
- * (plung_deserialize_value) plus the wire rule that a string must be valid
- * UTF-8. Returns 0 with *consumed set, or -1 for anything malformed. String
- * and bytes values borrow from src.
- */
-int plung_wire_value_decode(const uint8_t *src, size_t len, plung_value_t *out, size_t *consumed);
-
-/** UTF-8 structural validation (overlongs, surrogates, > U+10FFFF rejected).
- * Returns 1 when [data, data+len) is valid UTF-8 (empty is valid). */
-int plung_utf8_valid(const uint8_t *data, size_t len);
 
 /* ------------------------------------------------------------------ */
 /* Error frame payload (wire-spec §9)                                  */

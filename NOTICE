@@ -13,5 +13,10 @@ This product bundles SQLite (https://sqlite.org/) — the amalgamation under
 third_party/sqlite/ — which is in the public domain (SQLite's blessing:
 https://sqlite.org/copyright.html).
 
+The known-answer vectors for AES-256-SIV in tests/unit/crypto/kat_vectors.inc
+are taken from Project Wycheproof (https://github.com/C2SP/wycheproof),
+licensed under the Apache License, Version 2.0. They were converted to C and
+are used in tests only; no build output contains them.
+
 Third-party attributions are reviewed and completed before the v1.0 release
 (see docs/v1/roadmap/phase-7-release.md, Phase 7 NOTICE review).

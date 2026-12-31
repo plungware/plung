@@ -4,10 +4,6 @@
  *
  * Contract: 0 = success, negative = error. No errno value ever crosses a
  * module boundary or reaches the wire — callers translate at the boundary.
- *
- * Note (Phase 2): this header is introduced by the crypto/keyring work.
- * If Phase 1 lands a global error model, these codes fold into it in one
- * place rather than being redefined — see the Phase 2 handoff notes.
  */
 #ifndef PLUNG_STATUS_H
 #define PLUNG_STATUS_H
@@ -19,7 +15,7 @@ typedef enum plung_status {
   PLUNG_ERR_NOMEM = -2,       /**< allocation failed (fail closed) */
   PLUNG_ERR_RANGE = -3,       /**< buffer too small or length out of range */
   PLUNG_ERR_FORMAT = -4,      /**< malformed header / encoding (bounds check) */
-  PLUNG_ERR_UNSUPPORTED = -5, /**< algorithm or primitive not available */
+  PLUNG_ERR_UNSUPPORTED = -5, /**< algorithm or format version this build lacks */
   PLUNG_ERR_DISABLED = -6,    /**< feature present but explicitly disabled */
   PLUNG_ERR_NO_BACKEND = -7,  /**< no registered backend provides the algo */
   PLUNG_ERR_AUTH = -8,        /**< AEAD authentication failed: tamper/wrong key */

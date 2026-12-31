@@ -25,6 +25,16 @@ add_test(NAME layout_check
     "-DPLUNG_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/layout_check.cmake")
 
+# OpenSSL stays behind the crypto facade (roadmap/phase-2 exit criterion 7).
+add_test(NAME openssl_boundary
+  COMMAND "${CMAKE_COMMAND}"
+    "-DPLUNG_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/openssl_boundary_check.cmake")
+add_test(NAME openssl_boundary_selftest
+  COMMAND "${CMAKE_COMMAND}"
+    "-DPLUNG_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/openssl_boundary"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/openssl_boundary_selftest.cmake")
+
 # Python tests: a smoke test that proves pytest runs through ctest, and the
 # daemon test, which starts the real executable and speaks the protocol with
 # its own small client. sdk/python grows on this wiring in Phase 4.

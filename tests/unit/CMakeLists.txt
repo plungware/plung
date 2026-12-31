@@ -11,6 +11,7 @@ function(plung_add_unit_test name)
 endfunction()
 
 plung_add_unit_test(test_version)
+plung_add_unit_test(test_utf8)
 plung_add_unit_test(test_alloc)
 plung_add_unit_test(test_err)
 plung_add_unit_test(test_error_frame)
@@ -27,7 +28,7 @@ target_link_libraries(test_auth PRIVATE plung_test_support)
 # Links whatever backend this build has, so it covers both the fail-closed
 # build and the one with OpenSSL.
 plung_add_unit_test(test_backends)
-target_link_libraries(test_backends PRIVATE plung_crypto_openssl)
+target_link_libraries(test_backends PRIVATE plung_crypto_openssl plung_keyring)
 if(PLUNG_WITH_OPENSSL)
   target_compile_definitions(test_backends PRIVATE PLUNG_TEST_WITH_OPENSSL=1)
   add_test(NAME openssl_is_static
@@ -36,3 +37,6 @@ if(PLUNG_WITH_OPENSSL)
       "-DPLUNG_COMPILER=${CMAKE_C_COMPILER}"
       -P "${PROJECT_SOURCE_DIR}/tests/integration/static_openssl_check.cmake")
 endif()
+
+add_subdirectory(crypto)
+add_subdirectory(keyring)

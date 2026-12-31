@@ -1,32 +1,36 @@
 /*
- * Internal helpers shared by the OpenSSL-family backends. Private to
- * src/crypto/backends/ — deliberately carries NO OpenSSL types so the
- * DET backend can reuse the AES-GCM path through plain bytes.
+ * What the files in this directory share, plus AES-256-SIV with a key of the
+ * caller's choice, which the published vectors need. Free of OpenSSL types.
+ * Argument rules and failure behaviour are those of the vtable in
+ * include/plung/plung_crypto.h.
  */
 #ifndef PLUNG_OPENSSL_BACKEND_H
 #define PLUNG_OPENSSL_BACKEND_H
 
+#include <plung/plung_bytes.h>
+#include <plung/plung_crypto.h>
+
 #include <stddef.h>
 #include <stdint.h>
 
-/* Raw AES-256-GCM (no framing): used by the openssl and DET backends. */
-int plung_backend_aes_gcm_seal(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad,
-                               size_t aad_len, uint8_t tag[16], const uint8_t *pt, size_t pt_len,
-                               uint8_t *ct);
-int plung_backend_aes_gcm_open(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad,
-                               size_t aad_len, const uint8_t *ct, size_t ct_len,
-                               const uint8_t tag[16], uint8_t *pt);
+#define PLUNG_SIV_KEY_LEN 64u
 
-/* HKDF-SHA256 (RFC 5869) — also used to derive the DET subkeys. */
-int plung_backend_hkdf_sha256(const uint8_t *ikm, size_t ikm_len, const uint8_t *salt,
-                              size_t salt_len, const uint8_t *info, size_t info_len, uint8_t *out,
-                              size_t out_len);
+/* RFC 5297 order: S2V key, then CTR key. */
+typedef struct plung_siv_key {
+  uint8_t bytes[PLUNG_SIV_KEY_LEN];
+} plung_siv_key_t;
 
-/* HMAC-SHA256 one-shot — DET derives its nonce through this. */
-int plung_backend_hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *msg,
-                              size_t msg_len, uint8_t out[32]);
+int plung_openssl_hkdf(const plung_hkdf_t *hkdf, uint8_t *out, size_t out_len);
 
-/* Register the experimental DET-GCM-256 backend (det_gcm_backend.c). */
+/* AES-256-SIV with aead->aad as the only associated-data component, even if it
+ * is empty; aead->tag is the synthetic IV. The other fields are not looked at.
+ * Works only while the backend below is registered. */
+int plung_openssl_siv_seal(const plung_siv_key_t *key, plung_aead_t *aead, plung_bytes_t pt,
+                           uint8_t *ct);
+int plung_openssl_siv_open(const plung_siv_key_t *key, const plung_aead_t *aead, plung_bytes_t ct,
+                           uint8_t *pt);
+
+/* Register the experimental deterministic backend (det_siv_backend.c). */
 int plung_det_backend_register(void);
 
 #endif /* PLUNG_OPENSSL_BACKEND_H */

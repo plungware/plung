@@ -1,335 +1,332 @@
 /*
- * Crypto facade — backend registry, high-level seal/open, DET gate, AAD
- * builder, primitive dispatch (include/plung/plung_crypto.h).
- *
- * The facade itself contains no cryptography: it validates arguments and
- * lengths (checked arithmetic via plung_size_add), serializes the
- * self-describing header, and delegates to the registered vtable backend
- * (decision #6 — OpenSSL stays behind src/crypto/backends/).
- *
- * open() decrypts into a temporary buffer first so that a failed
- * authentication NEVER writes plaintext (not even unauthenticated
- * plaintext) to the caller's buffer.
+ * Crypto facade: backend registry, DET gate, blob seal/open, associated data
+ * and dispatch of the primitives (include/plung/plung_crypto.h). There is no
+ * cryptography here; it checks arguments, so that backends need not, and
+ * makes sure that a failure leaves no partial result behind.
  */
 #include <plung/plung_alloc.h>
+#include <plung/plung_bytes.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_mem.h>
 #include <plung/plung_status.h>
+#include <plung/plung_utf8.h>
 
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-static plung_crypto_backend_t g_backends[PLUNG_CRYPTO_BACKEND_MAX];
-static size_t g_backend_count;
-static atomic_int g_det_enabled; /* invariant I4: 0 = off (default) */
+#define CAPS_AEAD (PLUNG_CAP_AES_GCM | PLUNG_CAP_CHACHA | PLUNG_CAP_DET)
 
-static int algo_cap(uint8_t algo, uint32_t *cap_out) {
-  switch (algo) {
-  case PLUNG_ALGO_AES_256_GCM:
-    *cap_out = PLUNG_CAP_AES_GCM;
-    return 0;
-  case PLUNG_ALGO_CHACHA20_POLY1305:
-    *cap_out = PLUNG_CAP_CHACHA;
-    return 0;
-  case PLUNG_ALGO_DET_GCM_256:
-    *cap_out = PLUNG_CAP_DET;
-    return 0;
-  default:
-    return -1;
-  }
+static plung_crypto_backend_t backends[PLUNG_CRYPTO_BACKEND_MAX];
+static size_t backend_count;
+static atomic_int det_enabled; /* invariant I4: 0 = off, the default */
+
+static int is_valid(plung_bytes_t bytes) { return bytes.ptr != NULL || bytes.len == 0U; }
+
+/* ------------------------------------------------------------------ */
+/* Registry                                                            */
+/* ------------------------------------------------------------------ */
+
+static int keeps_promises(const plung_crypto_backend_t *backend) {
+  uint32_t caps = backend->caps;
+
+  return ((caps & CAPS_AEAD) == 0U || (backend->seal != NULL && backend->open != NULL)) &&
+         ((caps & PLUNG_CAP_RNG) == 0U || backend->random_bytes != NULL) &&
+         ((caps & PLUNG_CAP_HKDF) == 0U || backend->hkdf_sha256 != NULL) &&
+         ((caps & PLUNG_CAP_HMAC) == 0U || backend->hmac_sha256 != NULL);
 }
 
 int plung_crypto_register_backend(const plung_crypto_backend_t *backend) {
   size_t i;
 
-  if (backend == NULL || backend->name == NULL || backend->name[0] == '\0' ||
-      backend->seal == NULL || backend->open == NULL || backend->nonce_len == NULL ||
-      backend->tag_len == NULL) {
+  if (backend == NULL || backend->name == NULL || backend->name[0] == '\0' || backend->caps == 0U ||
+      !keeps_promises(backend)) {
     return PLUNG_ERR_ARG;
   }
-  for (i = 0U; i < g_backend_count; i++) {
-    if (strcmp(g_backends[i].name, backend->name) == 0) {
-      return PLUNG_ERR_RANGE; /* duplicate name: fail closed */
-    }
-  }
-  if (g_backend_count >= PLUNG_CRYPTO_BACKEND_MAX) {
+  if (backend_count >= PLUNG_CRYPTO_BACKEND_MAX) {
     return PLUNG_ERR_RANGE;
   }
-  g_backends[g_backend_count] = *backend;
-  g_backend_count++;
+  for (i = 0U; i < backend_count; i++) {
+    if (strcmp(backends[i].name, backend->name) == 0) {
+      return PLUNG_ERR_RANGE;
+    }
+  }
   if (backend->init != NULL) {
     int rc = backend->init();
-    if (rc != 0) {
-      g_backend_count--; /* roll back the registration */
+    if (rc != PLUNG_OK) {
       return rc;
     }
   }
+  backends[backend_count] = *backend;
+  backend_count++;
   return PLUNG_OK;
-}
-
-const plung_crypto_backend_t *plung_crypto_backend_for(uint8_t algo) {
-  uint32_t want = 0U;
-  size_t i;
-
-  if (algo_cap(algo, &want) != 0) {
-    return NULL;
-  }
-  for (i = 0U; i < g_backend_count; i++) {
-    if ((g_backends[i].caps & want) != 0U) {
-      return &g_backends[i];
-    }
-  }
-  return NULL;
 }
 
 const plung_crypto_backend_t *plung_crypto_backend_with(uint32_t cap) {
   size_t i;
 
-  if (cap == 0U) {
-    return NULL;
-  }
-  for (i = 0U; i < g_backend_count; i++) {
-    if ((g_backends[i].caps & cap) == cap) {
-      return &g_backends[i];
+  for (i = 0U; cap != 0U && i < backend_count; i++) {
+    if ((backends[i].caps & cap) == cap) {
+      return &backends[i];
     }
   }
   return NULL;
 }
 
-size_t plung_crypto_backend_count(void) { return g_backend_count; }
-
-void plung_crypto_reset_registry(void) {
-  memset(g_backends, 0, sizeof(g_backends));
-  g_backend_count = 0U;
-}
-
-int plung_crypto_init(void) {
-  size_t i;
-
-  for (i = 0U; i < g_backend_count; i++) {
-    if (g_backends[i].init != NULL) {
-      int rc = g_backends[i].init();
-      if (rc != 0) {
-        return rc;
-      }
-    }
+const plung_crypto_backend_t *plung_crypto_backend_for(uint8_t algo) {
+  switch (algo) {
+  case PLUNG_ALGO_AES_256_GCM:
+    return plung_crypto_backend_with(PLUNG_CAP_AES_GCM);
+  case PLUNG_ALGO_CHACHA20_POLY1305:
+    return plung_crypto_backend_with(PLUNG_CAP_CHACHA);
+  case PLUNG_ALGO_AES_256_SIV:
+    return plung_crypto_backend_with(PLUNG_CAP_DET);
+  default:
+    return NULL;
   }
-  return PLUNG_OK;
 }
+
+size_t plung_crypto_backend_count(void) { return backend_count; }
 
 void plung_crypto_fini(void) {
+  while (backend_count > 0U) {
+    backend_count--;
+    if (backends[backend_count].fini != NULL) {
+      backends[backend_count].fini();
+    }
+  }
+  memset(backends, 0, sizeof(backends));
+}
+
+/* ------------------------------------------------------------------ */
+/* Associated data and DET gate                                        */
+/* ------------------------------------------------------------------ */
+
+void plung_crypto_set_det_enabled(int enabled) { atomic_store(&det_enabled, enabled != 0); }
+
+int plung_crypto_det_enabled(void) { return atomic_load(&det_enabled); }
+
+static int is_refused_by_gate(uint8_t algo) {
+  return algo == PLUNG_ALGO_AES_256_SIV && !plung_crypto_det_enabled();
+}
+
+/* Appends name to the associated data; "a"."b.c" and "a.b"."c" must not be
+ * able to give the same bytes, hence no dots. */
+static int append_name(plung_aad_t *aad, const char *name) {
+  size_t len = strlen(name);
   size_t i;
 
-  for (i = 0U; i < g_backend_count; i++) {
-    if (g_backends[i].fini != NULL) {
-      g_backends[i].fini();
+  if (len == 0U || !plung_utf8_valid((const uint8_t *)name, len)) {
+    return PLUNG_ERR_ARG;
+  }
+  if (len > PLUNG_NAME_MAX) {
+    return PLUNG_ERR_RANGE;
+  }
+  for (i = 0U; i < len; i++) {
+    unsigned char c = (unsigned char)name[i];
+    if (c < 0x20U || c == 0x7FU || (c >= 'A' && c <= 'Z') || strchr(".\"'`[]", c) != NULL) {
+      return PLUNG_ERR_ARG;
     }
   }
-}
-
-void plung_crypto_set_det_enabled(int enabled) {
-  atomic_store(&g_det_enabled, enabled != 0 ? 1 : 0);
-}
-
-int plung_crypto_det_enabled(void) { return atomic_load(&g_det_enabled); }
-
-int plung_crypto_aad(const char *table, const char *column, uint8_t *out, size_t cap, size_t *len) {
-  size_t tlen;
-  size_t clen;
-  size_t need;
-
-  if (table == NULL || column == NULL || out == NULL || len == NULL) {
-    return PLUNG_ERR_ARG;
-  }
-  tlen = strlen(table);
-  clen = strlen(column);
-  if (tlen == 0U || clen == 0U || strchr(table, '.') != NULL || strchr(column, '.') != NULL) {
-    /* Empty or dotted fields make "table.column" ambiguous — fail closed
-     * (invariant I2 depends on the join being unambiguous). */
-    return PLUNG_ERR_ARG;
-  }
-  if (tlen > SIZE_MAX - clen - 2U) {
-    return PLUNG_ERR_RANGE;
-  }
-  need = tlen + 1U + clen + 1U; /* table '.' column NUL */
-  if (cap < need) {
-    return PLUNG_ERR_RANGE;
-  }
-  memcpy(out, table, tlen);
-  out[tlen] = '.';
-  memcpy(out + tlen + 1U, column, clen);
-  out[need - 1U] = '\0';
-  *len = need - 1U;
+  memcpy(aad->bytes + aad->len, name, len);
+  aad->len += len;
   return PLUNG_OK;
 }
 
-int plung_crypto_seal(uint8_t algo, const plung_crypto_key_t *key, uint64_t key_id,
-                      const uint8_t *aad, size_t aad_len, const uint8_t *pt, size_t pt_len,
-                      uint8_t *out, size_t out_cap, size_t *out_len) {
-  const plung_crypto_backend_t *be;
-  plung_ct_header_t hdr;
-  size_t need = 0U;
-  size_t nonce_len = 0U;
-  size_t ct_len = 0U;
-  size_t tag_len = 0U;
-  size_t written = 0U;
-  uint8_t *ct;
-  uint8_t *tag;
+int plung_crypto_aad(const char *table, const char *column, plung_aad_t *out) {
   int rc;
 
-  if (key == NULL || out == NULL || out_len == NULL || (pt == NULL && pt_len > 0U) ||
-      (aad == NULL && aad_len > 0U)) {
+  if (out == NULL) {
     return PLUNG_ERR_ARG;
   }
-  if (algo == PLUNG_ALGO_DET_GCM_256 && plung_crypto_det_enabled() == 0) {
-    return PLUNG_ERR_DISABLED; /* invariant I4: DET is opt-in */
-  }
-  be = plung_crypto_backend_for(algo);
-  if (be == NULL) {
-    return PLUNG_ERR_NO_BACKEND;
-  }
-  if (be->nonce_len(algo) != PLUNG_NONCE_LEN || be->tag_len(algo) != PLUNG_TAG_LEN) {
-    return PLUNG_ERR_UNSUPPORTED; /* v1 format fixes nonce=12, tag=16 */
-  }
-  if (plung_size_add(PLUNG_CT_HEADER_LEN, pt_len, &need) != 0 ||
-      plung_size_add(need, PLUNG_TAG_LEN, &need) != 0) {
-    return PLUNG_ERR_RANGE;
-  }
-  if (out_cap < need) {
-    return PLUNG_ERR_RANGE;
-  }
-
-  hdr.version = PLUNG_CT_VERSION;
-  hdr.key_id = key_id;
-  hdr.algo = algo;
-  memset(hdr.nonce, 0, sizeof(hdr.nonce));
-
-  ct = out + PLUNG_CT_HEADER_LEN;
-  tag = ct + pt_len;
-  rc = be->seal(key, algo, NULL, 0U, aad, aad_len, pt, pt_len, hdr.nonce, sizeof(hdr.nonce),
-                &nonce_len, ct, pt_len, &ct_len, tag, PLUNG_TAG_LEN, &tag_len);
-  if (rc != PLUNG_OK) {
-    return rc;
-  }
-  /* AEAD invariants: ct is exactly as long as pt, nonce/tag are the sizes
-   * the header promises. A backend violating these fails closed. */
-  if (ct_len != pt_len || nonce_len != PLUNG_NONCE_LEN || tag_len != PLUNG_TAG_LEN) {
-    return PLUNG_ERR_STATE;
-  }
-  rc = plung_ct_header_serialize(&hdr, out, out_cap, &written);
-  if (rc != PLUNG_OK) {
-    return rc;
-  }
-  *out_len = need;
-  return PLUNG_OK;
-}
-
-int plung_crypto_open(const plung_crypto_key_t *key, const uint8_t *blob, size_t blob_len,
-                      const uint8_t *aad, size_t aad_len, uint8_t *out, size_t out_cap,
-                      size_t *out_len, plung_ct_header_t *header_out) {
-  const plung_crypto_backend_t *be;
-  plung_ct_header_t hdr;
-  size_t header_len = 0U;
-  size_t ct_len = 0U;
-  size_t tag_len = 0U;
-  size_t pt_len = 0U;
-  const uint8_t *ct;
-  const uint8_t *tag;
-  uint8_t *tmp;
-  uint8_t dummy = 0U;
-  int rc;
-
-  if (key == NULL || blob == NULL || out == NULL || out_len == NULL ||
-      (aad == NULL && aad_len > 0U)) {
+  memset(out, 0, sizeof(*out));
+  if (table == NULL || column == NULL) {
     return PLUNG_ERR_ARG;
   }
-  rc = plung_ct_blob_lengths(blob, blob_len, &header_len, &ct_len, &tag_len);
-  if (rc != PLUNG_OK) {
-    return rc;
-  }
-  rc = plung_ct_header_parse(blob, blob_len, &hdr, &header_len);
-  if (rc != PLUNG_OK) {
-    return rc;
-  }
-  be = plung_crypto_backend_for(hdr.algo);
-  if (be == NULL) {
-    return PLUNG_ERR_NO_BACKEND;
-  }
-  if (out_cap < ct_len) {
-    return PLUNG_ERR_RANGE;
-  }
-  ct = blob + PLUNG_CT_HEADER_LEN;
-  tag = ct + ct_len;
-
-  /* Decrypt into scratch: on tag mismatch nothing may reach `out`
-   * (I1 — tampering is detected, never partially accepted). */
-  if (ct_len == 0U) {
-    tmp = &dummy;
-  } else {
-    tmp = (uint8_t *)plung_malloc(ct_len);
-    if (tmp == NULL) {
-      return PLUNG_ERR_NOMEM;
-    }
-  }
-  rc = be->open(key, hdr.algo, hdr.nonce, PLUNG_NONCE_LEN, aad, aad_len, ct, ct_len, tag,
-                PLUNG_TAG_LEN, tmp, ct_len, &pt_len);
+  rc = append_name(out, table);
   if (rc == PLUNG_OK) {
-    if (pt_len != ct_len) {
-      rc = PLUNG_ERR_STATE;
-    } else {
-      if (ct_len > 0U) {
-        memcpy(out, tmp, ct_len);
-      }
-      *out_len = pt_len;
-      if (header_out != NULL) {
-        *header_out = hdr;
-      }
-    }
+    out->bytes[out->len] = (uint8_t)'.';
+    out->len++;
+    rc = append_name(out, column);
   }
-  if (tmp != &dummy) {
-    plung_memzero(tmp, ct_len); /* plaintext never outlives a failed auth */
-    plung_free(tmp);
+  if (rc != PLUNG_OK) {
+    memset(out, 0, sizeof(*out)); /* len 0 is refused by seal and open */
   }
   return rc;
 }
 
+/* ------------------------------------------------------------------ */
+/* Seal and open                                                       */
+/* ------------------------------------------------------------------ */
+
+static int is_usable(const plung_aad_t *aad) {
+  return aad != NULL && aad->len > 0U && aad->len <= sizeof(aad->bytes);
+}
+
+int plung_crypto_seal(uint8_t algo, const plung_crypto_key_t *key, uint64_t key_id,
+                      const plung_aad_t *aad, plung_bytes_t pt, plung_buf_t *out) {
+  const plung_crypto_backend_t *backend;
+  plung_ct_header_t header;
+  plung_aead_t aead;
+  size_t need;
+  int rc;
+
+  if (out == NULL) {
+    return PLUNG_ERR_ARG;
+  }
+  out->len = 0U;
+  if (key == NULL || !is_usable(aad) || !is_valid(pt) || out->ptr == NULL) {
+    return PLUNG_ERR_ARG;
+  }
+  if (is_refused_by_gate(algo)) {
+    return PLUNG_ERR_DISABLED;
+  }
+  backend = plung_crypto_backend_for(algo);
+  if (backend == NULL) {
+    return PLUNG_ERR_NO_BACKEND;
+  }
+  if (plung_size_add(PLUNG_CT_BLOB_MIN, pt.len, &need) != 0 || out->cap < need) {
+    return PLUNG_ERR_RANGE;
+  }
+  memset(&aead, 0, sizeof(aead));
+  aead.algo = algo;
+  aead.aad = plung_bytes(aad->bytes, aad->len);
+  rc = backend->seal(key, &aead, pt, out->ptr + PLUNG_CT_HEADER_LEN);
+  if (rc == PLUNG_OK) {
+    header.version = PLUNG_CT_VERSION;
+    header.key_id = key_id;
+    header.algo = algo;
+    memcpy(header.nonce, aead.nonce, sizeof(header.nonce));
+    memcpy(out->ptr + PLUNG_CT_HEADER_LEN + pt.len, aead.tag, sizeof(aead.tag));
+    rc = plung_ct_header_serialize(&header, out->ptr);
+  }
+  if (rc != PLUNG_OK) {
+    plung_memzero(out->ptr, need);
+    return rc;
+  }
+  out->len = need;
+  return PLUNG_OK;
+}
+
+int plung_crypto_open(const plung_crypto_key_t *key, uint64_t key_id, const plung_aad_t *aad,
+                      plung_bytes_t blob, plung_buf_t *out, plung_ct_header_t *header_out) {
+  const plung_crypto_backend_t *backend;
+  plung_ct_header_t header;
+  plung_aead_t aead;
+  plung_bytes_t ct;
+  uint8_t *scratch;
+  int rc;
+
+  if (out == NULL) {
+    return PLUNG_ERR_ARG;
+  }
+  out->len = 0U;
+  if (key == NULL || !is_usable(aad) || !is_valid(blob) || (out->ptr == NULL && out->cap > 0U)) {
+    return PLUNG_ERR_ARG;
+  }
+  if (blob.len == 0U) {
+    return PLUNG_ERR_FORMAT;
+  }
+  rc = plung_ct_header_parse(blob, &header);
+  if (rc != PLUNG_OK) {
+    return rc;
+  }
+  if (is_refused_by_gate(header.algo)) {
+    return PLUNG_ERR_DISABLED;
+  }
+  if (header.key_id != key_id) {
+    return PLUNG_ERR_AUTH;
+  }
+  backend = plung_crypto_backend_for(header.algo);
+  if (backend == NULL) {
+    return PLUNG_ERR_NO_BACKEND;
+  }
+  ct = plung_bytes(blob.ptr + PLUNG_CT_HEADER_LEN, blob.len - PLUNG_CT_BLOB_MIN);
+  if (out->cap < ct.len) {
+    return PLUNG_ERR_RANGE;
+  }
+  memset(&aead, 0, sizeof(aead));
+  aead.algo = header.algo;
+  aead.aad = plung_bytes(aad->bytes, aad->len);
+  memcpy(aead.nonce, header.nonce, sizeof(aead.nonce));
+  memcpy(aead.tag, ct.ptr + ct.len, sizeof(aead.tag));
+
+  /* A cipher releases plaintext before it has seen the tag. Decrypt into
+   * scratch memory, so that the caller's buffer never holds any of it. */
+  scratch = (uint8_t *)plung_malloc(ct.len + 1U); /* never a zero-sized request */
+  if (scratch == NULL) {
+    return PLUNG_ERR_NOMEM;
+  }
+  rc = backend->open(key, &aead, ct, scratch);
+  if (rc == PLUNG_OK) {
+    if (ct.len > 0U) {
+      memcpy(out->ptr, scratch, ct.len);
+    }
+    out->len = ct.len;
+    if (header_out != NULL) {
+      *header_out = header;
+    }
+  }
+  plung_memzero(scratch, ct.len);
+  plung_free(scratch);
+  return rc;
+}
+
+/* ------------------------------------------------------------------ */
+/* Primitives                                                          */
+/* ------------------------------------------------------------------ */
+
 int plung_crypto_random_bytes(uint8_t *out, size_t len) {
-  const plung_crypto_backend_t *be = plung_crypto_backend_with(PLUNG_CAP_RNG);
+  const plung_crypto_backend_t *backend = plung_crypto_backend_with(PLUNG_CAP_RNG);
+  int rc;
 
   if (out == NULL || len == 0U) {
     return PLUNG_ERR_ARG;
   }
-  if (be == NULL || be->random_bytes == NULL) {
-    return PLUNG_ERR_NO_BACKEND;
+  rc = (backend != NULL) ? backend->random_bytes(out, len) : PLUNG_ERR_NO_BACKEND;
+  if (rc != PLUNG_OK) {
+    plung_memzero(out, len);
   }
-  return be->random_bytes(out, len);
+  return rc;
 }
 
-int plung_crypto_hkdf_sha256(const uint8_t *ikm, size_t ikm_len, const uint8_t *salt,
-                             size_t salt_len, const uint8_t *info, size_t info_len, uint8_t *out,
-                             size_t out_len) {
-  const plung_crypto_backend_t *be = plung_crypto_backend_with(PLUNG_CAP_HKDF);
+int plung_crypto_hkdf_sha256(const plung_hkdf_t *hkdf, uint8_t *out, size_t out_len) {
+  const plung_crypto_backend_t *backend = plung_crypto_backend_with(PLUNG_CAP_HKDF);
+  int rc;
 
-  if (ikm == NULL || ikm_len == 0U || out == NULL || out_len == 0U ||
-      (salt == NULL && salt_len > 0U) || (info == NULL && info_len > 0U)) {
+  if (out == NULL || out_len == 0U) {
     return PLUNG_ERR_ARG;
   }
-  if (be == NULL || be->hkdf_sha256 == NULL) {
-    return PLUNG_ERR_NO_BACKEND;
+  if (hkdf == NULL || hkdf->ikm.ptr == NULL || hkdf->ikm.len == 0U || !is_valid(hkdf->salt) ||
+      !is_valid(hkdf->info)) {
+    rc = PLUNG_ERR_ARG;
+  } else if (out_len > PLUNG_HKDF_MAX) {
+    rc = PLUNG_ERR_RANGE;
+  } else {
+    rc = (backend != NULL) ? backend->hkdf_sha256(hkdf, out, out_len) : PLUNG_ERR_NO_BACKEND;
   }
-  return be->hkdf_sha256(ikm, ikm_len, salt, salt_len, info, info_len, out, out_len);
+  if (rc != PLUNG_OK) {
+    plung_memzero(out, out_len);
+  }
+  return rc;
 }
 
-int plung_crypto_hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *msg, size_t msg_len,
-                             uint8_t out[32]) {
-  const plung_crypto_backend_t *be = plung_crypto_backend_with(PLUNG_CAP_HMAC);
+int plung_crypto_hmac_sha256(const uint8_t *key, size_t key_len, plung_bytes_t msg,
+                             uint8_t out[PLUNG_HMAC_LEN]) {
+  const plung_crypto_backend_t *backend = plung_crypto_backend_with(PLUNG_CAP_HMAC);
+  int rc;
 
-  if (key == NULL || key_len == 0U || out == NULL || (msg == NULL && msg_len > 0U)) {
+  if (out == NULL) {
     return PLUNG_ERR_ARG;
   }
-  if (be == NULL || be->hmac_sha256 == NULL) {
-    return PLUNG_ERR_NO_BACKEND;
+  if (key == NULL || key_len == 0U || !is_valid(msg)) {
+    rc = PLUNG_ERR_ARG;
+  } else {
+    rc = (backend != NULL) ? backend->hmac_sha256(key, key_len, msg, out) : PLUNG_ERR_NO_BACKEND;
   }
-  return be->hmac_sha256(key, key_len, msg, msg_len, out);
+  if (rc != PLUNG_OK) {
+    plung_memzero(out, PLUNG_HMAC_LEN);
+  }
+  return rc;
 }

@@ -197,7 +197,8 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  # Build + test with the pinned static OpenSSL from vcpkg (decisions.md #6).
+  # Build + test with the pinned static OpenSSL from vcpkg (decisions.md #6):
+  # the only jobs that run the real crypto, so they repeat the sanitizers.
   # The openssl_is_static test checks the binary with ldd/dumpbin. The weekly
   # run uses no cache, so a broken cold build cannot stay hidden.
   # ---------------------------------------------------------------------------
@@ -210,50 +211,29 @@ jobs:
         include:
           - preset: openssl-linux
             os: ubuntu-latest
+            triplet: x64-linux
+          - preset: openssl-asan-ubsan
+            os: ubuntu-latest
+            triplet: x64-linux
+          - preset: openssl-tsan
+            os: ubuntu-latest
+            triplet: x64-linux
           - preset: openssl-windows
             os: windows-latest
+            triplet: x64-windows-static
     runs-on: ${{ matrix.os }}
-    env:
-      VCPKG_ROOT: ${{ github.workspace }}/.vcpkg
-      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
-      VCPKG_DISABLE_METRICS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Read the pinned vcpkg baseline
-        id: pin
-        shell: bash
-        run: |
-          set -euo pipefail
-          baseline="$(jq -er '."builtin-baseline"' vcpkg.json)"
-          [[ "${baseline}" =~ ^[0-9a-f]{40}$ ]]
-          echo "baseline=${baseline}" >> "${GITHUB_OUTPUT}"
-          # The compiler is part of the vcpkg cache key and changes with the
-          # runner image.
-          echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "${GITHUB_OUTPUT}"
-          mkdir -p "${VCPKG_DEFAULT_BINARY_CACHE}"
-      - name: Check out vcpkg at the baseline
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-vcpkg
         with:
-          repository: microsoft/vcpkg
-          ref: ${{ steps.pin.outputs.baseline }}
-          path: .vcpkg
-          persist-credentials: false
-      - name: Restore the vcpkg binary cache
-        if: github.event_name != 'schedule'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .vcpkg-cache
-          key: vcpkg-${{ matrix.preset }}-${{ hashFiles('vcpkg.json') }}-${{ steps.pin.outputs.image }}
-          restore-keys: vcpkg-${{ matrix.preset }}-${{ hashFiles('vcpkg.json') }}-
-      - name: Bootstrap vcpkg (Linux)
-        if: runner.os == 'Linux'
-        run: .vcpkg/bootstrap-vcpkg.sh -disableMetrics
-      - name: Bootstrap vcpkg (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./.vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          triplet: ${{ matrix.triplet }}
+          use-cache: ${{ github.event_name != 'schedule' }}
+      - name: Limit ASLR entropy
+        # For TSan, see the tsan job.
+        if: matrix.preset == 'openssl-tsan'
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
@@ -261,7 +241,7 @@ jobs:
       - name: Test
         run: ctest --test-dir build/${{ matrix.preset }} --build-config Release --output-on-failure
       - name: Show the linked libraries
-        run: ctest --test-dir build/${{ matrix.preset }} --build-config Release -R openssl_is_static -V
+        run: ctest --test-dir build/${{ matrix.preset }} --build-config Release -R openssl_is_static --no-tests=error -V
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -336,11 +316,16 @@ jobs:
           clang-tidy -p build/debug --warnings-as-errors='*' "${files[@]}"
 
   # ---------------------------------------------------------------------------
-  # Valgrind memcheck: nightly, and for every release tag.
+  # Valgrind memcheck: nightly, and for every release tag; without a crypto
+  # backend and with OpenSSL.
   # ---------------------------------------------------------------------------
   valgrind:
-    name: valgrind
+    name: valgrind (${{ matrix.preset }})
     if: github.event.schedule == '17 3 * * *' || github.ref_type == 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [ debug, openssl-debug ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -349,14 +334,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
+      - uses: ./.github/actions/setup-vcpkg
+        if: matrix.preset == 'openssl-debug'
+        with:
+          triplet: x64-linux
       - name: Install valgrind and pytest
         run: |
           sudo apt-get update && sudo apt-get install -y valgrind
           python -m pip install pytest
       - name: Configure
-        run: cmake --preset debug
+        run: cmake --preset ${{ matrix.preset }}
       - name: Build
-        run: cmake --build build/debug
+        run: cmake --build build/${{ matrix.preset }}
       - name: Run ctest under valgrind memcheck
         # --overwrite sets MemoryCheckCommand (ctest -D does not stick here);
         # -E excludes the tests whose own process is CPython or cmake: known
@@ -365,18 +354,18 @@ jobs:
         # ctest itself ignores memcheck findings, so valgrind has to turn them
         # into a failing exit code.
         run: >-
-          ctest --test-dir build/debug -E 'python\.|layout_check' --output-on-failure
+          ctest --test-dir build/${{ matrix.preset }} -E 'python\.|layout_check|openssl_boundary|openssl_is_static' --output-on-failure
           --overwrite MemoryCheckCommand=/usr/bin/valgrind
           --overwrite "MemoryCheckCommandOptions=-q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99"
           -T memcheck
       - name: Run the plung executables under valgrind memcheck
         env:
           PLUNG_TEST_WRAPPER: valgrind -q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99
-        run: ctest --test-dir build/debug -R '^python\.daemon$' --no-tests=error --output-on-failure
+        run: ctest --test-dir build/${{ matrix.preset }} -R '^python\.daemon$' --no-tests=error --output-on-failure
       - name: Upload memcheck logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-logs-valgrind
-          path: build/debug/Testing/**
+          name: test-logs-valgrind-${{ matrix.preset }}
+          path: build/${{ matrix.preset }}/Testing/**
           if-no-files-found: ignore

@@ -44,10 +44,11 @@ storage and no SQL support.
   rate limiting, and error frames. An authenticated client can connect, but
   every statement it sends is answered with an `INTERNAL` error, because there
   is no statement engine behind the connection.
-- **Phase 2 (crypto and keys)** has source but is not finished: the crypto
-  facade, type serialization, the OpenSSL and DET backends, the master key
-  file source, and the keyring. The daemon does not use them, and only a basic
-  seal/open check of the OpenSSL backend exists so far.
+- **Phase 2 (crypto and keys)** is implemented as a library: AES-256-GCM,
+  ChaCha20-Poly1305 and the experimental deterministic mode (AES-256-SIV)
+  through OpenSSL, type serialization, the key file loader, and the keyring
+  with rotation and export. The daemon uses only the key file loader, for its
+  token. It does not load a master key or encrypt anything until Phase 3.
 
 `plungctl` has no commands yet. The policy engine, SQL parser, audit log, and
 SDKs have no implementation; they arrive in Phases 3–5
@@ -83,7 +84,7 @@ ctest --test-dir build/release --build-config Release --output-on-failure
 ```
 
 The presets are `debug`, `release`, (Linux only) `sanitize-asan-ubsan`,
-`sanitize-tsan` and `fuzz`, and the two OpenSSL presets below. They are defined in
+`sanitize-tsan` and `fuzz`, and the OpenSSL presets below. They are defined in
 [CMakePresets.json](CMakePresets.json).
 
 ### Dependencies (vcpkg, static)
@@ -130,6 +131,10 @@ See [docs/container.md](docs/container.md).
 cmake --preset sanitize-asan-ubsan   # AddressSanitizer + UndefinedBehaviorSanitizer
 cmake --preset sanitize-tsan         # ThreadSanitizer (reactor/worker suite)
 ```
+
+They run with the real crypto in the presets `openssl-asan-ubsan` and
+`openssl-tsan`; `openssl-debug` is the build for valgrind. All three need
+`VCPKG_ROOT`.
 
 Zero sanitizer findings are required to merge
 ([release-clearance gate 6](docs/v1/release-clearance.md)).

@@ -1,5 +1,5 @@
 # src/crypto/backends - OpenSSL EVP backends (AES-256-GCM, ChaCha20-
-# Poly1305, DET-GCM-256) behind the facade vtable (Phase 2).
+# Poly1305, AES-256-SIV) behind the facade vtable (Phase 2).
 # OpenSSL must come from static vcpkg only - PlungOptions.cmake rejects
 # PLUNG_WITH_OPENSSL=ON outside the vcpkg toolchain (decisions.md #6).
 if(PLUNG_WITH_OPENSSL)
@@ -20,7 +20,7 @@ if(PLUNG_WITH_OPENSSL)
   endforeach()
   add_library(plung_crypto_openssl STATIC
     openssl_backend.c
-    det_gcm_backend.c
+    det_siv_backend.c
   )
   plung_set_target_flags(plung_crypto_openssl)
   target_include_directories(plung_crypto_openssl

@@ -1,225 +1,190 @@
 /*
- * Canonical type serialization — the 9-tag set of wire-spec §5
- * (decision #13). Type byte first, fixed big-endian, no padding, no
- * allocation. Round-trips are bit-exact for every tag, including
- * INT64_MIN/MAX, decimal scales 0 and 18, IEEE-754 edge bit patterns,
- * and the empty string/blob.
+ * Canonical encoding of the nine value types (wire-spec §5, decision #13):
+ * tag byte, then a fixed big-endian body. No padding, no allocation, and
+ * exactly one encoding per value.
  */
 #include <plung/plung_alloc.h>
+#include <plung/plung_bytes.h>
 #include <plung/plung_serialize.h>
 #include <plung/plung_status.h>
+#include <plung/plung_utf8.h>
 
 #include "bytes_util.h"
 
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-/* Body size (excluding the tag byte) + validation of value-specific
- * invariants (scale range, bool domain, pointer/length agreement). */
-static int value_body_size(const plung_value_t *v, size_t *out) {
-  size_t n;
+#define BLOB_PREFIX 4U /* uint32 length of a string or bytes body */
 
-  if (v == NULL || out == NULL) {
-    return PLUNG_ERR_ARG;
-  }
-  switch (v->tag) {
+/* Body length of a tag with a fixed size, or -1. */
+static int fixed_body_len(uint8_t tag) {
+  switch (tag) {
   case PLUNG_TAG_NULL:
-    *out = 0U;
-    return PLUNG_OK;
+    return 0;
+  case PLUNG_TAG_BOOL:
+    return 1;
+  case PLUNG_TAG_DATE:
+    return 4;
   case PLUNG_TAG_INT64:
   case PLUNG_TAG_FLOAT64:
   case PLUNG_TAG_DATETIME:
-    *out = 8U;
-    return PLUNG_OK;
-  case PLUNG_TAG_DATE:
-    *out = 4U;
-    return PLUNG_OK;
-  case PLUNG_TAG_BOOL:
-    if (v->as.boolean > 1U) {
-      return PLUNG_ERR_ARG;
-    }
-    *out = 1U;
-    return PLUNG_OK;
+    return 8;
   case PLUNG_TAG_DECIMAL:
-    if (v->as.decimal.scale > PLUNG_DECIMAL_SCALE_MAX) {
-      return PLUNG_ERR_ARG; /* scale is bounded 0..18 (wire-spec §10) */
-    }
-    *out = 9U;
-    return PLUNG_OK;
-  case PLUNG_TAG_STRING:
-  case PLUNG_TAG_BYTES:
-    if (v->as.blob.ptr == NULL && v->as.blob.len > 0U) {
-      return PLUNG_ERR_ARG;
-    }
-    if (plung_size_add(4U, (size_t)v->as.blob.len, &n) != 0) {
-      return PLUNG_ERR_RANGE;
-    }
-    *out = n;
-    return PLUNG_OK;
+    return 9;
   default:
-    return PLUNG_ERR_ARG;
+    return -1;
+  }
+}
+
+/* The rules that go beyond the size of a body. */
+static int is_legal(const plung_value_t *v) {
+  switch (v->tag) {
+  case PLUNG_TAG_BOOL:
+    return v->as.boolean <= 1U;
+  case PLUNG_TAG_DECIMAL:
+    return v->as.decimal.scale <= PLUNG_DECIMAL_SCALE_MAX;
+  case PLUNG_TAG_STRING:
+    return plung_utf8_valid(v->as.blob.ptr, v->as.blob.len);
+  case PLUNG_TAG_BYTES:
+    return v->as.blob.ptr != NULL || v->as.blob.len == 0U;
+  default:
+    return fixed_body_len(v->tag) >= 0;
   }
 }
 
 int plung_serialized_size(const plung_value_t *v, size_t *out) {
-  size_t body = 0U;
+  int fixed;
+
+  if (v == NULL || out == NULL || !is_legal(v)) {
+    return PLUNG_ERR_ARG;
+  }
+  fixed = fixed_body_len(v->tag);
+  if (fixed >= 0) {
+    *out = 1U + (size_t)fixed;
+    return PLUNG_OK;
+  }
+  return (plung_size_add(1U + BLOB_PREFIX, v->as.blob.len, out) == 0) ? PLUNG_OK : PLUNG_ERR_RANGE;
+}
+
+int plung_serialize_value(const plung_value_t *v, plung_buf_t *out) {
+  uint8_t *body;
+  size_t size = 0U;
+  uint64_t bits;
   int rc;
 
   if (out == NULL) {
     return PLUNG_ERR_ARG;
   }
-  rc = value_body_size(v, &body);
+  out->len = 0U;
+  rc = plung_serialized_size(v, &size);
   if (rc != PLUNG_OK) {
     return rc;
   }
-  return plung_size_add(1U, body, out) == 0 ? PLUNG_OK : PLUNG_ERR_RANGE;
-}
-
-int plung_serialize_value(const plung_value_t *v, uint8_t *out, size_t cap, size_t *written) {
-  size_t body = 0U;
-  size_t total = 0U;
-  size_t off;
-  uint64_t bits;
-  int rc;
-
-  if (out == NULL || written == NULL) {
-    return PLUNG_ERR_ARG;
-  }
-  rc = plung_serialized_size(v, &total);
-  if (rc != PLUNG_OK) {
-    return rc;
-  }
-  if (cap < total) {
+  if (out->ptr == NULL || out->cap < size) {
     return PLUNG_ERR_RANGE;
   }
-  rc = value_body_size(v, &body);
-  if (rc != PLUNG_OK) {
-    return rc;
-  }
-
-  out[0] = v->tag;
-  off = 1U;
+  out->ptr[0] = v->tag;
+  body = out->ptr + 1U;
   switch (v->tag) {
-  case PLUNG_TAG_NULL:
-    break;
   case PLUNG_TAG_INT64:
   case PLUNG_TAG_DATETIME:
-    plung_put_i64_be(out + off, v->as.i64);
+    plung_put_i64_be(body, v->as.i64);
     break;
   case PLUNG_TAG_FLOAT64:
-    /* Exact IEEE-754 bit pattern — never a textual rendering. */
-    memcpy(&bits, &v->as.f64, sizeof(bits));
-    plung_put_u64_be(out + off, bits);
+    memcpy(&bits, &v->as.f64, sizeof(bits)); /* the bit pattern, even of a NaN */
+    plung_put_u64_be(body, bits);
     break;
   case PLUNG_TAG_DATE:
-    plung_put_i32_be(out + off, v->as.date_days);
+    plung_put_i32_be(body, v->as.date_days);
     break;
   case PLUNG_TAG_BOOL:
-    out[off] = v->as.boolean;
+    body[0] = v->as.boolean;
     break;
   case PLUNG_TAG_DECIMAL:
-    plung_put_i64_be(out + off, v->as.decimal.unscaled);
-    out[off + 8U] = v->as.decimal.scale;
+    plung_put_i64_be(body, v->as.decimal.unscaled);
+    body[8] = v->as.decimal.scale;
     break;
   case PLUNG_TAG_STRING:
   case PLUNG_TAG_BYTES:
-    plung_put_u32_be(out + off, v->as.blob.len);
+    plung_put_u32_be(body, v->as.blob.len);
     if (v->as.blob.len > 0U) {
-      memcpy(out + off + 4U, v->as.blob.ptr, v->as.blob.len);
+      memcpy(body + BLOB_PREFIX, v->as.blob.ptr, v->as.blob.len);
     }
     break;
-  default:
-    return PLUNG_ERR_ARG; /* unreachable: value_body_size checked */
+  default: /* NULL has no body; plung_serialized_size() refused unknown tags */
+    break;
   }
-  *written = total;
+  out->len = size;
   return PLUNG_OK;
 }
 
-int plung_deserialize_value(const uint8_t *buf, size_t len, plung_value_t *v, size_t *consumed) {
-  uint32_t n;
-  size_t remaining;
-
-  if (buf == NULL || v == NULL || consumed == NULL) {
-    return PLUNG_ERR_ARG;
-  }
-  if (len < 1U) {
-    return PLUNG_ERR_FORMAT;
-  }
-  memset(v, 0, sizeof(*v));
-  v->tag = buf[0];
-  remaining = len - 1U;
+/* Fill v from a body that is known to be complete. */
+static void read_body(const uint8_t *body, plung_value_t *v) {
+  uint64_t bits;
 
   switch (v->tag) {
-  case PLUNG_TAG_NULL:
-    *consumed = 1U;
-    return PLUNG_OK;
-
   case PLUNG_TAG_INT64:
   case PLUNG_TAG_DATETIME:
-    if (remaining < 8U) {
-      return PLUNG_ERR_FORMAT;
-    }
-    v->as.i64 = plung_get_i64_be(buf + 1);
-    *consumed = 9U;
-    return PLUNG_OK;
-
-  case PLUNG_TAG_FLOAT64: {
-    uint64_t bits;
-    if (remaining < 8U) {
-      return PLUNG_ERR_FORMAT;
-    }
-    bits = plung_get_u64_be(buf + 1);
+    v->as.i64 = plung_get_i64_be(body);
+    break;
+  case PLUNG_TAG_FLOAT64:
+    bits = plung_get_u64_be(body);
     memcpy(&v->as.f64, &bits, sizeof(bits));
-    *consumed = 9U;
-    return PLUNG_OK;
-  }
-
+    break;
   case PLUNG_TAG_DATE:
-    if (remaining < 4U) {
-      return PLUNG_ERR_FORMAT;
-    }
-    v->as.date_days = plung_get_i32_be(buf + 1);
-    *consumed = 5U;
-    return PLUNG_OK;
-
+    v->as.date_days = plung_get_i32_be(body);
+    break;
   case PLUNG_TAG_BOOL:
-    if (remaining < 1U) {
-      return PLUNG_ERR_FORMAT;
-    }
-    if (buf[1] > 1U) {
-      return PLUNG_ERR_FORMAT; /* bool body is exactly 0x00/0x01 */
-    }
-    v->as.boolean = buf[1];
-    *consumed = 2U;
-    return PLUNG_OK;
-
+    v->as.boolean = body[0];
+    break;
   case PLUNG_TAG_DECIMAL:
-    if (remaining < 9U) {
-      return PLUNG_ERR_FORMAT;
-    }
-    v->as.decimal.unscaled = plung_get_i64_be(buf + 1);
-    v->as.decimal.scale = buf[9];
-    if (v->as.decimal.scale > PLUNG_DECIMAL_SCALE_MAX) {
-      return PLUNG_ERR_FORMAT;
-    }
-    *consumed = 10U;
-    return PLUNG_OK;
-
+    v->as.decimal.unscaled = plung_get_i64_be(body);
+    v->as.decimal.scale = body[8];
+    break;
   case PLUNG_TAG_STRING:
   case PLUNG_TAG_BYTES:
-    if (remaining < 4U) {
-      return PLUNG_ERR_FORMAT;
-    }
-    n = plung_get_u32_be(buf + 1);
-    if ((size_t)n > remaining - 4U) {
-      return PLUNG_ERR_FORMAT; /* length prefix outruns the input */
-    }
-    v->as.blob.ptr = (n > 0U) ? (buf + 5U) : NULL;
-    v->as.blob.len = n;
-    *consumed = 5U + (size_t)n;
-    return PLUNG_OK;
-
+    v->as.blob.len = plung_get_u32_be(body);
+    v->as.blob.ptr = (v->as.blob.len > 0U) ? body + BLOB_PREFIX : NULL;
+    break;
   default:
-    return PLUNG_ERR_FORMAT; /* unknown tag — not one of the 9 */
+    break;
   }
+}
+
+/* Length of the value at the start of `in`, or 0 if it is not complete. */
+static size_t value_len(plung_bytes_t in) {
+  size_t rest = in.len - 1U;
+  int fixed = fixed_body_len(in.ptr[0]);
+  uint32_t len;
+
+  if (fixed >= 0) {
+    return (rest >= (size_t)fixed) ? 1U + (size_t)fixed : 0U;
+  }
+  if ((in.ptr[0] != PLUNG_TAG_STRING && in.ptr[0] != PLUNG_TAG_BYTES) || rest < BLOB_PREFIX) {
+    return 0U;
+  }
+  len = plung_get_u32_be(in.ptr + 1U);
+  return ((size_t)len <= rest - BLOB_PREFIX) ? 1U + BLOB_PREFIX + (size_t)len : 0U;
+}
+
+int plung_deserialize_value(plung_bytes_t in, plung_value_t *v, size_t *consumed) {
+  size_t len;
+
+  if ((in.ptr == NULL && in.len > 0U) || v == NULL || consumed == NULL) {
+    return PLUNG_ERR_ARG;
+  }
+  memset(v, 0, sizeof(*v));
+  len = (in.len > 0U) ? value_len(in) : 0U;
+  if (len == 0U) {
+    return PLUNG_ERR_FORMAT;
+  }
+  v->tag = in.ptr[0];
+  read_body(in.ptr + 1U, v);
+  if (!is_legal(v)) {
+    memset(v, 0, sizeof(*v));
+    return PLUNG_ERR_FORMAT;
+  }
+  *consumed = len;
+  return PLUNG_OK;
 }

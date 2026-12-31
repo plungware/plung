@@ -1,34 +1,103 @@
 /*
- * OpenSSL EVP backend — AES-256-GCM (default) and ChaCha20-Poly1305
- * (security.md §4.1/§4.2, decision #6: EVP only, no low-level APIs).
+ * OpenSSL EVP backend: AES-256-GCM (default), ChaCha20-Poly1305, HKDF, HMAC
+ * and the CSPRNG (security.md §4, decision #6: EVP only). AES-256-SIV is in
+ * det_siv_backend.c.
  *
- * Boundary rule: this file is the ONLY place (with det_gcm_backend.c)
- * allowed to include OpenSSL headers — enforced by the CTest boundary check
- * tests/integration/openssl_boundary_check.cmake.
- *
- * Nonces: 96-bit, CSPRNG via RAND_bytes on every seal unless the caller
- * supplies one (known-answer tests). Tags: 128-bit, compared by EVP in
- * constant time inside EVP_DecryptFinal_ex — there is no hand-written
- * memcmp anywhere on the auth path.
- *
- * Shared raw primitives (AES-GCM, HKDF) are exported through
- * openssl_backend.h for the DET backend; the symbols carry no OpenSSL
- * types so backends stay swappable behind the facade vtable.
+ * OpenSSL headers may be included in src/crypto/backends/ only; the CTest
+ * test openssl_boundary checks that.
  */
 #include "openssl_backend.h"
 
+#include <plung/plung_bytes.h>
 #include <plung/plung_crypto.h>
+#include <plung/plung_mem.h>
 #include <plung/plung_status.h>
 
+#include <openssl/core_names.h>
 #include <openssl/evp.h>
-#include <openssl/hmac.h>
 #include <openssl/kdf.h>
+#include <openssl/params.h>
 #include <openssl/rand.h>
 #include <openssl/types.h>
 
 #include <limits.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+
+/* EVP takes lengths as int. */
+static int fits_int(size_t len) { return len <= (size_t)INT_MAX; }
+
+/* ------------------------------------------------------------------ */
+/* AEAD                                                                */
+/* ------------------------------------------------------------------ */
+
+static int aead_seal(const EVP_CIPHER *cipher, const plung_crypto_key_t *key, plung_aead_t *aead,
+                     plung_bytes_t pt, uint8_t *ct) {
+  EVP_CIPHER_CTX *ctx;
+  uint8_t rest[EVP_MAX_BLOCK_LENGTH]; /* stays empty: both are stream modes */
+  int len = 0;
+  int ok;
+
+  if (!fits_int(pt.len) || !fits_int(aead->aad.len)) {
+    return PLUNG_ERR_RANGE;
+  }
+  ctx = EVP_CIPHER_CTX_new();
+  if (ctx == NULL) {
+    return PLUNG_ERR_NOMEM;
+  }
+  ok = EVP_EncryptInit_ex2(ctx, cipher, key->bytes, aead->nonce, NULL) == 1;
+  if (ok && aead->aad.len > 0U) {
+    ok = EVP_EncryptUpdate(ctx, NULL, &len, aead->aad.ptr, (int)aead->aad.len) == 1;
+  }
+  if (ok && pt.len > 0U) {
+    ok = EVP_EncryptUpdate(ctx, ct, &len, pt.ptr, (int)pt.len) == 1 && (size_t)len == pt.len;
+  }
+  ok = ok && EVP_EncryptFinal_ex(ctx, rest, &len) == 1 && len == 0 &&
+       EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, (int)PLUNG_TAG_LEN, aead->tag) == 1;
+  EVP_CIPHER_CTX_free(ctx);
+  if (!ok) {
+    plung_memzero(ct, pt.len);
+    plung_memzero(aead->tag, sizeof(aead->tag));
+    return PLUNG_ERR_STATE;
+  }
+  return PLUNG_OK;
+}
+
+static int aead_open(const EVP_CIPHER *cipher, const plung_crypto_key_t *key,
+                     const plung_aead_t *aead, plung_bytes_t ct, uint8_t *pt) {
+  EVP_CIPHER_CTX *ctx;
+  uint8_t tag[PLUNG_TAG_LEN]; /* the ctrl call takes a non-const pointer */
+  uint8_t rest[EVP_MAX_BLOCK_LENGTH];
+  int len = 0;
+  int ok;
+  int rc = PLUNG_ERR_STATE;
+
+  if (!fits_int(ct.len) || !fits_int(aead->aad.len)) {
+    return PLUNG_ERR_RANGE;
+  }
+  ctx = EVP_CIPHER_CTX_new();
+  if (ctx == NULL) {
+    return PLUNG_ERR_NOMEM;
+  }
+  memcpy(tag, aead->tag, sizeof(tag));
+  ok = EVP_DecryptInit_ex2(ctx, cipher, key->bytes, aead->nonce, NULL) == 1 &&
+       EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, (int)sizeof(tag), tag) == 1;
+  if (ok && aead->aad.len > 0U) {
+    ok = EVP_DecryptUpdate(ctx, NULL, &len, aead->aad.ptr, (int)aead->aad.len) == 1;
+  }
+  if (ok && ct.len > 0U) {
+    ok = EVP_DecryptUpdate(ctx, pt, &len, ct.ptr, (int)ct.len) == 1 && (size_t)len == ct.len;
+  }
+  if (ok) { /* Final compares the tag, in constant time */
+    rc = (EVP_DecryptFinal_ex(ctx, rest, &len) == 1 && len == 0) ? PLUNG_OK : PLUNG_ERR_AUTH;
+  }
+  EVP_CIPHER_CTX_free(ctx);
+  if (rc != PLUNG_OK) {
+    plung_memzero(pt, ct.len);
+  }
+  return rc;
+}
 
 static const EVP_CIPHER *cipher_for(uint8_t algo) {
   switch (algo) {
@@ -41,398 +110,105 @@ static const EVP_CIPHER *cipher_for(uint8_t algo) {
   }
 }
 
-/* EVP lengths are int — v1 frames are MiB-bounded, but fail closed anyway. */
-static int check_int_len(size_t n) { return n <= (size_t)INT_MAX ? PLUNG_OK : PLUNG_ERR_RANGE; }
+static int openssl_seal(const plung_crypto_key_t *key, plung_aead_t *aead, plung_bytes_t pt,
+                        uint8_t *ct) {
+  const EVP_CIPHER *cipher = cipher_for(aead->algo);
+  int rc;
 
-int plung_backend_aes_gcm_seal(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad,
-                               size_t aad_len, uint8_t tag[16], const uint8_t *pt, size_t pt_len,
-                               uint8_t *ct) {
-  EVP_CIPHER_CTX *ctx;
-  uint8_t dummy_ct[1];
-  uint8_t *outp = ct;
-  int len = 0;
-  int fin = 0;
-  int rc = PLUNG_ERR_STATE;
-
-  if (key == NULL || nonce == NULL || tag == NULL || (pt == NULL && pt_len > 0U) ||
-      (aad == NULL && aad_len > 0U)) {
-    return PLUNG_ERR_ARG;
+  if (cipher == NULL) {
+    return PLUNG_ERR_UNSUPPORTED;
   }
-  if (check_int_len(pt_len) != PLUNG_OK || check_int_len(aad_len) != PLUNG_OK) {
-    return PLUNG_ERR_RANGE;
+  if (!aead->fixed_nonce && RAND_bytes(aead->nonce, (int)sizeof(aead->nonce)) != 1) {
+    rc = PLUNG_ERR_IO;
+  } else {
+    rc = aead_seal(cipher, key, aead, pt, ct);
   }
-  if (pt_len == 0U) {
-    outp = dummy_ct; /* Final needs a writable pointer even for 0 bytes */
-  } else if (ct == NULL) {
-    return PLUNG_ERR_ARG;
-  }
-  ctx = EVP_CIPHER_CTX_new();
-  if (ctx == NULL) {
-    return PLUNG_ERR_NOMEM;
-  }
-  do {
-    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, key, nonce) != 1) {
-      break;
-    }
-    if (aad_len > 0U && EVP_EncryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) {
-      break;
-    }
-    if (pt_len > 0U) {
-      if (EVP_EncryptUpdate(ctx, outp, &len, pt, (int)pt_len) != 1 || (size_t)len != pt_len) {
-        break;
-      }
-    }
-    if (EVP_EncryptFinal_ex(ctx, outp + len, &fin) != 1 || fin != 0) {
-      break;
-    }
-    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, PLUNG_TAG_LEN, tag) != 1) {
-      break;
-    }
-    rc = PLUNG_OK;
-  } while (0);
-  EVP_CIPHER_CTX_free(ctx);
-  if (rc != PLUNG_OK && pt_len == 0U) {
-    memset(dummy_ct, 0, sizeof(dummy_ct));
+  if (rc != PLUNG_OK) {
+    plung_memzero(aead->nonce, sizeof(aead->nonce));
   }
   return rc;
 }
 
-int plung_backend_aes_gcm_open(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad,
-                               size_t aad_len, const uint8_t *ct, size_t ct_len,
-                               const uint8_t tag[16], uint8_t *pt) {
-  EVP_CIPHER_CTX *ctx;
-  uint8_t dummy_pt[1];
-  uint8_t expected_tag[PLUNG_TAG_LEN]; /* the ctrl call takes a non-const pointer */
-  const uint8_t *inp = ct;
-  uint8_t *outp = pt;
-  int len = 0;
-  int fin = 0;
-  int rc = PLUNG_ERR_AUTH; /* default: any surprise fails as auth failure */
+static int openssl_open(const plung_crypto_key_t *key, const plung_aead_t *aead, plung_bytes_t ct,
+                        uint8_t *pt) {
+  const EVP_CIPHER *cipher = cipher_for(aead->algo);
 
-  if (key == NULL || nonce == NULL || tag == NULL || (ct == NULL && ct_len > 0U) ||
-      (aad == NULL && aad_len > 0U)) {
-    return PLUNG_ERR_ARG;
-  }
-  if (check_int_len(ct_len) != PLUNG_OK || check_int_len(aad_len) != PLUNG_OK) {
-    return PLUNG_ERR_RANGE;
-  }
-  if (ct_len == 0U) {
-    inp = (const uint8_t *)"";
-    outp = dummy_pt;
-  } else if (pt == NULL) {
-    return PLUNG_ERR_ARG;
-  }
-  ctx = EVP_CIPHER_CTX_new();
-  if (ctx == NULL) {
-    return PLUNG_ERR_NOMEM;
-  }
-  do {
-    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, key, nonce) != 1) {
-      rc = PLUNG_ERR_STATE;
-      break;
-    }
-    if (aad_len > 0U && EVP_DecryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) {
-      rc = PLUNG_ERR_STATE;
-      break;
-    }
-    if (ct_len > 0U && EVP_DecryptUpdate(ctx, outp, &len, inp, (int)ct_len) != 1) {
-      rc = PLUNG_ERR_STATE;
-      break;
-    }
-    /* Set the expected tag BEFORE Final: Final performs the constant-time
-     * comparison and fails on any mismatch (tamper or wrong key). On
-     * failure `outp` holds unauthenticated bytes that the CALLER MUST
-     * DISCARD — the facade decrypts into scratch memory for exactly this
-     * reason (invariant I1). */
-    memcpy(expected_tag, tag, sizeof(expected_tag));
-    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, PLUNG_TAG_LEN, expected_tag) != 1) {
-      rc = PLUNG_ERR_STATE;
-      break;
-    }
-    if (EVP_DecryptFinal_ex(ctx, outp + len, &fin) != 1) {
-      rc = PLUNG_ERR_AUTH;
-      break;
-    }
-    rc = PLUNG_OK;
-  } while (0);
-  EVP_CIPHER_CTX_free(ctx);
-  if (ct_len == 0U) {
-    memset(dummy_pt, 0, sizeof(dummy_pt));
-  }
-  return rc;
+  return (cipher != NULL) ? aead_open(cipher, key, aead, ct, pt) : PLUNG_ERR_UNSUPPORTED;
 }
 
-int plung_backend_hkdf_sha256(const uint8_t *ikm, size_t ikm_len, const uint8_t *salt,
-                              size_t salt_len, const uint8_t *info, size_t info_len, uint8_t *out,
-                              size_t out_len) {
-  EVP_PKEY_CTX *ctx;
-  static const uint8_t empty[1] = {0U};
-  size_t derived = out_len;
-  int rc = PLUNG_ERR_STATE;
+/* ------------------------------------------------------------------ */
+/* Random numbers, HKDF, HMAC                                          */
+/* ------------------------------------------------------------------ */
 
-  if (ikm == NULL || ikm_len == 0U || out == NULL || out_len == 0U) {
-    return PLUNG_ERR_ARG;
-  }
-  if (check_int_len(ikm_len) != PLUNG_OK || check_int_len(salt_len) != PLUNG_OK ||
-      check_int_len(info_len) != PLUNG_OK) {
-    return PLUNG_ERR_RANGE;
-  }
-  ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_HKDF, NULL);
-  if (ctx == NULL) {
-    return PLUNG_ERR_NOMEM;
-  }
-  do {
-    if (EVP_PKEY_derive_init(ctx) <= 0) {
-      break;
-    }
-    if (EVP_PKEY_CTX_set_hkdf_md(ctx, EVP_sha256()) <= 0) {
-      break;
-    }
-    if (EVP_PKEY_CTX_set1_hkdf_salt(ctx, (salt != NULL) ? salt : empty, (int)salt_len) <= 0) {
-      break;
-    }
-    if (EVP_PKEY_CTX_set1_hkdf_key(ctx, ikm, (int)ikm_len) <= 0) {
-      break;
-    }
-    if (info_len > 0U && EVP_PKEY_CTX_add1_hkdf_info(ctx, info, (int)info_len) <= 0) {
-      break;
-    }
-    if (EVP_PKEY_derive(ctx, out, &derived) <= 0 || derived != out_len) {
-      break;
-    }
-    rc = PLUNG_OK;
-  } while (0);
-  EVP_PKEY_CTX_free(ctx);
-  return rc;
-}
-
+/* Keys come from the generator OpenSSL reserves for secrets, nonces (which
+ * are published) from the other one. */
 static int openssl_random_bytes(uint8_t *out, size_t len) {
-  if (out == NULL || len == 0U) {
-    return PLUNG_ERR_ARG;
-  }
-  if (check_int_len(len) != PLUNG_OK) {
+  if (!fits_int(len)) {
     return PLUNG_ERR_RANGE;
   }
-  return RAND_bytes(out, (int)len) == 1 ? PLUNG_OK : PLUNG_ERR_IO;
+  return (RAND_priv_bytes(out, (int)len) == 1) ? PLUNG_OK : PLUNG_ERR_IO;
 }
 
-static int openssl_hkdf(const uint8_t *ikm, size_t ikm_len, const uint8_t *salt, size_t salt_len,
-                        const uint8_t *info, size_t info_len, uint8_t *out, size_t out_len) {
-  return plung_backend_hkdf_sha256(ikm, ikm_len, salt, salt_len, info, info_len, out, out_len);
+/* OSSL_PARAM has no const variant for inputs; the KDF only reads them. */
+static OSSL_PARAM input_param(const char *name, plung_bytes_t bytes) {
+  return OSSL_PARAM_construct_octet_string(name, (void *)bytes.ptr, bytes.len);
 }
 
-int plung_backend_hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *msg,
-                              size_t msg_len, uint8_t out[32]) {
-  static const uint8_t empty[1] = {0U};
-  unsigned int out_len = 0U;
+int plung_openssl_hkdf(const plung_hkdf_t *hkdf, uint8_t *out, size_t out_len) {
+  char digest[] = "SHA256";
+  OSSL_PARAM params[5];
+  size_t count = 0U;
+  EVP_KDF *kdf = EVP_KDF_fetch(NULL, "HKDF", NULL);
+  EVP_KDF_CTX *ctx = (kdf != NULL) ? EVP_KDF_CTX_new(kdf) : NULL;
+  int rc = PLUNG_ERR_STATE;
 
-  if (key == NULL || key_len == 0U || out == NULL) {
-    return PLUNG_ERR_ARG;
+  if (ctx != NULL) {
+    params[count++] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, digest, 0U);
+    params[count++] = input_param(OSSL_KDF_PARAM_KEY, hkdf->ikm);
+    if (hkdf->salt.len > 0U) {
+      params[count++] = input_param(OSSL_KDF_PARAM_SALT, hkdf->salt);
+    }
+    if (hkdf->info.len > 0U) {
+      params[count++] = input_param(OSSL_KDF_PARAM_INFO, hkdf->info);
+    }
+    params[count] = OSSL_PARAM_construct_end();
+    if (EVP_KDF_derive(ctx, out, out_len, params) == 1) {
+      rc = PLUNG_OK;
+    }
   }
-  if (check_int_len(key_len) != PLUNG_OK || check_int_len(msg_len) != PLUNG_OK) {
-    return PLUNG_ERR_RANGE;
+  EVP_KDF_CTX_free(ctx);
+  EVP_KDF_free(kdf);
+  if (rc != PLUNG_OK) {
+    plung_memzero(out, out_len);
   }
-  if (HMAC(EVP_sha256(), key, (int)key_len, (msg != NULL) ? msg : empty, msg_len, out, &out_len) ==
-      NULL) {
+  return rc;
+}
+
+static int openssl_hmac(const uint8_t *key, size_t key_len, plung_bytes_t msg,
+                        uint8_t out[PLUNG_HMAC_LEN]) {
+  size_t written = 0U;
+
+  if (EVP_Q_mac(NULL, "HMAC", NULL, "SHA256", NULL, key, key_len, msg.ptr, msg.len, out,
+                PLUNG_HMAC_LEN, &written) == NULL ||
+      written != PLUNG_HMAC_LEN) {
+    plung_memzero(out, PLUNG_HMAC_LEN);
     return PLUNG_ERR_STATE;
   }
-  return (out_len == 32U) ? PLUNG_OK : PLUNG_ERR_STATE;
-}
-
-static size_t openssl_nonce_len(uint8_t algo) {
-  return cipher_for(algo) != NULL ? PLUNG_NONCE_LEN : 0U;
-}
-
-static size_t openssl_tag_len(uint8_t algo) {
-  return cipher_for(algo) != NULL ? PLUNG_TAG_LEN : 0U;
-}
-
-/*
- * AEAD seal over a caller-chosen or fresh random nonce.
- * nonce_in != NULL -> fixed nonce (KATs only; production callers pass NULL
- * so every seal draws a fresh 96-bit value from the CSPRNG — the GCM
- * nonce-reuse catastrophe is impossible by construction).
- */
-static int openssl_seal(const plung_crypto_key_t *key, uint8_t algo, const uint8_t *nonce_in,
-                        size_t nonce_in_len, const uint8_t *aad, size_t aad_len, const uint8_t *pt,
-                        size_t pt_len, uint8_t *nonce_out, size_t nonce_out_cap,
-                        size_t *nonce_out_len, uint8_t *ct, size_t ct_cap, size_t *ct_len,
-                        uint8_t *tag, size_t tag_cap, size_t *tag_len) {
-  const EVP_CIPHER *cipher = cipher_for(algo);
-  int rc;
-
-  if (key == NULL || nonce_out == NULL || nonce_out_len == NULL || ct_len == NULL || tag == NULL ||
-      tag_len == NULL) {
-    return PLUNG_ERR_ARG;
-  }
-  if (cipher == NULL) {
-    return PLUNG_ERR_UNSUPPORTED;
-  }
-  if (nonce_out_cap < PLUNG_NONCE_LEN || tag_cap < PLUNG_TAG_LEN || ct_cap < pt_len) {
-    return PLUNG_ERR_RANGE;
-  }
-  if (nonce_in != NULL) {
-    if (nonce_in_len != PLUNG_NONCE_LEN) {
-      return PLUNG_ERR_ARG;
-    }
-    memcpy(nonce_out, nonce_in, PLUNG_NONCE_LEN);
-  } else if (openssl_random_bytes(nonce_out, PLUNG_NONCE_LEN) != PLUNG_OK) {
-    return PLUNG_ERR_IO;
-  }
-  if (algo == PLUNG_ALGO_AES_256_GCM) {
-    rc = plung_backend_aes_gcm_seal(key->bytes, nonce_out, aad, aad_len, tag, pt, pt_len, ct);
-  } else {
-    /* ChaCha20-Poly1305 — same structural properties (security.md §4.2). */
-    EVP_CIPHER_CTX *ctx;
-    uint8_t dummy_ct[1];
-    uint8_t *outp = ct;
-    int len = 0;
-    int fin = 0;
-
-    rc = PLUNG_ERR_STATE;
-    if (check_int_len(pt_len) != PLUNG_OK || check_int_len(aad_len) != PLUNG_OK) {
-      return PLUNG_ERR_RANGE;
-    }
-    if (pt_len == 0U) {
-      outp = dummy_ct;
-    } else if (ct == NULL) {
-      return PLUNG_ERR_ARG;
-    }
-    ctx = EVP_CIPHER_CTX_new();
-    if (ctx == NULL) {
-      return PLUNG_ERR_NOMEM;
-    }
-    do {
-      if (EVP_EncryptInit_ex(ctx, cipher, NULL, key->bytes, nonce_out) != 1) {
-        break;
-      }
-      if (aad_len > 0U && EVP_EncryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) {
-        break;
-      }
-      if (pt_len > 0U &&
-          (EVP_EncryptUpdate(ctx, outp, &len, pt, (int)pt_len) != 1 || (size_t)len != pt_len)) {
-        break;
-      }
-      if (EVP_EncryptFinal_ex(ctx, outp + len, &fin) != 1 || fin != 0) {
-        break;
-      }
-      if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, PLUNG_TAG_LEN, tag) != 1) {
-        break;
-      }
-      rc = PLUNG_OK;
-    } while (0);
-    EVP_CIPHER_CTX_free(ctx);
-    if (pt_len == 0U) {
-      memset(dummy_ct, 0, sizeof(dummy_ct));
-    }
-  }
-  if (rc != PLUNG_OK) {
-    return rc;
-  }
-  *nonce_out_len = PLUNG_NONCE_LEN;
-  *ct_len = pt_len;
-  *tag_len = PLUNG_TAG_LEN;
   return PLUNG_OK;
 }
 
-static int openssl_open(const plung_crypto_key_t *key, uint8_t algo, const uint8_t *nonce,
-                        size_t nonce_len, const uint8_t *aad, size_t aad_len, const uint8_t *ct,
-                        size_t ct_len, const uint8_t *tag, size_t tag_len, uint8_t *pt,
-                        size_t pt_cap, size_t *pt_len) {
-  const EVP_CIPHER *cipher = cipher_for(algo);
-  int rc;
-
-  if (key == NULL || nonce == NULL || tag == NULL || pt_len == NULL) {
-    return PLUNG_ERR_ARG;
-  }
-  if (cipher == NULL) {
-    return PLUNG_ERR_UNSUPPORTED;
-  }
-  if (nonce_len != PLUNG_NONCE_LEN || tag_len != PLUNG_TAG_LEN) {
-    return PLUNG_ERR_FORMAT;
-  }
-  if (pt_cap < ct_len) {
-    return PLUNG_ERR_RANGE;
-  }
-  if (algo == PLUNG_ALGO_AES_256_GCM) {
-    rc = plung_backend_aes_gcm_open(key->bytes, nonce, aad, aad_len, ct, ct_len, tag, pt);
-  } else {
-    EVP_CIPHER_CTX *ctx;
-    uint8_t dummy_pt[1];
-    uint8_t expected_tag[PLUNG_TAG_LEN]; /* the ctrl call takes a non-const pointer */
-    const uint8_t *inp = ct;
-    uint8_t *outp = pt;
-    int len = 0;
-    int fin = 0;
-
-    if (check_int_len(ct_len) != PLUNG_OK || check_int_len(aad_len) != PLUNG_OK) {
-      return PLUNG_ERR_RANGE;
-    }
-    if (ct_len == 0U) {
-      inp = (const uint8_t *)"";
-      outp = dummy_pt;
-    } else if (pt == NULL) {
-      return PLUNG_ERR_ARG;
-    }
-    ctx = EVP_CIPHER_CTX_new();
-    if (ctx == NULL) {
-      return PLUNG_ERR_NOMEM;
-    }
-    do {
-      if (EVP_DecryptInit_ex(ctx, cipher, NULL, key->bytes, nonce) != 1) {
-        rc = PLUNG_ERR_STATE;
-        break;
-      }
-      if (aad_len > 0U && EVP_DecryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) {
-        rc = PLUNG_ERR_STATE;
-        break;
-      }
-      if (ct_len > 0U && EVP_DecryptUpdate(ctx, outp, &len, inp, (int)ct_len) != 1) {
-        rc = PLUNG_ERR_STATE;
-        break;
-      }
-      memcpy(expected_tag, tag, sizeof(expected_tag));
-      if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, PLUNG_TAG_LEN, expected_tag) != 1) {
-        rc = PLUNG_ERR_STATE;
-        break;
-      }
-      if (EVP_DecryptFinal_ex(ctx, outp + len, &fin) != 1) {
-        rc = PLUNG_ERR_AUTH; /* tamper / wrong key — constant-time compare */
-        break;
-      }
-      rc = PLUNG_OK;
-    } while (0);
-    EVP_CIPHER_CTX_free(ctx);
-    if (ct_len == 0U) {
-      memset(dummy_pt, 0, sizeof(dummy_pt));
-    }
-  }
-  if (rc != PLUNG_OK) {
-    return rc;
-  }
-  *pt_len = ct_len;
-  return PLUNG_OK;
-}
-
-static const plung_crypto_backend_t g_openssl_backend = {
-    "openssl-evp",
-    PLUNG_CAP_AES_GCM | PLUNG_CAP_CHACHA | PLUNG_CAP_RNG | PLUNG_CAP_HKDF | PLUNG_CAP_HMAC,
-    NULL, /* init: OpenSSL 3 auto-initializes on first use */
-    NULL, /* fini: process-lifetime library; keys are not held here */
-    openssl_nonce_len,
-    openssl_tag_len,
-    openssl_seal,
-    openssl_open,
-    openssl_random_bytes,
-    openssl_hkdf,
-    plung_backend_hmac_sha256,
+static const plung_crypto_backend_t openssl_backend = {
+    .name = "openssl-evp",
+    .caps = PLUNG_CAP_AES_GCM | PLUNG_CAP_CHACHA | PLUNG_CAP_RNG | PLUNG_CAP_HKDF | PLUNG_CAP_HMAC,
+    .seal = openssl_seal,
+    .open = openssl_open,
+    .random_bytes = openssl_random_bytes,
+    .hkdf_sha256 = plung_openssl_hkdf,
+    .hmac_sha256 = openssl_hmac,
 };
 
 int plung_crypto_register_default_backends(void) {
-  int rc = plung_crypto_register_backend(&g_openssl_backend);
+  int rc = plung_crypto_register_backend(&openssl_backend);
 
-  if (rc != PLUNG_OK) {
-    return rc;
-  }
-  return plung_det_backend_register();
+  return (rc == PLUNG_OK) ? plung_det_backend_register() : rc;
 }

@@ -1,13 +1,22 @@
 /*
  * Private big-endian byte helpers — fixed endianness on every platform
- * (wire-spec §1: all multi-byte integers are big-endian). Internal to
- * src/crypto/; not installed.
+ * (wire-spec §1: all multi-byte integers are big-endian). Private to
+ * src/crypto and src/keyring.
  */
 #ifndef PLUNG_BYTES_UTIL_H
 #define PLUNG_BYTES_UTIL_H
 
 #include <stddef.h>
 #include <stdint.h>
+
+static inline void plung_put_u16_be(uint8_t *p, uint16_t v) {
+  p[0] = (uint8_t)((v >> 8) & 0xFFu);
+  p[1] = (uint8_t)(v & 0xFFu);
+}
+
+static inline uint16_t plung_get_u16_be(const uint8_t *p) {
+  return (uint16_t)(((uint32_t)p[0] << 8) | (uint32_t)p[1]);
+}
 
 static inline void plung_put_u32_be(uint8_t *p, uint32_t v) {
   p[0] = (uint8_t)((v >> 24) & 0xFFu);

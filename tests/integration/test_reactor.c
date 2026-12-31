@@ -395,15 +395,19 @@ static void test_peer_reset(void) {
   plung_free(frame);
 }
 
+/* Too many failures block every new login, also with the right token, but not
+ * a client that has already logged in. */
 static void test_rate_limit_and_recovery(void) {
   static const uint8_t range[4] = {1, 0, 1, 0};
   uint8_t wrong[PLUNG_TOKEN_BYTES];
   server_t server;
   pt_client_t client;
+  pt_client_t established;
   plung_frame_view_t frame;
   int i;
 
   start(&server);
+  login_client(&server, &established);
   memcpy(wrong, token, sizeof(wrong));
   wrong[31] ^= 1U;
   for (i = 0; i < 3; i++) { /* each attempt costs a connection */
@@ -412,13 +416,14 @@ static void test_rate_limit_and_recovery(void) {
     check_closed(&client);
     pt_client_close(&client);
   }
-  settle(&server, 0);
+  settle(&server, 1);
 
   connect_client(&server, &client);
   PT_CHECK_EQ_INT(0, pt_client_send_frame(&client, 0x01U, range, sizeof(range)));
   PT_CHECK_EQ_INT(1, pt_client_recv(&client, &frame));
   PT_CHECK_EQ_INT(0, pt_client_send_frame(&client, 0x02U, token, sizeof(token)));
   PT_CHECK_EQ_INT(PLUNG_ERR_RATE_LIMITED, recv_error(&client));
+  check_echo(&established, "not affected");
   server.now_ms += (uint64_t)BACKOFF_MS - 1U;
   PT_CHECK_EQ_INT(0, pt_client_send_frame(&client, 0x02U, token, sizeof(token)));
   PT_CHECK_EQ_INT(PLUNG_ERR_RATE_LIMITED, recv_error(&client));
@@ -427,7 +432,9 @@ static void test_rate_limit_and_recovery(void) {
   PT_CHECK_EQ_INT(1, pt_client_recv(&client, &frame));
   PT_CHECK_EQ_INT(PLUNG_MSG_AUTH_OK, frame.type);
   check_echo(&client, "recovered");
+  check_echo(&established, "still there");
   pt_client_close(&client);
+  pt_client_close(&established);
   settle(&server, 0);
   stop(&server);
 }

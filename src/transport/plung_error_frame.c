@@ -3,6 +3,7 @@
  * (docs/v1/wire-spec.md §9): code | flags | msg_len | msg | stmt_id.
  */
 #include <plung/plung_err.h>
+#include <plung/plung_utf8.h>
 #include <plung/plung_wire.h>
 
 #include <stdarg.h>

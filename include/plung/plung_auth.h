@@ -7,8 +7,8 @@
  * The wire spec fixes the token at 256 bits but not how the file encodes it.
  * plung uses the master-key file format and the same strict loader
  * (plung_key_source.h): RFC 4648 base64 of exactly 32 bytes with nothing
- * else in the file, not even a trailing newline, plus a fail-closed
- * permission check (0600 on POSIX, no broad-access DACL entry on Windows).
+ * else in the file, not even a trailing newline, plus the owner and
+ * permission checks described there.
  */
 #ifndef PLUNG_AUTH_H
 #define PLUNG_AUTH_H

@@ -1,5 +1,4 @@
-/* Byte order, version negotiation, UTF-8 and tagged-value validation. */
-#include <plung/plung_serialize.h>
+/* Byte order and version negotiation. */
 #include <plung/plung_wire.h>
 
 #include "plung_test.h"
@@ -58,80 +57,8 @@ static void test_version_matrix(void) {
   PT_CHECK_EQ_INT(2, PLUNG_VER_MINOR(0x0102U));
 }
 
-static int utf8(const char *text) { return plung_utf8_valid((const uint8_t *)text, strlen(text)); }
-
-static void test_utf8(void) {
-  static const char *const valid[] = {
-      "",
-      "plain",
-      "\xC2\x80",         /* U+0080 */
-      "\xDF\xBF",         /* U+07FF */
-      "\xE0\xA0\x80",     /* U+0800 */
-      "\xED\x9F\xBF",     /* U+D7FF, just below the surrogates */
-      "\xEE\x80\x80",     /* U+E000, just above them */
-      "\xF0\x90\x80\x80", /* U+10000 */
-      "\xF4\x8F\xBF\xBF", /* U+10FFFF */
-  };
-  static const char *const invalid[] = {
-      "\x80",             /* lone continuation */
-      "\xC0\x80",         /* overlong NUL */
-      "\xC1\xBF",         /* overlong */
-      "\xE0\x9F\xBF",     /* overlong */
-      "\xF0\x8F\xBF\xBF", /* overlong */
-      "\xED\xA0\x80",     /* U+D800 */
-      "\xED\xBF\xBF",     /* U+DFFF */
-      "\xF4\x90\x80\x80", /* above U+10FFFF */
-      "\xF5\x80\x80\x80",
-      "\xFF",
-      "\xC2",               /* truncated */
-      "\xE1\x80",           /* truncated */
-      "\xF1\x80\x80",       /* truncated */
-      "\xC2x",              /* bad continuation */
-      "\xE1\x80x",          /* bad third byte */
-      "\xF1\x80\x80x",      /* bad fourth byte */
-      "ok\xE1\x80\x80\xBF", /* error after valid text */
-  };
-  size_t i;
-
-  for (i = 0U; i < sizeof(valid) / sizeof(valid[0]); i++) {
-    PT_CHECK_EQ_INT(1, utf8(valid[i]));
-  }
-  for (i = 0U; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
-    PT_CHECK_EQ_INT(0, utf8(invalid[i]));
-  }
-  PT_CHECK_EQ_INT(1, plung_utf8_valid(NULL, 0U));
-  PT_CHECK_EQ_INT(0, plung_utf8_valid(NULL, 1U));
-}
-
-static void test_value_decode(void) {
-  static const uint8_t text[] = {0x03, 0, 0, 0, 2, 0xC3, 0xA9, 0x99};
-  static const uint8_t bad_text[] = {0x03, 0, 0, 0, 1, 0xFF};
-  static const uint8_t raw[] = {0x04, 0, 0, 0, 1, 0xFF};
-  static const uint8_t huge[] = {0x03, 0xFF, 0xFF, 0xFF, 0xFF, 'a'};
-  plung_value_t value;
-  size_t used = 99U;
-  size_t len;
-
-  for (len = 0U; len < 7U; len++) { /* every truncation */
-    PT_CHECK_EQ_INT(-1, plung_wire_value_decode(text, len, &value, &used));
-  }
-  PT_CHECK_EQ_INT(-1, plung_wire_value_decode(bad_text, sizeof(bad_text), &value, &used));
-  PT_CHECK_EQ_INT(-1, plung_wire_value_decode(huge, sizeof(huge), &value, &used));
-  PT_CHECK_EQ_INT(-1, plung_wire_value_decode(NULL, 1U, &value, &used));
-  PT_CHECK_EQ_INT(99, used);
-  PT_CHECK_EQ_INT(0, plung_wire_value_decode(text, sizeof(text), &value, &used));
-  PT_CHECK_EQ_INT(7, used); /* the trailing byte belongs to the next value */
-  PT_CHECK_EQ_INT(PLUNG_TAG_STRING, value.tag);
-  PT_CHECK_EQ_INT(2, value.as.blob.len);
-  PT_CHECK(value.as.blob.ptr == text + 5);
-  /* Bytes are opaque: the same content is fine under that tag. */
-  PT_CHECK_EQ_INT(0, plung_wire_value_decode(raw, sizeof(raw), &value, &used));
-}
-
 int main(void) {
   PT_RUN(test_big_endian);
   PT_RUN(test_version_matrix);
-  PT_RUN(test_utf8);
-  PT_RUN(test_value_decode);
   return pt_report();
 }

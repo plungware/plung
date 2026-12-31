@@ -172,6 +172,10 @@ built as follows.
 - **Rate limit.** There is one failure counter per listener, not per address or
   connection: a local client can use any address in 127.0.0.0/8 and any number
   of connections, so narrower counters would not limit it.
+  **Residual risk, for the Phase 6 security review:** any local process can keep
+  new clients from logging in by failing repeatedly, because the correct token is
+  refused too while the block lasts. Connections that are already authenticated
+  are not affected.
 - **Location.** Framing, auth and the connection state machine are in
   `src/transport`; `src/core` holds the reactor and the daemon.
 - **`poll()` / `WSAPoll()` differences** are documented in `plung_io.h`, because

@@ -1,6 +1,6 @@
 /*
- * Helpers shared by the auth, I/O, reactor and echo tests: secret files with
- * chosen permissions, a small loopback client, threads and handle counting.
+ * Helpers shared by several tests: secret files with chosen permissions, a
+ * small loopback client, threads, handle counting and a scan of the stack.
  *
  * Waiting is bounded by PT_WAIT_LIMIT_MS so a broken test fails instead of
  * hanging. No check depends on how long anything takes.
@@ -8,6 +8,7 @@
 #ifndef PLUNG_TEST_SUPPORT_H
 #define PLUNG_TEST_SUPPORT_H
 
+#include <plung/plung_bytes.h>
 #include <plung/plung_io.h>
 #include <plung/plung_wire.h>
 
@@ -25,6 +26,11 @@ typedef enum pt_access {
 
 /* Create or replace path. Returns 0 or -1. */
 int pt_write_secret(const char *path, pt_access_t access, const void *data, size_t len);
+#ifdef _WIN32
+/* The same with a security descriptor in SDDL. Fails if this process may not
+ * set it, which goes for most foreign owners. */
+int pt_write_secret_sddl(const char *path, const char *sddl, const void *data, size_t len);
+#endif
 void pt_remove_file(const char *path);
 /* RFC 4648 base64 of 32 bytes, NUL-terminated. */
 void pt_base64_32(const uint8_t bytes[32], char out[45]);
@@ -60,6 +66,21 @@ void pt_client_reset(pt_client_t *client);
 /* Open descriptors (POSIX) or handles (Windows) of this process, -1 on
  * failure. */
 long pt_open_handles(void);
+
+/* Whether the calling thread's stack holds these bytes, including the part
+ * below the current frame, where finished calls leave what they did not wipe.
+ * `pattern` must not be on the stack itself. Returns 1, 0, or -1 if the stack
+ * could not be read. */
+int pt_stack_contains(const void *pattern, size_t len);
+/* Whether that scan finds bytes that are there. */
+int pt_stack_scan_works(void);
+/* Call body(arg) some kilobytes further down the stack, so that the scan that
+ * follows does not itself overwrite what the call left behind. */
+void pt_call_deep(void (*body)(void *arg), void *arg);
+
+/* The same for `size` bytes (at most 4096) at `address`, which may have been
+ * freed since; -1 if they are no longer mapped. */
+int pt_memory_contains(uintptr_t address, plung_bytes_t pattern, size_t size);
 
 typedef struct pt_thread pt_thread_t;
 /* Returns NULL on failure. */

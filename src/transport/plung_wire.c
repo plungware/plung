@@ -1,10 +1,8 @@
 /*
- * Wire primitives: big-endian helpers, version negotiation, and validation of
- * tagged values received from a peer (docs/v1/wire-spec.md §1, §5, §11).
+ * Wire primitives: big-endian helpers and version negotiation
+ * (docs/v1/wire-spec.md §1, §11). Tagged values are in src/crypto/serialize.c.
  * Framing lives in plung_frame.c, the error payload in plung_error_frame.c.
  */
-#include <plung/plung_serialize.h>
-#include <plung/plung_status.h>
 #include <plung/plung_wire.h>
 
 #include <stddef.h>
@@ -74,83 +72,5 @@ int plung_version_negotiate(uint16_t client_min, uint16_t client_max, uint16_t d
     return -1;
   }
   *chosen = high; /* highest mutually supported version */
-  return 0;
-}
-
-/* ------------------------------------------------------------------ */
-/* UTF-8 validation (wire-spec §5: invalid UTF-8 in a string is a      */
-/* protocol error). Rejects overlong forms, surrogates, and > U+10FFFF. */
-/* ------------------------------------------------------------------ */
-
-int plung_utf8_valid(const uint8_t *data, size_t len) {
-  size_t i = 0;
-
-  if (data == NULL && len != 0U) {
-    return 0;
-  }
-  while (i < len) {
-    uint8_t c = data[i];
-    size_t extra;
-    uint8_t second_min = 0x80u;
-    uint8_t second_max = 0xBFu;
-    size_t j;
-
-    if (c <= 0x7Fu) {
-      i++;
-      continue;
-    } else if (c >= 0xC2u && c <= 0xDFu) {
-      extra = 1;
-    } else if (c >= 0xE0u && c <= 0xEFu) {
-      extra = 2;
-      if (c == 0xE0u) {
-        second_min = 0xA0u; /* no overlong 3-byte forms */
-      } else if (c == 0xEDu) {
-        second_max = 0x9Fu; /* no UTF-16 surrogates */
-      }
-    } else if (c >= 0xF0u && c <= 0xF4u) {
-      extra = 3;
-      if (c == 0xF0u) {
-        second_min = 0x90u; /* no overlong 4-byte forms */
-      } else if (c == 0xF4u) {
-        second_max = 0x8Fu; /* no code points above U+10FFFF */
-      }
-    } else {
-      return 0; /* C0/C1 continuation-byte misuse or byte > U+10FFFF */
-    }
-
-    if (len - i <= extra) {
-      return 0; /* truncated sequence */
-    }
-    if (data[i + 1] < second_min || data[i + 1] > second_max) {
-      return 0;
-    }
-    for (j = 2; j <= extra; j++) {
-      if (data[i + j] < 0x80u || data[i + j] > 0xBFu) {
-        return 0;
-      }
-    }
-    i += extra + 1;
-  }
-  return 1;
-}
-
-/* ------------------------------------------------------------------ */
-/* Tagged values (wire-spec §5)                                        */
-/* ------------------------------------------------------------------ */
-
-int plung_wire_value_decode(const uint8_t *src, size_t len, plung_value_t *out, size_t *consumed) {
-  size_t used = 0U;
-
-  if (src == NULL || out == NULL || consumed == NULL) {
-    return -1;
-  }
-  if (plung_deserialize_value(src, len, out, &used) != PLUNG_OK) {
-    return -1;
-  }
-  if (out->tag == (uint8_t)PLUNG_TAG_STRING &&
-      !plung_utf8_valid(out->as.blob.ptr, out->as.blob.len)) {
-    return -1; /* invalid UTF-8 is a protocol error */
-  }
-  *consumed = used;
   return 0;
 }
