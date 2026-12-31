@@ -1,0 +1,55 @@
+# API documentation. Run from the repository root:
+#   doxygen docs/doxygen/Doxyfile
+#   python3 docs/doxygen/check_links.py build/docs/html
+# Only settings that differ from the Doxygen defaults are listed.
+
+PROJECT_NAME           = plung
+PROJECT_BRIEF          = "Field-level-encryption middleware between an application and SQLite"
+PROJECT_NUMBER         = $(PLUNG_DOCS_VERSION)
+OUTPUT_DIRECTORY       = build/docs
+OPTIMIZE_OUTPUT_FOR_C  = YES
+MARKDOWN_ID_STYLE      = GITHUB
+
+# Public surface only: headers, README and the v1 documents. Nothing from
+# src/ or third_party/.
+INPUT                  = docs/doxygen/mainpage.md \
+                         README.md \
+                         docs/container.md \
+                         docs/v1 \
+                         include/plung
+RECURSIVE              = YES
+FILE_PATTERNS          = *.h *.md
+USE_MDFILE_AS_MAINPAGE = docs/doxygen/mainpage.md
+FILTER_PATTERNS        = "*.md=python3 docs/doxygen/md_filter.py"
+
+# No machine paths in the output.
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = .
+STRIP_FROM_INC_PATH    = include
+
+JAVADOC_AUTOBRIEF      = YES
+TYPEDEF_HIDES_STRUCT   = YES
+SORT_MEMBER_DOCS       = NO
+SHOW_INCLUDE_FILES     = NO
+VERBATIM_HEADERS       = NO
+
+# Document the declarations, not the C++ guards, platform branches or
+# compiler attributes around them.
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = DOXYGEN "PLUNG_PRINTF_LIKE(a,b)=" "_Atomic(t)=t"
+
+# Any malformed comment, unresolved reference or undocumented public symbol
+# fails the build.
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_IF_INCOMPLETE_DOC = YES
+WARN_NO_PARAMDOC       = NO
+WARN_AS_ERROR          = FAIL_ON_WARNINGS
+
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+GENERATE_TREEVIEW      = YES
+HTML_COLORSTYLE        = AUTO_LIGHT
+HAVE_DOT               = NO

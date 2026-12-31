@@ -1,0 +1,25 @@
+# plung documentation {#mainpage}
+
+plung is open-source security middleware that sits between an application and
+its database and encrypts selected columns before they reach storage. One
+daemon owns all keys, crypto and policy; the language SDKs only frame messages.
+
+What is implemented so far is described in the [Status](../../README.md#status)
+section of the README. A header or document listed here is not by itself a
+statement that the feature behind it is finished.
+
+## Where to start
+
+- [README](../../README.md): what plung is and how to build it.
+- [Architecture](../v1/architecture.md): how the pieces fit together.
+- [Decisions](../v1/decisions.md): why it is built this way.
+- [Wire specification](../v1/wire-spec.md): the exact bytes on the wire.
+- [Security model](../v1/security.md): threat model and cryptographic details.
+- [Container image](../container.md): how the image is built and its limits.
+- [All v1 documents](../v1/README.md) and the [roadmap](../v1/roadmap/README.md).
+
+## C API
+
+The public headers are listed under [Files](files.html). They are the internal
+module boundaries of the daemon. Applications do not link against them; they
+use an SDK that speaks the wire protocol.

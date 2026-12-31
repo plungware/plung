@@ -1,0 +1,261 @@
+# Checks, documentation and container image.
+#
+#   ci, docs, image        every push to main, pull request and v* tag
+#   gate                   v* tags only, after the three above have passed
+#   deploy-docs            stable release that is the newest one
+#   publish-image          stable release
+#
+# Only a tag vMAJOR.MINOR.PATCH with MAJOR >= 1 publishes anything; the rules
+# are in .github/scripts/release-gate.sh. There is no manual trigger, because
+# it would be a way around the gate.
+name: Pipeline
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+
+# A release run is never cancelled half-way; for branches the newest run wins.
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/plungware/plung
+
+jobs:
+  ci:
+    name: ci
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  # ---------------------------------------------------------------------------
+  # API documentation. Doxygen warnings and broken links fail the job.
+  # ---------------------------------------------------------------------------
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Doxygen
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends doxygen
+      - name: Build the site
+        env:
+          PLUNG_DOCS_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          PLUNG_DOCS_REF: ${{ github.sha }}
+        run: |
+          mkdir -p build/docs
+          doxygen docs/doxygen/Doxyfile
+      - name: Check links
+        run: python3 docs/doxygen/check_links.py build/docs/html
+      - name: Upload the site for deployment
+        if: github.ref_type == 'tag'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/docs/html
+
+  # ---------------------------------------------------------------------------
+  # Container image. publish-image pushes the exact image tested here.
+  # ---------------------------------------------------------------------------
+  image:
+    name: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: >-
+          docker build --platform linux/amd64 --provenance=false --sbom=false
+          --build-arg "VERSION=${VERSION#v}"
+          --build-arg "REVISION=${GITHUB_SHA}"
+          --tag plung:tested .
+      - name: Smoke test
+        run: bash .github/scripts/smoke-test-image.sh plung:tested
+      - name: Save the tested image
+        if: github.ref_type == 'tag'
+        run: docker save --output plung-image.tar plung:tested
+      - name: Upload the tested image
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plung-image
+          path: plung-image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  # ---------------------------------------------------------------------------
+  # Release gate. The results are compared explicitly, so a skipped or
+  # cancelled job counts as a failure here.
+  # ---------------------------------------------------------------------------
+  gate:
+    name: release gate
+    needs: [ ci, docs, image ]
+    if: >-
+      ${{ !cancelled()
+      && github.event_name == 'push'
+      && github.ref_type == 'tag'
+      && github.repository == 'plungware/plung'
+      && needs.ci.result == 'success'
+      && needs.docs.result == 'success'
+      && needs.image.result == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+      newest: ${{ steps.gate.outputs.newest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag
+        id: gate
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gate=.github/scripts/release-gate.sh
+          publish=false
+          newest=false
+          if bash "${gate}" is-stable "${TAG}"; then
+            bash "${gate}" fetch
+            bash "${gate}" check-repo "${TAG}" "${GITHUB_SHA}"
+            publish=true
+            tags="$(bash "${gate}" repo-tags)"
+            if bash "${gate}" is-newest "${TAG}" <<< "${tags}"; then newest=true; fi
+          else
+            echo "::notice::This tag is not a stable release; nothing is published."
+          fi
+          echo "publish=${publish}" >> "${GITHUB_OUTPUT}"
+          echo "newest=${newest}" >> "${GITHUB_OUTPUT}"
+
+  # ---------------------------------------------------------------------------
+  # Both publishing jobs repeat the tag check, because a newer release may
+  # have appeared, or the tag moved, while they were waiting for their turn.
+  # ---------------------------------------------------------------------------
+  deploy-docs:
+    name: deploy docs
+    needs: [ gate ]
+    if: >-
+      ${{ !cancelled()
+      && needs.gate.result == 'success'
+      && needs.gate.outputs.publish == 'true'
+      && needs.gate.outputs.newest == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: publish-docs
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag again
+        id: again
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gate=.github/scripts/release-gate.sh
+          bash "${gate}" fetch
+          bash "${gate}" check-repo "${TAG}" "${GITHUB_SHA}"
+          tags="$(bash "${gate}" repo-tags)"
+          if bash "${gate}" is-newest "${TAG}" <<< "${tags}"; then
+            echo "newest=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::notice::A newer release exists; its documentation stays."
+          fi
+      - name: Deploy
+        id: deploy
+        if: steps.again.outputs.newest == 'true'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  publish-image:
+    name: publish image
+    needs: [ gate ]
+    if: >-
+      ${{ !cancelled()
+      && needs.gate.result == 'success'
+      && needs.gate.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    concurrency:
+      group: publish-image
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download the tested image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plung-image
+          path: ${{ runner.temp }}
+      - name: Load the tested image
+        run: docker load --input "${RUNNER_TEMP}/plung-image.tar"
+      - name: Check the tag again
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gate=.github/scripts/release-gate.sh
+          bash "${gate}" fetch
+          bash "${gate}" check-repo "${TAG}" "${GITHUB_SHA}"
+          tags="$(bash "${gate}" repo-tags)"
+          bash "${gate}" image-tags "${TAG}" <<< "${tags}" > "${RUNNER_TEMP}/image-tags"
+          cat "${RUNNER_TEMP}/image-tags"
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin <<< "${GH_TOKEN}"
+      - name: Push the version tag
+        id: push
+        run: |
+          set -euo pipefail
+          version="$(head -n 1 "${RUNNER_TEMP}/image-tags")"
+          docker tag plung:tested "${IMAGE}:${version}"
+          docker push "${IMAGE}:${version}"
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE}:${version}" |
+            sed -n "s|^${IMAGE}@\(sha256:[0-9a-f]\{64\}\)$|\1|p")"
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Move the shared tags
+        # Last, so they never point at an image without provenance.
+        run: |
+          set -euo pipefail
+          tail -n +2 "${RUNNER_TEMP}/image-tags" | while IFS= read -r name; do
+            docker tag plung:tested "${IMAGE}:${name}"
+            docker push "${IMAGE}:${name}"
+          done
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io

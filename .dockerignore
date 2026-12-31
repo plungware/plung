@@ -1,0 +1,15 @@
+# Allow-list: only what the image build needs enters the build context, so
+# keys, tokens and local files cannot end up in a layer by accident.
+*
+!CMakeLists.txt
+!LICENSE
+!NOTICE
+!cmake/**
+!include/**
+!src/**
+!third_party/sqlite/**
+**/*token*
+**/*master_key*
+**/*.key
+**/*.pem
+**/*.env
