@@ -13,18 +13,24 @@ docker build -t plung:local .
 bash .github/scripts/smoke-test-image.sh plung:local
 ```
 
-The smoke test runs the image without network, capabilities or a writable file
-system. It checks the reported versions, the user, and that the image contains
-no shell and nothing that looks like a secret. It also checks that the daemon
-refuses to start without a token file, and that with one it listens and stops
-cleanly on `docker stop`. CI runs the same
-script on every push and pull request.
+The build compiles the pinned OpenSSL with vcpkg first, which takes a few
+minutes; Docker reuses that layer until `vcpkg.json` changes.
+
+The smoke test runs the image without network, capabilities or a writable root
+file system. It checks the reported versions, the user, and that the image
+contains no shell and nothing that looks like a secret. It also checks that the
+daemon refuses to start without a token file, a master key file or a database
+that was set up, and that with all three it listens and stops cleanly on
+`docker stop`. CI runs the same script on every push and pull request.
 
 ## What is inside
 
 - `/usr/bin/plung` (the entry point) and `/usr/bin/plungctl`: Release builds,
   statically linked, position independent.
-- `/usr/share/doc/plung/`: `LICENSE` and `NOTICE`.
+- `/usr/share/doc/plung/`: `LICENSE` and `NOTICE`, and next to it the license
+  of OpenSSL.
+- `/var/lib/plung/`: an empty directory for the database. A new named volume
+  mounted there belongs to the user of the image.
 - The base is distroless `static`, pinned by digest: CA certificates and time
   zone data, but no shell and no package manager.
 - The process runs as uid and gid 65532, never as root.
@@ -32,22 +38,35 @@ script on every push and pull request.
 The build uses an allow-list ([.dockerignore](../.dockerignore)), so files that
 are not needed for the build never reach the Docker daemon.
 
-## Secrets
+## Secrets and database
 
 The bearer token and the master key are files
 ([decisions.md #10](v1/decisions.md#10-master-key-source)). They are never part
-of the image, a build argument or an environment variable. The daemon does not
-read a master key yet, so only the token has to be mounted, read-only:
+of the image, a build argument or an environment variable; mount them
+read-only. The database needs a volume of its own that can be written.
+
+Set the database up once, then start the daemon:
 
 ```sh
-docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --mount type=bind,src=/etc/plung/token,dst=/run/plung/token,readonly \
-  plung:local --token-file /run/plung/token --port 7000
+docker volume create plung-data
+options=(--read-only --cap-drop ALL --security-opt no-new-privileges
+  --mount type=bind,src=/etc/plung,dst=/run/plung,readonly
+  --mount type=volume,src=plung-data,dst=/var/lib/plung)
+docker run --rm "${options[@]}" plung:local --init \
+  --database /var/lib/plung/plung.db --master-key-file /run/plung/master_key
+docker run -d "${options[@]}" plung:local \
+  --database /var/lib/plung/plung.db --master-key-file /run/plung/master_key \
+  --token-file /run/plung/token --port 7000
 ```
 
 plung refuses a secret file that others can read, so on the host the file needs
 mode `0600` and must belong to uid 65532, the user inside the container. The
-[development guide](development.md#running-the-daemon) describes its content.
+[installation guide](installation.md#what-the-daemon-needs) describes its content.
+Mount the directory of a database, not the file alone: SQLite keeps two more
+files next to it, and plung puts the backups before an upgrade there.
+
+plung warns at the start if it could not lock the master key in memory. Allow
+it with `--ulimit memlock=65536` if the host's limit is lower.
 
 ## Networking
 

@@ -4,22 +4,52 @@ plung is open-source security middleware that sits between an application and
 its database and encrypts selected columns before they reach storage. One
 daemon owns all keys, crypto and policy; the language SDKs only frame messages.
 
-What is implemented so far is described in the [Status](../development.md#status)
-section of the development guide. A header or document listed here is not by itself a
-statement that the feature behind it is finished.
+**plung is in development and not ready for real data.** The
+[status](../development.md#status) says what works so far. A header or document
+listed here is not by itself a statement that the feature behind it is finished.
+The [README](../../README.md) has the changelog.
 
-## Where to start
+## Install and run
 
-- [README](../../README.md): what plung is and what has changed.
-- [Development guide](../development.md): what works so far, how to build and run it.
+For people who want to run plung.
+
+- [Installation guide](../installation.md): build plung, set it up and start it
+  on Linux or Windows.
+- [Container image](../container.md): build and run the image, and its limits.
+- [Upgrading and going back](../upgrade.md): what happens to the database, and
+  how to restore a backup.
+
+## Use an SDK
+
+For people who connect an application to plung.
+
+**No SDK is available yet.** The first one will be for Python
+([roadmap](../v1/roadmap/phase-4-python-sdk-e2e.md)). Until then:
+
+- [What clients can do](../development.md#what-clients-can-do): the statements
+  that the daemon accepts, and its limits.
+
+## Internals and contributing
+
+For people who change plung, review it or write an SDK for it.
+
+- [Development guide](../development.md): status, build options, tests and
+  repository layout.
 - [Architecture](../v1/architecture.md): how the pieces fit together.
 - [Decisions](../v1/decisions.md): why it is built this way.
-- [Wire specification](../v1/wire-spec.md): the exact bytes on the wire.
 - [Security model](../v1/security.md): threat model and cryptographic details.
-- [Container image](../container.md): how the image is built and its limits.
+- [Wire specification](../v1/wire-spec.md): the exact bytes on the wire.
+- [SDK integration model](../v1/integration.md): how an SDK has to be built.
 - [All v1 documents](../v1/README.md) and the [roadmap](../v1/roadmap/README.md).
+- [Contributing](../../CONTRIBUTING.md): rules for every change.
 
-## Proposals for later releases
+### C API
+
+The public headers are listed under [Files](files.html). They are the internal
+module boundaries of the daemon. Applications do not link against them; they
+use an SDK that speaks the wire protocol.
+
+### Proposals for later releases
 
 These describe planned work. None of it is implemented.
 
@@ -31,9 +61,3 @@ These describe planned work. None of it is implemented.
 - [v1.6.0](../v1.6.0/README.md): seal and open values outside the database.
 - [v1.7.0](../v1.7.0/README.md): PostgreSQL and MySQL adapters.
 - [v1.8.0](../v1.8.0/README.md): build with a FIPS-validated crypto module.
-
-## C API
-
-The public headers are listed under [Files](files.html). They are the internal
-module boundaries of the daemon. Applications do not link against them; they
-use an SDK that speaks the wire protocol.

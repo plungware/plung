@@ -17,7 +17,9 @@ REPO_URL = "https://github.com/plungware/plung"
 ROOT = Path(__file__).resolve().parents[2]
 PAGES = (
     "README.md",
+    "docs/installation.md",
     "docs/container.md",
+    "docs/upgrade.md",
     "docs/development.md",
     "docs/v1/",
     "docs/v1.1.0/",

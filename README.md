@@ -24,9 +24,9 @@ It follows three principles:
 The core is Apache-2.0 licensed and the SDKs are MIT, so everything that
 protects your data can be read, audited, and forked.
 
-**plung is in development and cannot protect any data yet.** See
-[docs/development.md](docs/development.md) for what works so far and how to
-build and run it.
+**plung is in development and not ready for real data.** To try it, follow the
+[installation guide](docs/installation.md). What works so far is in
+[docs/development.md](docs/development.md#status).
 
 ## Changelog
 
@@ -35,12 +35,19 @@ build and run it.
 There is no release yet. Added so far:
 
 - Daemon that listens on loopback only, with token authentication, rate
-  limiting and version negotiation. It answers every statement with an error,
-  because there is no statement engine yet.
-- Crypto library: AES-256-GCM, ChaCha20-Poly1305 and experimental
-  deterministic encryption with AES-256-SIV. The daemon does not encrypt
-  anything with it yet.
-- Keyring library with key rotation and export.
+  limiting and version negotiation.
+- Statements on an SQLite database: columns that the signed policy marks as
+  protected are encrypted and decrypted on the way, and a statement that uses
+  one in an unclear way is refused. Transactions, streamed results and time
+  limits.
+- Policy that is verified at every start; a change of the policy and the
+  re-encryption of the data happen in one transaction. There is no command for
+  operators to change it yet.
+- Setup of a database with `plung --init`, and a checked backup before every
+  [upgrade](docs/upgrade.md).
+- AES-256-GCM, ChaCha20-Poly1305 and experimental deterministic encryption with
+  AES-256-SIV, which allows searching for equal values.
+- Keyring with key rotation and export.
 - Builds for Linux and Windows, with sanitizer and fuzzing runs in CI.
 - Release pipeline for the API documentation and the container image.
 - Design proposals for v1.1 to v1.8.

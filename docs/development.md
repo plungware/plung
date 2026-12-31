@@ -2,44 +2,82 @@
 
 ## Status
 
-plung cannot protect any data yet: it has no encryption in the data path, no
-storage and no SQL support.
+plung is not ready for real data. The daemon runs statements and encrypts
+columns, but an operator has no command yet to say which columns, there is no
+audit log and no SDK, and nothing has been released.
 
-- **Phase 0 (foundation)** is in place: build system, CI, coding standards and
-  test harness, and the pipeline for the API documentation and the container
-  image, which publishes only stable releases from v1.0.0 on.
-- **Phase 1 (wire protocol)** is implemented. `plung` loads a token file,
-  listens on loopback, and handles version negotiation, authentication with
-  rate limiting, and error frames. An authenticated client can connect, but
-  every statement it sends is answered with an `INTERNAL` error, because there
-  is no statement engine behind the connection.
-- **Phase 2 (crypto and keys)** is implemented as a library: AES-256-GCM,
-  ChaCha20-Poly1305 and the experimental deterministic mode (AES-256-SIV)
-  through OpenSSL, type serialization, the key file loader, and the keyring
-  with rotation and export. The daemon uses only the key file loader, for its
-  token. It does not load a master key or encrypt anything until Phase 3.
+- **Phase 0 (foundation)**: build system, CI, coding standards and test
+  harness, and the pipeline for the API documentation and the container image,
+  which publishes only stable releases from v1.0.0 on.
+- **Phase 1 (wire protocol)**: loopback listener, version negotiation,
+  authentication with rate limiting, and error frames.
+- **Phase 2 (crypto and keys)**: AES-256-GCM, ChaCha20-Poly1305 and the
+  experimental deterministic mode (AES-256-SIV) through OpenSSL, type
+  serialization, the key file loader, and the keyring with rotation and export.
+- **Phase 3 (policy and transform)**: the daemon keeps its data in an SQLite
+  database, verifies the signed policy at the start, runs the statements of its
+  clients on worker threads, encrypts parameters and decrypts results of
+  protected columns, and refuses every statement whose use of a protected
+  column it cannot tell for certain.
 
-`plungctl` has no commands yet. The policy engine, SQL parser, audit log, and
-SDKs have no implementation; they arrive in Phases 3–5
-([roadmap](v1/roadmap/README.md)).
+Two parts of plung have no implementation yet
+([roadmap](v1/roadmap/README.md)): the Python SDK (Phase 4), and the audit log
+and `plungctl` (Phase 5). Until Phase 5 a policy can only be set by the test
+tool described [below](#a-daemon-for-tests).
 
 ## Running the daemon
 
+The [installation guide](installation.md) creates the secrets and the database
+and starts the daemon, on Linux and Windows.
+
+### What clients can do
+
+Clients speak the [wire protocol](v1/wire-spec.md). Statements that touch no
+protected column run as SQLite has them. On a table with protected columns:
+
+- INSERT, UPDATE, DELETE and SELECT on that one table work without a column
+  map. Every value for a protected column has to be a parameter or `NULL`.
+- Other queries, such as joins, need a column map that names the protected
+  columns among the results.
+- `=`, `<>`, `IN (?, ?)` and `IS` with a parameter work on deterministic
+  columns; on randomly encrypted ones only `IS NULL` does. Anything else is
+  answered with `NOT_SEARCHABLE` or `POLICY_MAP_UNAVAILABLE`.
+- Dropping, renaming or rebuilding a protected table or column is refused.
+
+Clients cannot reach plung's own tables, attach other databases, load
+extensions or change settings of the database.
+
+Limits, so that one client cannot block the others:
+
+| What | Limit |
+| --- | --- |
+| computing time of a statement | 30 s |
+| transaction without a statement | 5 s, then it is rolled back |
+| transaction in total | 30 s, then it is rolled back |
+| waiting for the writer or a worker | 30 s, then `DB_ERROR`, which may be retried |
+| one row, encoded | 64 KiB |
+| rows returned by one INSERT, UPDATE or DELETE | 1 MiB |
+| prepared statements per connection | 256; the one used least recently goes first |
+
+There is one writer. `BEGIN` of any kind takes it until the end of the
+transaction, so other clients can read meanwhile but not write.
+
+### A daemon for tests
+
+[tests/python/plung_daemon.py](../tests/python/plung_daemon.py) creates the
+secrets and the database, sets the policy and starts the daemon, always in the
+same way. Tests of an SDK should use it, too. It finds the programs through
+environment variables; to use it outside CTest:
+
 ```sh
-plung --token-file PATH --port PORT [--bind 127.0.0.1|::1]
+export PLUNG_DAEMON_BIN=$PWD/build/openssl-linux/src/core/plung
+export PLUNG_POLICY_BIN=$PWD/build/openssl-linux/tests/plung_test_policy
 ```
 
-The token file holds the base64 encoding of exactly 32 random bytes, without a
-trailing newline, and only its owner may have access. On Linux:
-
-```sh
-(umask 077 && head -c 32 /dev/urandom | base64 | tr -d '\n' > plung.token)
-build/release/src/core/plung --token-file plung.token --port 7000
-```
-
-plung refuses to start if the file is missing, malformed or accessible to
-others. It stops on SIGINT or SIGTERM, and on Windows on Ctrl+C, Ctrl+Break or
-when the console closes. `plung --help` lists the options.
+`plung_test_policy DATABASE MASTER_KEY_FILE TABLE.COLUMN MODE` sets the rule of
+one column (`random`, `deterministic` or `plaintext`) and encrypts or decrypts
+the values that are there. It is for tests, with the daemon stopped. The table
+and the column must exist.
 
 ## Building
 
@@ -65,7 +103,8 @@ a single binary ([decisions.md #5](v1/decisions.md#5-storage-engine)).
 OpenSSL 3.x is pinned in the [vcpkg.json](../vcpkg.json) manifest and linked
 statically. Falling back to a system OpenSSL is forbidden by
 [decisions.md #6](v1/decisions.md#6-crypto-backend). Set `VCPKG_ROOT` to a
-vcpkg checkout that contains the pinned baseline, then:
+vcpkg checkout that contains the pinned baseline (the
+[installation guide](installation.md#build-on-linux) shows how to get one), then:
 
 ```sh
 cmake --preset openssl-linux      # or: openssl-windows
@@ -117,19 +156,19 @@ build/fuzz/tests/fuzz/fuzz_frame_parser -max_total_time=60 \
   -dict=tests/fuzz/frame_parser.dict build/fuzz/work tests/fuzz/corpus/frame_parser
 ```
 
-CI does this for every change. All other builds replay the committed corpus
-with CTest.
+The other targets are `sql_parser` and `policy_loader`. CI runs each of them
+for every change. All other builds replay the committed corpus with CTest.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `src/core` | Daemon entry point, reactor, error model, version + alloc helpers |
-| `src/transform` | Minimal C SQL parser, column-map resolution (Phase 3) |
-| `src/policy` | Policy engine, RCU snapshots, signed rows (Phase 3) |
+| `src/core` | Daemon entry point, reactor, worker threads and writer, error model, threads, version + alloc helpers |
+| `src/transform` | SQL parser, check of statements, encryption of parameters and decryption of rows, policy changes |
+| `src/policy` | Signed policy and its storage, snapshots, setting up and upgrading the database |
 | `src/crypto/backends` | OpenSSL + DET backends behind a facade vtable (Phase 2) |
 | `src/keyring` | Master key source, HKDF keyring (Phase 2) |
-| `src/db` | SQLite embed, WAL, single-writer queue (Phase 3) |
+| `src/db` | SQLite connections, meta tables, backup |
 | `src/transport` | Loopback sockets, frame codec, token auth, connection state machine (Phase 1) |
 | `src/ctl` | `plungctl` CLI (Phase 5) |
 | `include/plung` | Public headers |
