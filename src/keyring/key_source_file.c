@@ -4,7 +4,7 @@
  * Strict contract:
  *   - exactly 44 RFC 4648 base64 chars decoding to exactly 32 bytes;
  *     NO whitespace (a trailing newline is a violation, not a convenience),
- *     no non-alphabet bytes, canonical trailing bits ("XY==" only).
+ *     no non-alphabet bytes, canonical trailing bits ("XYZ=" only).
  *   - POSIX: open(O_RDONLY|O_NOFOLLOW|O_CLOEXEC) — a symlink is refused by
  *     the kernel (ELOOP), then fstat: regular file with mode EXACTLY 0600.
  *   - Windows: open with FILE_FLAG_OPEN_REPARSE_POINT (never follows a
@@ -97,19 +97,20 @@ static int strict_b64_32(const uint8_t *in, size_t len, uint8_t out[PLUNG_KEY_LE
     out[o++] = (uint8_t)((b << 4) | (c >> 2));
     out[o++] = (uint8_t)((c << 6) | d);
   }
-  /* Final quantum: two chars + "==" and canonical zero trailing bits —
-   * a non-canonical encoding (set low bits) is rejected so each key has
-   * exactly one legal textual form. */
+  /* Final quantum: 32 = 10 * 3 + 2 bytes, so three chars + "=" and canonical
+   * zero trailing bits — a non-canonical encoding (set low bits) is rejected
+   * so each key has exactly one legal textual form. */
   a = b64_value(in[40]);
   b = b64_value(in[41]);
-  if (a < 0 || b < 0 || in[42] != (uint8_t)'=' || in[43] != (uint8_t)'=') {
+  c = b64_value(in[42]);
+  if (a < 0 || b < 0 || c < 0 || in[43] != (uint8_t)'=') {
     return -1;
   }
-  if ((b & 0x0F) != 0) {
+  if ((c & 0x03) != 0) {
     return -1;
   }
   out[o++] = (uint8_t)((a << 2) | (b >> 4));
-  out[o++] = (uint8_t)((b << 4) & 0xFFu);
+  out[o++] = (uint8_t)((b << 4) | (c >> 2));
   return (o == PLUNG_KEY_LEN) ? 0 : -1;
 }
 
