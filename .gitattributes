@@ -1,0 +1,22 @@
+# Deterministic line endings: LF in the repository and in every working
+# copy, so clang-format/clang-tidy results are identical on Windows and
+# Linux (the format gate must not depend on the checkout OS).
+* text=auto
+*.c text eol=lf
+*.h text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+LICENSE text eol=lf
+NOTICE text eol=lf
+
+# Never touch the vendored SQLite amalgamation's bytes on checkout.
+third_party/sqlite/sqlite3.c -text
+third_party/sqlite/sqlite3.h -text
+third_party/sqlite/sqlite3ext.h -text

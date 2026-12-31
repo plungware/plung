@@ -1,0 +1,35 @@
+# src/db/sqlite — the vendored SQLite amalgamation (third_party/sqlite/).
+#
+# Vendoring (not vcpkg, not a system package) keeps the daemon a single
+# binary with exactly one copy of SQLite in the tree (decisions.md #5) and
+# keeps SQLite out of the NOTICE obligations' build path (public domain).
+#
+# Vendored code is deliberately built WITHOUT the project warning/hardening
+# flags: -Werror applies to code we audit to the safe-C standard, not to a
+# third-party amalgamation.
+
+set(_plung_sqlite_dir "${PROJECT_SOURCE_DIR}/third_party/sqlite")
+
+if(EXISTS "${_plung_sqlite_dir}/sqlite3.c" AND EXISTS "${_plung_sqlite_dir}/sqlite3.h")
+  add_library(plung_sqlite STATIC "${_plung_sqlite_dir}/sqlite3.c")
+  target_include_directories(plung_sqlite PUBLIC "${_plung_sqlite_dir}")
+  # Hardening-relevant SQLite configuration: no runtime extension loading
+  # (attack surface) and serialized threading for the single-writer design.
+  target_compile_definitions(plung_sqlite PUBLIC
+    SQLITE_THREADSAFE=1
+    SQLITE_OMIT_LOAD_EXTENSION=1
+  )
+  if(PLUNG_TSAN OR PLUNG_SANITIZE)
+    target_compile_options(plung_sqlite PRIVATE -fno-omit-frame-pointer -g)
+  endif()
+elseif(PLUNG_WITH_SQLITE)
+  message(FATAL_ERROR
+    "PLUNG_WITH_SQLITE=ON but the SQLite amalgamation is missing from "
+    "'${_plung_sqlite_dir}'. Fetch it exactly as described in "
+    "third_party/sqlite/README.md (verify the SHA3-256 listed there) — "
+    "vendoring is required for the single-binary story (decisions.md #5).")
+else()
+  message(STATUS
+    "plung: SQLite amalgamation not vendored; target 'plung_sqlite' skipped "
+    "(required from Phase 3 — see third_party/sqlite/README.md)")
+endif()

@@ -1,0 +1,235 @@
+# plung v1 — Security Model
+
+This document specifies the security model of plung: its invariants, how encryption works, how keys are derived and stored, how policy is protected, and how the audit log behaves. The reasons for these choices are in [decisions.md](decisions.md), and the byte-level protocol is in [wire-spec.md](wire-spec.md).
+
+## 1. Threat Model Summary
+
+plung protects **data at rest** against an attacker who obtains the database file or a storage snapshot. It also limits the blast radius of an application compromise by keeping keys out of application processes. It runs on a single host; the SDK↔daemon channel is loopback TCP guarded by a 256-bit token. TLS is deferred to v1.x (see [decisions.md](decisions.md) §4).
+
+The model implements the project's three principles: **OPEN SOURCE**, **SECURE**, **POINTLESS**. The last means that the C core is memory-hardened (no buffer overflows, no use-after-free, no memory-info leaks, no undefined behavior), enforced by the controls in §8.
+
+## 2. Invariants
+
+These are the security invariants of v1. Violating any of them is a defect.
+
+| # | Invariant | Meaning |
+| --- | --- | --- |
+| I1 | **AEAD-authenticated ciphertext** | Every encrypted value is produced and verified by an AEAD construction. Tampering is detected on decryption, never silently accepted. |
+| I2 | **AAD = `table.column`** | The column name is bound as associated data, so a ciphertext copied from one column/table to another fails authentication. |
+| I3 | **Keys are daemon-only** | DEKs and the master key never leave the daemon process; the SDK performs no crypto (see [decisions.md](decisions.md) §2). |
+| I4 | **Deterministic mode is explicit opt-in** | DET encryption is never the default; it must be requested by policy and is experimental (§4.3). |
+| I5 | **Fail-closed mapping** | An ambiguous column map on a policy table produces an explicit error, never a guessed plaintext write (see [decisions.md](decisions.md) §3). |
+| I6 | **NULL is never encrypted** | `NULL` stays `NULL`; there is no ciphertext for absence. |
+| I7 | **Type fidelity** | Decryption restores the original logical type and value exactly; no lossy conversions (see [wire-spec.md](wire-spec.md) §5). |
+| I8 | **Memory-hardened core** | Safe-C subset, ASan/UBSan/TSan, fuzzing, and compile-time hardening are release gates; the daemon must be sanitizer-clean and fuzz-green at v1.0 (§8). |
+
+## 3. Ciphertext Wire Format
+
+Encrypted values on disk and on the wire use this layout:
+
+```
+┌─────────┬─────────┬──────────┬───────┬─────────┬────────────┬─────┐
+│ magic   │ version │ key_id   │ algo  │ nonce   │ ct         │ tag │
+└─────────┴─────────┴──────────┴───────┴─────────┴────────────┴─────┘
+```
+
+| Field | Description |
+| --- | --- |
+| `magic` | Fixed prefix identifying a plung ciphertext blob. |
+| `version` | Ciphertext format version. |
+| `key_id` | Identifies which DEK wrapped this value (see keyring). |
+| `algo` | Algorithm identifier (AES-256-GCM, ChaCha20-Poly1305, DET-GCM-256). |
+| `nonce` | Per-value nonce (random, or derived in DET mode; see §4.3). |
+| `ct` | Ciphertext body. |
+| `tag` | AEAD authentication tag. |
+
+- The `key_id` lets the daemon pick the right DEK without trial decryption.
+- `algo` is explicit so a value encrypted under one algorithm is never decrypted under another.
+- The AAD over the AEAD operation is `table.column` (I2), independent of this blob layout.
+
+## 4. Crypto Backends
+
+All crypto goes through **OpenSSL EVP only**, pinned 3.x static, behind a swappable facade vtable (see [decisions.md](decisions.md) §6).
+
+| Backend | Status | Notes |
+| --- | --- | --- |
+| AES-256-GCM | **Default** | Random nonce per value; standard AEAD. |
+| ChaCha20-Poly1305 | Supported | Alternative AEAD where AES hardware is unavailable or preferred. |
+| DET-GCM-256 | **Experimental, opt-in** | Deterministic encryption for equality search; see §4.3. |
+
+### 4.1 AES-256-GCM (default)
+
+Random 96-bit nonce per encryption, 256-bit key, 128-bit tag, AAD = `table.column`.
+
+### 4.2 ChaCha20-Poly1305
+
+Same structural properties as AES-GCM; 96-bit nonce, 256-bit key, 128-bit tag, AAD = `table.column`.
+
+### 4.3 DET-GCM-256 (experimental)
+
+Under the same key, deterministic mode always encrypts the same plaintext to the same ciphertext. This enables equality search on an encrypted column.
+
+**Construction:**
+
+```
+N = HMAC-SHA256(k_mac, plaintext)[:12]        # 96-bit nonce derived from plaintext
+ciphertext = AES-256-GCM(k_enc, N, plaintext, AAD = table.column)
+```
+
+- `k_mac` and `k_enc` are **separate keys**, so there is no key reuse between the PRF and the cipher.
+- The nonce is the first 12 bytes of `HMAC-SHA256(k_mac, plaintext)`.
+- The nonce does not depend on the AAD. If two columns share a DEK, the same plaintext in both reuses the same GCM key and nonce with different AADs. The ciphertext bodies are then identical, which reveals equality across the columns, and the nonce reuse weakens GCM authentication under that key.
+
+> **Do not share a DEK between columns in deterministic mode** unless this interaction is acceptable for the deployment. Giving each deterministic column its own DEK avoids it.
+
+> **This is explicitly NOT RFC 5297 AES-SIV.** It does not provide AES-SIV's misuse-resistant S2V binding or its standardized properties. Do not assume SIV guarantees.
+
+Deterministic mode is **explicit opt-in** (I4) and **experimental**. It is enabled only by policy flag and must pass the four conformance vectors in [release-clearance.md](release-clearance.md) gate 3 before it can be considered for promotion (planned for v1.1).
+
+## 5. Key Hierarchy
+
+```
+        master key  (file: base64 RFC 4648 of exactly 32 bytes)
+             │
+             ├── HKDF ──► "plung.kek"          ──► wraps DEKs (keyring)
+             │
+             └── HKDF ──► "plung.policy-auth"  ──► signs policy rows
+```
+
+| Derived key | HKDF info string | Purpose |
+| --- | --- | --- |
+| KEK | `"plung.kek"` | Wraps data encryption keys (DEKs) stored in `plunged_keyring`. |
+| Policy-auth key | `"plung.policy-auth"` | Signs policy rows so tampering is detectable. |
+
+- DEKs are per-column (or per key scope) and are stored **wrapped** in the keyring; only the KEK can unwrap them.
+- The policy-auth key authenticates policy rows; a modified row fails signature verification and triggers a hard fail (§6).
+- HKDF makes the two derived keys cryptographically independent even though they share one master secret.
+
+### 5.1 Master key lifecycle
+
+| Property | v1 requirement |
+| --- | --- |
+| Permissions | Linux: `0600` file, `0755` directory (`/etc/plung/`). Windows: `%ProgramData%\plung\` DACL = service + Administrators + SYSTEM. |
+| Open flags | `O_NOFOLLOW`: never follow a symlink when reading the key file. |
+| Load | Loaded once at daemon start; not re-read per request. |
+| Memory | `mlock` the key material to prevent swap-out. |
+| Teardown | Explicit zeroing of key buffers on shutdown. |
+| Missing key | **Fail closed**: the daemon refuses to start (see [decisions.md](decisions.md) §10). |
+
+Secrets live in files with restrictive permissions, **never in environment variables**.
+
+## 6. Policy Storage and Tamper Handling
+
+Policy and related metadata live in four tables inside the embedded SQLite database:
+
+| Table | Contents |
+| --- | --- |
+| `plunged_meta` | Schema/version and daemon metadata. |
+| `plunged_policy` | Signed column-level policy rows (action, key scope, algo). |
+| `plunged_keyring` | Wrapped DEKs (`key_id`, algo, wrapped key material, status). |
+| `plunged_audit` | The hash-chained audit log (§7). |
+
+- Policy rows are **signed** with the `plung.policy-auth` key (§5).
+- **Tamper handling = hard fail.** If any policy row fails signature verification, the daemon treats it as a fatal condition (`POLICY_TAMPERED`, `FATAL_CONN`) and refuses to operate on the affected policy. It does not fall back to a permissive interpretation.
+- Policy updates and the data writes they affect share **one SQLite transaction** (see [decisions.md](decisions.md) §7), so policy and ciphertext can never diverge.
+
+## 7. Audit Log
+
+The audit log is one of plung's primary security controls.
+
+| Property | v1 behavior |
+| --- | --- |
+| Default | **Enabled by default.** |
+| Integrity | Hash-chained: each event commits `SHA256(prev ‖ event)`. Deletion/reordering is detectable. |
+| Ordering | Reactor-serial appends via an MPSC queue (capacity 10,000, drop-oldest). |
+| Caps | 100,000 rows / 64 MB. On overflow: `AUDIT_OVERFLOW` event, drop-oldest continues. |
+| Verification | `plungctl audit --verify` recomputes the chain. |
+| Content | **Never logs values or keys.** |
+
+### 7.1 What is logged
+
+Each event records only metadata:
+
+`event`, `ts`, `conn_id`, `stmt_id`, `table.column`, `key_id`, `algo`, `ct_byte_len`.
+
+- `value_tag` (`sha256(value)[:8]`) is a debug aid. It is recorded **only under a debug policy** and is **off by default**.
+- **Plaintext values and key material are never written to the audit log.**
+
+### 7.2 Event catalog (11 events)
+
+| Event | Emitted when |
+| --- | --- |
+| `AUTH_OK` | Successful token authentication. |
+| `AUTH_FAIL` | Failed token authentication. |
+| `POLICY_LOADED` | Policy loaded/activated. |
+| `POLICY_TAMPERED` | Policy signature verification failed. |
+| `MAP_REJECTED` | Column map rejected (fail-closed, I5). |
+| `ENCRYPT_FAIL` | Encryption operation failed. |
+| `DECRYPT_FAIL` | Decryption/authentication failed. |
+| `ROTATE_CHECK` | `plungctl rotate --check` inventory run. |
+| `ROTATE_RETIRE` | `plungctl rotate --retire` performed. |
+| `AUDIT_OVERFLOW` | Audit cap reached; oldest entries dropped. |
+| `RATE_LIMITED` | Authentication rate limit tripped. |
+
+## 8. Memory Safety (principle: pointless)
+
+The **pointless (memory security)** principle requires the daemon's C core to be memory-hardened, as defined in §1. The controls below enforce it (see [decisions.md](decisions.md) §14), and violation of invariant I8 is a release blocker.
+
+### 8.1 Safe-C subset
+
+- **Bounded functions only**: `snprintf`, explicit-length `memcpy`, `strlcpy`-style copies. `strcpy`, `sprintf`, `strcat`, `gets`, `alloca`, and VLAs are forbidden.
+- **Checked size arithmetic** before every allocation (overflow-checked `malloc` wrappers); parser recursion depth caps on every parser path.
+- **No unchecked format strings** (`-Wformat-security`); format strings are literals.
+
+### 8.2 Compile-time hardening
+
+| Toolchain | Flags |
+| --- | --- |
+| GCC / Clang | `-Wall -Wextra -Werror`, `-fstack-protector-strong`, `-D_FORTIFY_SOURCE`, `-fstack-clash-protection`, `-Wl,-z,relro,-z,now`, C11 |
+| Windows / MSVC | `/GS`, `/sdl`, `/guard:cf` (the MSVC equivalents of the above) |
+
+CI also runs `clang-tidy` with `bugprone-*` and `cert-*` checks and the clang static analyzer. All of these run on every commit.
+
+### 8.3 CI sanitizer matrix
+
+| Sanitizer | Scope | Frequency |
+| --- | --- | --- |
+| AddressSanitizer + UndefinedBehaviorSanitizer | All tests (Linux) | Every commit |
+| ThreadSanitizer | Reactor/worker concurrency suite | Every commit |
+| valgrind | Full test run | Nightly |
+
+**Zero sanitizer findings are required to merge.**
+
+### 8.4 Fuzz targets
+
+| Fuzz target | Entry point |
+| --- | --- |
+| Frame parser | `src/transport` / `src/core` frame codec |
+| SQL fallback parser | `src/transform` |
+| Policy loader | `src/policy` |
+
+- Harnesses land with each parser (Phase 1 onward), with continuous short fuzz runs in CI and nightly long runs.
+- Fuzzing also asserts the message-hygiene rule: **no error or log message may ever contain input bytes**. The same rule is asserted in gate 4 ([release-clearance.md](release-clearance.md)) and is normative in [wire-spec.md](wire-spec.md) §9.
+
+### 8.5 Memory hygiene as invariant
+
+The following memory-hygiene controls are part of I8:
+
+- zeroization of key material (`explicit_bzero` / `SecureZeroMemory`, §5.1);
+- `mlock` of the master key (§5.1);
+- the **1 MiB frame cap** as a hard allocation bound;
+- keys never held in unbounded heap buffers;
+- bounded per-connection ring buffers.
+
+## 9. Operational Security Notes
+
+- **Fail-closed everywhere.** On a missing master key, an ambiguous mapping, a tampered policy, or failed AEAD verification, the daemon refuses rather than degrading to plaintext.
+- **Keys never in logs.** Neither the daemon log nor the audit log contains key material or plaintext values.
+- **Loopback only.** The daemon binds `127.0.0.1` / `::1`; combined with the 256-bit token, remote exposure is nil in v1.
+- **Concurrency safety.** Policy and keyring are read through RCU snapshots, so a rotation swap is atomic for readers (see [architecture.md](architecture.md) §3.4).
+
+## 10. Related Documents
+
+- [decisions.md](decisions.md): rationale for each control.
+- [wire-spec.md](wire-spec.md): frame and error details, including the rule that error `msg` never contains plaintext values or SQL.
+- [release-clearance.md](release-clearance.md): the gates that verify these controls before v1 ships.

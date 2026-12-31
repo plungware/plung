@@ -1,0 +1,5 @@
+# clang-format configuration — standard LLVM style with a 100-column limit
+# (docs/v1/roadmap/phase-0-foundation.md: "mainstream style, 100-col limit").
+# Applied to src/, include/, and tests/ by the CI format job.
+BasedOnStyle: LLVM
+ColumnLimit: 100
