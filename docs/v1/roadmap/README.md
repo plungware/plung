@@ -3,7 +3,7 @@
 This is the delivery plan for plung v1, open-source C security middleware
 (Apache-2.0 core, MIT SDKs) that sits between an application SDK and SQLite and
 provides transparent field-level encryption. Principles:
-**OPEN SOURCE · SECURE · POINTLESS**.
+**CLASSIFIED · SECURE · POINTLESS**.
 
 Sibling documents (one directory up):
 

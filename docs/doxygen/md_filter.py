@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PAGES = (
     "README.md",
     "docs/container.md",
+    "docs/development.md",
     "docs/v1/",
     "docs/v1.1.0/",
     "docs/v1.2.0/",

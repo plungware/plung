@@ -6,7 +6,7 @@ This document specifies the security model of plung: its invariants, how encrypt
 
 plung protects **data at rest** against an attacker who obtains the database file or a storage snapshot. It also limits the blast radius of an application compromise by keeping keys out of application processes. It runs on a single host; the SDK↔daemon channel is loopback TCP guarded by a 256-bit token. TLS is deferred to v1.x (see [decisions.md](decisions.md) §4).
 
-The model implements the project's three principles: **OPEN SOURCE**, **SECURE**, **POINTLESS**. The last means that the C core is memory-hardened (no buffer overflows, no use-after-free, no memory-info leaks, no undefined behavior), enforced by the controls in §8.
+The model implements the project's three principles: **CLASSIFIED**, **SECURE**, **POINTLESS**. The last means that the C core is memory-hardened (no buffer overflows, no use-after-free, no memory-info leaks, no undefined behavior), enforced by the controls in §8.
 
 ## 2. Invariants
 

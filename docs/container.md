@@ -2,7 +2,7 @@
 
 The [Dockerfile](../Dockerfile) builds a `linux/amd64` image with the two
 programs `plung` and `plungctl`. What those programs can do so far is stated in
-the [Status](../README.md#status) section of the README. Read it first: an
+the [Status](development.md#status) section of the development guide. Read it first: an
 image that builds and starts is not a statement that the daemon is ready for
 use.
 
@@ -47,7 +47,7 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
 
 plung refuses a secret file that others can read, so on the host the file needs
 mode `0600` and must belong to uid 65532, the user inside the container. The
-[README](../README.md#running-the-daemon) describes its content.
+[development guide](development.md#running-the-daemon) describes its content.
 
 ## Networking
 

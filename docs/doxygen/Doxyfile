@@ -16,6 +16,7 @@ MARKDOWN_ID_STYLE      = GITHUB
 INPUT                  = docs/doxygen/mainpage.md \
                          README.md \
                          docs/container.md \
+                         docs/development.md \
                          docs/v1 \
                          docs/v1.1.0 \
                          docs/v1.2.0 \

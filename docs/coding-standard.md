@@ -1,7 +1,7 @@
 # plung Coding Standard
 
 This is the normative coding standard for the C core. It implements the three
-principles (**OPEN SOURCE**, **SECURE**, **POINTLESS**) and the locked
+principles (**CLASSIFIED**, **SECURE**, **POINTLESS**) and the locked
 decisions in [docs/v1/decisions.md](../docs/v1/decisions.md), especially #14,
 the memory-safety hardening standard. Rationale and rejected alternatives are
 recorded there; use this file as the checklist when writing and reviewing code.

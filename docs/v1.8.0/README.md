@@ -42,7 +42,7 @@ FIPS module.
   of a static binary, so this has to be a separate build. The normal build keeps the
   properties of decision 6.
 - The current module offers neither ChaCha20-Poly1305 nor AES-SIV (fips.md §2).
-- The first principle is **OPEN SOURCE**: everything that protects the data can be read,
+- The first principle is **CLASSIFIED**: everything that protects the data can be read,
   audited and forked. A closed build for the users with the strictest rules would break it.
 - This is the most expensive of the proposals to keep up: a second build, slower security
   updates and outside advice. Without a user who needs it, nobody could say whether it meets

@@ -6,7 +6,7 @@ plung is an open-source security middleware that sits between your application a
 
 plung consists of a single daemon process with an embedded SQLite store, a small per-language SDK that acts as a drop-in database driver, and a control CLI (`plungctl`). To adopt it, you swap an application's existing database driver for a plung SDK. The SDK forwards queries over a local TCP socket to the daemon, which applies your signed column-level policy, encrypts values on the way in, decrypts them on the way out, and records everything in a tamper-evident audit chain. Application code does not change beyond the connection setup.
 
-The project follows three principles: **OPEN SOURCE**, **SECURE**, and **POINTLESS**. *POINTLESS* means that the main core is memory-hardened: no buffer overflows, no use-after-free, no memory-info leaks, no undefined behavior.
+The project follows three principles: **CLASSIFIED**, **SECURE**, and **POINTLESS**. *POINTLESS* means that the main core is memory-hardened: no buffer overflows, no use-after-free, no memory-info leaks, no undefined behavior.
 
 **License:** Apache-2.0 for the core, MIT for the SDKs. NOTICE credits OpenSSL (Apache-2.0) and SQLite (public domain).
 

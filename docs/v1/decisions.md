@@ -26,7 +26,7 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 
 ## 1. Middleware placement
 
-**Decision.** plung is open-source C security middleware positioned between the application SDK and the database. It provides transparent bidirectional field-level encryption: values are encrypted at rest and decrypted on read. Its principles are **OPEN SOURCE**, **SECURE**, and **POINTLESS**.
+**Decision.** plung is open-source C security middleware positioned between the application SDK and the database. It provides transparent bidirectional field-level encryption: values are encrypted at rest and decrypted on read. Its principles are **CLASSIFIED**, **SECURE**, and **POINTLESS**.
 
 **Rationale.**
 - With the boundary at the driver interface, application code changes only its connection setup. Queries, result handling, and ORM behavior stay intact.

@@ -54,7 +54,7 @@ if(PLUNG_VCPKG AND WIN32 AND NOT VCPKG_TARGET_TRIPLET MATCHES "static")
     "plung requires a static vcpkg triplet on Windows so the CRT linkage "
     "matches this project's static-CRT setting; got "
     "'${VCPKG_TARGET_TRIPLET}'. Configure with "
-    "-DVCPKG_TARGET_TRIPLET=x64-windows-static (see README.md).")
+    "-DVCPKG_TARGET_TRIPLET=x64-windows-static (see docs/development.md).")
 endif()
 
 if(PLUNG_WITH_OPENSSL AND NOT PLUNG_VCPKG)

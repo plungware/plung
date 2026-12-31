@@ -5,7 +5,7 @@ follow: the coding standard, the sign-off rule, and the PR checklist.
 
 ## Principles
 
-Every contribution must uphold the three project principles: **OPEN SOURCE**,
+Every contribution must uphold the three project principles: **CLASSIFIED**,
 **SECURE**, and **POINTLESS**. In practice that means safe-C everywhere in
 `src/`, fail-closed behavior, and code that is clean under warnings-as-errors,
 sanitizers, and `clang-tidy`.

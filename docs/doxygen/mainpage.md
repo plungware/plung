@@ -4,13 +4,14 @@ plung is open-source security middleware that sits between an application and
 its database and encrypts selected columns before they reach storage. One
 daemon owns all keys, crypto and policy; the language SDKs only frame messages.
 
-What is implemented so far is described in the [Status](../../README.md#status)
-section of the README. A header or document listed here is not by itself a
+What is implemented so far is described in the [Status](../development.md#status)
+section of the development guide. A header or document listed here is not by itself a
 statement that the feature behind it is finished.
 
 ## Where to start
 
-- [README](../../README.md): what plung is and how to build it.
+- [README](../../README.md): what plung is and what has changed.
+- [Development guide](../development.md): what works so far, how to build and run it.
 - [Architecture](../v1/architecture.md): how the pieces fit together.
 - [Decisions](../v1/decisions.md): why it is built this way.
 - [Wire specification](../v1/wire-spec.md): the exact bytes on the wire.
