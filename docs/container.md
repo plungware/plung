@@ -13,9 +13,11 @@ docker build -t plung:local .
 bash .github/scripts/smoke-test-image.sh plung:local
 ```
 
-The smoke test starts both programs without network, capabilities or a
-writable file system, and checks the reported version, the user, and that the
-image contains no shell and nothing that looks like a secret. CI runs the same
+The smoke test runs the image without network, capabilities or a writable file
+system. It checks the reported versions, the user, and that the image contains
+no shell and nothing that looks like a secret. It also checks that the daemon
+refuses to start without a token file, and that with one it listens and stops
+cleanly on `docker stop`. CI runs the same
 script on every push and pull request.
 
 ## What is inside
@@ -34,18 +36,18 @@ are not needed for the build never reach the Docker daemon.
 
 The bearer token and the master key are files
 ([decisions.md #10](v1/decisions.md#10-master-key-source)). They are never part
-of the image, a build argument or an environment variable. Mount them read-only
-when the container starts:
+of the image, a build argument or an environment variable. The daemon does not
+read a master key yet, so only the token has to be mounted, read-only:
 
 ```sh
 docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
   --mount type=bind,src=/etc/plung/token,dst=/run/plung/token,readonly \
-  --mount type=bind,src=/etc/plung/master_key,dst=/run/plung/master_key,readonly \
-  plung:local
+  plung:local --token-file /run/plung/token --port 7000
 ```
 
-plung refuses a secret file that others can read, so on the host both files
-need mode `0600` and must belong to uid 65532, the user inside the container.
+plung refuses a secret file that others can read, so on the host the file needs
+mode `0600` and must belong to uid 65532, the user inside the container. The
+[README](../README.md#running-the-daemon) describes its content.
 
 ## Networking
 

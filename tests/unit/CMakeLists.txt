@@ -12,6 +12,17 @@ endfunction()
 
 plung_add_unit_test(test_version)
 plung_add_unit_test(test_alloc)
+plung_add_unit_test(test_err)
+plung_add_unit_test(test_error_frame)
+plung_add_unit_test(test_wire)
+plung_add_unit_test(test_frame)
+plung_add_unit_test(test_ring)
+plung_add_unit_test(test_auth)
+plung_add_unit_test(test_conn)
+foreach(_plung_test IN ITEMS test_error_frame test_wire test_frame test_ring test_auth test_conn)
+  target_link_libraries(${_plung_test} PRIVATE plung_transport)
+endforeach()
+target_link_libraries(test_auth PRIVATE plung_test_support)
 
 # Links whatever backend this build has, so it covers both the fail-closed
 # build and the one with OpenSSL.

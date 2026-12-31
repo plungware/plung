@@ -79,7 +79,7 @@ void plung_conn_destroy(plung_conn_t *conn);
  * dropped. */
 int plung_conn_feed(plung_conn_t *conn, const uint8_t *data, size_t len);
 /** Handle every complete buffered frame that has room for its reply. Returns
- * the number of frames accepted (rejected frames do not count). */
+ * the number of frames after which the connection was still open. */
 size_t plung_conn_process(plung_conn_t *conn, uint64_t now_ms);
 /** Back-pressure: 0 while the output buffer is too full to take more input,
  * and always 0 once CLOSING. */

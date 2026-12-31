@@ -25,23 +25,43 @@ The documentation index is [docs/v1/README.md](docs/v1/README.md). Start with
 
 ## Status
 
-plung cannot protect any data yet. Phase 0 (foundation) is in place: the
-repository skeleton, build system, CI, coding standards and test harness, and
-the pipeline for the API documentation and the container image, which publishes
-only stable releases from v1.0.0 on. Source for the next two phases is also in
-the tree:
+plung cannot protect any data yet: it has no encryption in the data path, no
+storage and no SQL support.
 
-- **Phase 1:** the frame codec, socket shim, token auth, connection state
-  machine and reactor. They are built but have no tests yet, and `plung` does
-  not use them.
-- **Phase 2:** the crypto facade, type serialization, the OpenSSL and DET
-  backends, the master key file source, and the keyring. Only a basic
+- **Phase 0 (foundation)** is in place: build system, CI, coding standards and
+  test harness, and the pipeline for the API documentation and the container
+  image, which publishes only stable releases from v1.0.0 on.
+- **Phase 1 (wire protocol)** is implemented. `plung` loads a token file,
+  listens on loopback, and handles version negotiation, authentication with
+  rate limiting, and error frames. An authenticated client can connect, but
+  every statement it sends is answered with an `INTERNAL` error, because there
+  is no statement engine behind the connection.
+- **Phase 2 (crypto and keys)** has source but is not finished: the crypto
+  facade, type serialization, the OpenSSL and DET backends, the master key
+  file source, and the keyring. The daemon does not use them, and only a basic
   seal/open check of the OpenSSL backend exists so far.
 
-The `plung` and `plungctl` executables are placeholders that print their
-version. The policy engine, SQL parser, audit log, and SDKs have no
-implementation yet; they arrive in Phases 3–5
+`plungctl` has no commands yet. The policy engine, SQL parser, audit log, and
+SDKs have no implementation; they arrive in Phases 3–5
 ([roadmap](docs/v1/roadmap/README.md)).
+
+## Running the daemon
+
+```sh
+plung --token-file PATH --port PORT [--bind 127.0.0.1|::1]
+```
+
+The token file holds the base64 encoding of exactly 32 random bytes, without a
+trailing newline, and only its owner may have access. On Linux:
+
+```sh
+(umask 077 && head -c 32 /dev/urandom | base64 | tr -d '\n' > plung.token)
+build/release/src/core/plung --token-file plung.token --port 7000
+```
+
+plung refuses to start if the file is missing, malformed or accessible to
+others. It stops on SIGINT or SIGTERM, and on Windows on Ctrl+C, Ctrl+Break or
+when the console closes. `plung --help` lists the options.
 
 ## Building
 
@@ -54,8 +74,8 @@ cmake --build build/release --config Release
 ctest --test-dir build/release --build-config Release --output-on-failure
 ```
 
-The presets are `debug`, `release`, (Linux only) `sanitize-asan-ubsan` and
-`sanitize-tsan`, and the two OpenSSL presets below. They are defined in
+The presets are `debug`, `release`, (Linux only) `sanitize-asan-ubsan`,
+`sanitize-tsan` and `fuzz`, and the two OpenSSL presets below. They are defined in
 [CMakePresets.json](CMakePresets.json).
 
 ### Dependencies (vcpkg, static)
@@ -106,17 +126,29 @@ cmake --preset sanitize-tsan         # ThreadSanitizer (reactor/worker suite)
 Zero sanitizer findings are required to merge
 ([release-clearance gate 6](docs/v1/release-clearance.md)).
 
+### Fuzzing (Linux, Clang)
+
+```sh
+cmake --preset fuzz && cmake --build --preset fuzz
+mkdir -p build/fuzz/work
+build/fuzz/tests/fuzz/fuzz_frame_parser -max_total_time=60 \
+  -dict=tests/fuzz/frame_parser.dict build/fuzz/work tests/fuzz/corpus/frame_parser
+```
+
+CI does this for every change. All other builds replay the committed corpus
+with CTest.
+
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `src/core` | Reactor, framing, auth, config, error model, version + alloc helpers |
+| `src/core` | Daemon entry point, reactor, error model, version + alloc helpers |
 | `src/transform` | Minimal C SQL parser, column-map resolution (Phase 3) |
 | `src/policy` | Policy engine, RCU snapshots, signed rows (Phase 3) |
 | `src/crypto/backends` | OpenSSL + DET backends behind a facade vtable (Phase 2) |
 | `src/keyring` | Master key source, HKDF keyring (Phase 2) |
 | `src/db` | SQLite embed, WAL, single-writer queue (Phase 3) |
-| `src/transport` | Loopback listener, token auth, frame codec (Phase 1) |
+| `src/transport` | Loopback sockets, frame codec, token auth, connection state machine (Phase 1) |
 | `src/ctl` | `plungctl` CLI (Phase 5) |
 | `include/plung` | Public headers |
 | `sdk/python` | First SDK, PEP 249 (Phase 4) |

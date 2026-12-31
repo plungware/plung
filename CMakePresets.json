@@ -37,6 +37,16 @@
       "cacheVariables": { "PLUNG_TSAN": "ON" }
     },
     {
+      "name": "fuzz",
+      "displayName": "libFuzzer targets + ASan/UBSan (Linux, Clang)",
+      "inherits": "sanitize-asan-ubsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_COMPILER": "clang",
+        "PLUNG_BUILD_FUZZERS": "ON"
+      }
+    },
+    {
       "name": "openssl-base",
       "hidden": true,
       "inherits": "release",
@@ -62,7 +72,8 @@
     { "name": "debug", "configurePreset": "debug" },
     { "name": "release", "configurePreset": "release" },
     { "name": "sanitize-asan-ubsan", "configurePreset": "sanitize-asan-ubsan" },
-    { "name": "sanitize-tsan", "configurePreset": "sanitize-tsan" }
+    { "name": "sanitize-tsan", "configurePreset": "sanitize-tsan" },
+    { "name": "fuzz", "configurePreset": "fuzz" }
   ],
   "testPresets": [
     {
@@ -83,6 +94,11 @@
     {
       "name": "sanitize-tsan",
       "configurePreset": "sanitize-tsan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "fuzz",
+      "configurePreset": "fuzz",
       "output": { "outputOnFailure": true }
     }
   ]

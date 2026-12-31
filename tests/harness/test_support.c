@@ -1,0 +1,285 @@
+/* See test_support.h. */
+#include "test_support.h"
+#include "test_native.h"
+
+#include <plung/plung_alloc.h>
+#include <plung/plung_io.h>
+#include <plung/plung_wire.h>
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#ifdef _WIN32
+#include <windows.h>
+
+#include <process.h>
+#include <sddl.h>
+#else
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
+
+/* ------------------------------------------------------------------ */
+/* Secret files                                                        */
+/* ------------------------------------------------------------------ */
+
+void pt_base64_32(const uint8_t bytes[32], char out[45]) {
+  static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  size_t i;
+  size_t o = 0U;
+
+  for (i = 0U; i < 30U; i += 3U) {
+    uint32_t group =
+        ((uint32_t)bytes[i] << 16) | ((uint32_t)bytes[i + 1U] << 8) | (uint32_t)bytes[i + 2U];
+    out[o++] = alphabet[(group >> 18) & 63U];
+    out[o++] = alphabet[(group >> 12) & 63U];
+    out[o++] = alphabet[(group >> 6) & 63U];
+    out[o++] = alphabet[group & 63U];
+  }
+  out[o++] = alphabet[bytes[30] >> 2];
+  out[o++] = alphabet[((bytes[30] & 3U) << 4) | (bytes[31] >> 4)];
+  out[o++] = alphabet[(bytes[31] & 15U) << 2];
+  out[o++] = '=';
+  out[o] = '\0';
+}
+
+void pt_remove_file(const char *path) { (void)remove(path); }
+
+#ifdef _WIN32
+
+int pt_write_secret(const char *path, pt_access_t access, const void *data, size_t len) {
+  /* Protected DACLs, so nothing is inherited from the test directory. */
+  const char *sddl = (access == PT_ACCESS_OWNER_ONLY) ? "D:P(A;;FA;;;OW)" : "D:P(A;;FA;;;WD)";
+  SECURITY_ATTRIBUTES attributes = {sizeof(attributes), NULL, FALSE};
+  HANDLE file;
+  DWORD written = 0U;
+  BOOL ok;
+
+  pt_remove_file(path);
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(
+          sddl, SDDL_REVISION_1, &attributes.lpSecurityDescriptor, NULL)) {
+    return -1;
+  }
+  file =
+      CreateFileA(path, GENERIC_WRITE, 0, &attributes, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  LocalFree(attributes.lpSecurityDescriptor);
+  if (file == INVALID_HANDLE_VALUE) {
+    return -1;
+  }
+  ok = len == 0U || (WriteFile(file, data, (DWORD)len, &written, NULL) && written == (DWORD)len);
+  CloseHandle(file);
+  return ok ? 0 : -1;
+}
+
+long pt_open_handles(void) {
+  DWORD count = 0U;
+  return GetProcessHandleCount(GetCurrentProcess(), &count) ? (long)count : -1L;
+}
+
+struct pt_thread {
+  HANDLE handle;
+  void (*body)(void *arg);
+  void *arg;
+};
+
+static unsigned int __stdcall thread_main(void *arg) {
+  pt_thread_t *thread = (pt_thread_t *)arg;
+  thread->body(thread->arg);
+  return 0U;
+}
+
+static int native_thread_start(pt_thread_t *thread) {
+  thread->handle = (HANDLE)_beginthreadex(NULL, 0U, thread_main, thread, 0U, NULL);
+  return (thread->handle != NULL) ? 0 : -1;
+}
+
+static void native_thread_join(pt_thread_t *thread) {
+  (void)WaitForSingleObject(thread->handle, INFINITE);
+  (void)CloseHandle(thread->handle);
+}
+
+#else /* POSIX */
+
+int pt_write_secret(const char *path, pt_access_t access, const void *data, size_t len) {
+  mode_t mode = (access == PT_ACCESS_OWNER_ONLY) ? (mode_t)0600 : (mode_t)0644;
+  int fd;
+  int ok;
+
+  pt_remove_file(path);
+  fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  if (fd < 0) {
+    return -1;
+  }
+  /* fchmod, because the umask applies to the mode given to open(). */
+  ok = (len == 0U || write(fd, data, len) == (ssize_t)len) && fchmod(fd, mode) == 0;
+  if (close(fd) != 0) {
+    ok = 0;
+  }
+  return ok ? 0 : -1;
+}
+
+long pt_open_handles(void) {
+  long count = 0;
+  int fd;
+
+  for (fd = 0; fd < 1024; fd++) {
+    if (fcntl(fd, F_GETFD) != -1) {
+      count++;
+    }
+  }
+  return count;
+}
+
+struct pt_thread {
+  native_thread_t handle;
+  void (*body)(void *arg);
+  void *arg;
+};
+
+static void *thread_main(void *arg) {
+  pt_thread_t *thread = (pt_thread_t *)arg;
+  thread->body(thread->arg);
+  return NULL;
+}
+
+static int native_thread_start(pt_thread_t *thread) {
+  return (pthread_create(&thread->handle, NULL, thread_main, thread) == 0) ? 0 : -1;
+}
+
+static void native_thread_join(pt_thread_t *thread) { (void)pthread_join(thread->handle, NULL); }
+
+#endif /* _WIN32 */
+
+pt_thread_t *pt_thread_start(void (*body)(void *arg), void *arg) {
+  pt_thread_t *thread = (pt_thread_t *)plung_malloc(sizeof(*thread));
+
+  if (thread == NULL) {
+    return NULL;
+  }
+  thread->body = body;
+  thread->arg = arg;
+  if (native_thread_start(thread) != 0) {
+    plung_free(thread);
+    return NULL;
+  }
+  return thread;
+}
+
+void pt_thread_join(pt_thread_t *thread) {
+  if (thread != NULL) {
+    native_thread_join(thread);
+    plung_free(thread);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Loopback client                                                     */
+/* ------------------------------------------------------------------ */
+
+/* Give the server a chance to run, then wait briefly for the socket. */
+static int client_wait(uint16_t events, pt_client_t *client, uint64_t give_up_ms) {
+  plung_pollfd_t fd;
+
+  if (plung_now_ms() > give_up_ms) {
+    (void)fputs("FAIL: gave up waiting for the server\n", stderr);
+    return -1;
+  }
+  if (client->pump != NULL) {
+    client->pump(client->pump_user);
+  }
+  fd.fd = client->sock;
+  fd.events = events;
+  fd.revents = 0U;
+  return (plung_poll(&fd, 1U, (client->pump != NULL) ? 0 : 50) < 0) ? -1 : 0;
+}
+
+int pt_client_connect(pt_client_t *client, uint16_t port, pt_pump_fn pump, void *pump_user) {
+  client->pump = pump;
+  client->pump_user = pump_user;
+  plung_frame_reader_init(&client->reader);
+  return plung_socket_connect_loopback(PLUNG_LOOPBACK_V4, &client->sock, port);
+}
+
+int pt_client_send(pt_client_t *client, const uint8_t *data, size_t len) {
+  uint64_t give_up_ms = plung_now_ms() + PT_WAIT_LIMIT_MS;
+
+  while (len > 0U) {
+    size_t sent = 0U;
+    int rc = plung_socket_write(client->sock, data, len, &sent);
+
+    if (rc == PLUNG_IO_OK) {
+      data += sent;
+      len -= sent;
+    } else if (rc != PLUNG_IO_WOULDBLOCK || client_wait(PLUNG_POLLOUT, client, give_up_ms) != 0) {
+      return -1;
+    }
+  }
+  return 0;
+}
+
+int pt_client_send_frame(pt_client_t *client, uint8_t type, const uint8_t *payload, size_t len) {
+  uint8_t head[PLUNG_FRAME_OVERHEAD];
+
+  plung_frame_put_head(type, head, len);
+  if (pt_client_send(client, head, sizeof(head)) != 0) {
+    return -1;
+  }
+  return pt_client_send(client, payload, len);
+}
+
+int pt_client_recv(pt_client_t *client, plung_frame_view_t *out) {
+  uint8_t chunk[PLUNG_READER_CHUNK];
+  uint64_t give_up_ms = plung_now_ms() + PT_WAIT_LIMIT_MS;
+
+  for (;;) {
+    plung_frame_err_t err = PLUNG_FRAME_ERR_NONE;
+    size_t got = 0U;
+    int rc = plung_frame_reader_next(&client->reader, out, &err);
+
+    if (rc != 0) {
+      return rc;
+    }
+    rc = plung_socket_read(client->sock, chunk, sizeof(chunk), &got);
+    if (rc == PLUNG_IO_EOF) {
+      /* The server must never leave half a frame behind. */
+      return (client->reader.off == client->reader.end) ? 0 : -1;
+    }
+    if (rc == PLUNG_IO_OK) {
+      if (plung_frame_reader_feed(&client->reader, chunk, got) != 0) {
+        return -1;
+      }
+    } else if (rc != PLUNG_IO_WOULDBLOCK || client_wait(PLUNG_POLLIN, client, give_up_ms) != 0) {
+      return -1;
+    }
+  }
+}
+
+int pt_client_login(pt_client_t *client, const uint8_t token[32]) {
+  static const uint8_t range[4] = {1, 0, 1, 0};
+  plung_frame_view_t frame;
+
+  if (pt_client_send_frame(client, (uint8_t)PLUNG_MSG_HELLO, range, sizeof(range)) != 0 ||
+      pt_client_recv(client, &frame) != 1 || frame.type != (uint8_t)PLUNG_MSG_HELLO) {
+    return -1;
+  }
+  if (pt_client_send_frame(client, (uint8_t)PLUNG_MSG_AUTH, token, 32U) != 0 ||
+      pt_client_recv(client, &frame) != 1 || frame.type != (uint8_t)PLUNG_MSG_AUTH_OK) {
+    return -1;
+  }
+  return 0;
+}
+
+void pt_client_close(pt_client_t *client) {
+  plung_socket_close(client->sock);
+  client->sock = PLUNG_INVALID_SOCK;
+  plung_frame_reader_free(&client->reader);
+}
+
+void pt_client_reset(pt_client_t *client) {
+  native_reset_on_close(client->sock);
+  pt_client_close(client);
+}

@@ -16,8 +16,7 @@ add_library(plung_reactor STATIC reactor.c)
 plung_set_target_flags(plung_reactor)
 target_link_libraries(plung_reactor PUBLIC plung_transport)
 
-# `plung` server binary — still the placeholder entry point; the real main()
-# replaces it once the reactor has its tests (Phase 1).
-add_executable(plung daemon_main.c)
+# `plung` server binary.
+add_executable(plung daemon_main.c stop_signal.c)
 plung_set_target_flags(plung)
-target_link_libraries(plung PRIVATE plung_core)
+target_link_libraries(plung PRIVATE plung_reactor)

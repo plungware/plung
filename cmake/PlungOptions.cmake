@@ -9,6 +9,7 @@ option(PLUNG_BUILD_SDK_PYTHON "Build/package the Python SDK (Phase 4)" OFF)
 option(PLUNG_WITH_SQLITE "Build the vendored SQLite amalgamation (third_party/sqlite)" ON)
 option(PLUNG_WITH_OPENSSL "Link OpenSSL 3.x (Phase 2+); requires static vcpkg" OFF)
 option(PLUNG_TSAN "Build with ThreadSanitizer (GCC/Clang only)" OFF)
+option(PLUNG_BUILD_FUZZERS "Build the fuzz targets with libFuzzer (Clang only)" OFF)
 set(PLUNG_SANITIZE "" CACHE STRING
   "Comma-separated -fsanitize list, e.g. 'address,undefined' (GCC/Clang only)")
 set_property(CACHE PLUNG_SANITIZE PROPERTY STRINGS "" "address,undefined" "undefined")
@@ -31,6 +32,12 @@ if(PLUNG_SANITIZE AND NOT PLUNG_SANITIZE MATCHES "^[a-z0-9,+-]+$")
   message(FATAL_ERROR
     "PLUNG_SANITIZE must be a comma-separated list of lowercase sanitizer "
     "names (got '${PLUNG_SANITIZE}').")
+endif()
+
+if(PLUNG_BUILD_FUZZERS AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+  message(FATAL_ERROR
+    "PLUNG_BUILD_FUZZERS=ON needs Clang (libFuzzer); got "
+    "'${CMAKE_C_COMPILER_ID}'. Use the 'fuzz' preset.")
 endif()
 
 # ---------------------------------------------------------------------------

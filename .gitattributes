@@ -22,6 +22,10 @@ Doxyfile text eol=lf
 LICENSE text eol=lf
 NOTICE text eol=lf
 
+# Fuzz inputs are binary; their names carry no extension.
+tests/fuzz/corpus/** -text
+*.dict text eol=lf
+
 # Never touch the vendored SQLite amalgamation's bytes on checkout.
 third_party/sqlite/sqlite3.c -text
 third_party/sqlite/sqlite3.h -text

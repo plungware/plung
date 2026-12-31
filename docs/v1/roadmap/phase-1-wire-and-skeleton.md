@@ -17,7 +17,7 @@ echo server test over loopback TCP proves that the skeleton works.
 
 ### `docs/` — wire spec
 
-- [ ] Write `docs/v1/wire-spec.md` as the normative protocol document:
+- [x] Write `docs/v1/wire-spec.md` as the normative protocol document:
   framing layout (`length` prefix, version byte, type tags), HELLO
   negotiation, auth handshake, error frame, limits (max frame 1 MiB), and
   reserved frame types for Phase 3 (PARAM, ROWS, DONE, stmt management) so the
@@ -26,78 +26,78 @@ echo server test over loopback TCP proves that the skeleton works.
   least `RATE_LIMITED`, `VERSION_MISMATCH`, `POLICY_MAP_UNAVAILABLE`,
   `NOT_SEARCHABLE`, `AUDIT_OVERFLOW`, `DB_ERROR` with the remaining four
   defined in the same table.
-- [ ] Document error flags: bit0 `FATAL_CONN`, bit1 `RETRYABLE`, all
+- [x] Document error flags: bit0 `FATAL_CONN`, bit1 `RETRYABLE`, all
   other bits reserved-zero; state the "operator-safe message" rule (never
   input bytes, never end-user facing).
 
 ### `include/plung/` — shared headers
 
-- [ ] `plung_io.h`: platform shim declaring pollable-handle abstraction and
+- [x] `plung_io.h`: platform shim declaring pollable-handle abstraction and
   `poll()` / `WSAPoll()` wrappers, socket read/write/close/error helpers
   (POSIX vs WinSock implementations isolated behind this header).
-- [ ] `plung_wire.h`: frame header struct, type-tag enum, version encoding
+- [x] `plung_wire.h`: frame header struct, type-tag enum, version encoding
   (`uint16 = major << 8 | minor`), error-frame struct
   (`code | flags | msg_len | msg | stmt_id`), `PLUNG_MAX_FRAME = 1 MiB`.
-- [ ] `plung_err.h`: the 10 error codes as an enum + flags constants (single
+- [x] `plung_err.h`: the 10 error codes as an enum + flags constants (single
   source of truth shared with `docs/v1/wire-spec.md`).
 
 ### `src/core/` — framing
 
-- [ ] Length-prefixed frame reader/writer: parse `len | version | type |
+- [x] Length-prefixed frame reader/writer: parse `len | version | type |
   payload` incrementally (partial reads, arbitrary TCP segmentation);
   enforce the 1 MiB cap **before** allocating payload memory.
-- [ ] Reject frames that exceed the cap, carry an unknown version byte, or
+- [x] Reject frames that exceed the cap, carry an unknown version byte, or
   arrive before HELLO with the designated error code (fatal per flags table).
 
 ### `src/core/` — reactor
 
-- [ ] Reactor thread: single thread driving accept / frames / policy /
+- [x] Reactor thread: single thread driving accept / frames / policy /
   sockets via `poll()` (POSIX) and `WSAPoll()` (Windows) through the
   `plung_io.h` shim; level-driven read/write readiness with per-connection
   input buffer and output ring buffer (write backpressure: only flush when
   writable, never block the reactor).
-- [ ] Connection accept loop: bounded connection table, backlog, per-connection
+- [x] Connection accept loop: bounded connection table, backlog, per-connection
   state machine (`WAIT_HELLO → WAIT_AUTH → READY → CLOSING`), idle timeout.
-- [ ] Ensure the reactor performs no CPU-bound work (worker pool dispatch comes
+- [x] Ensure the reactor performs no CPU-bound work (worker pool dispatch comes
   in Phase 3; for now frames are answered inline).
 
 ### `src/core/` — auth
 
-- [ ] Token-file handshake: server holds a 256-bit token loaded from file;
+- [x] Token-file handshake: server holds a 256-bit token loaded from file;
   client presents token; comparison via constant-time compare
   (`CRYPTO_memcmp`-style, no early-out).
-- [ ] Rate limit: per-IP/per-connection failed-attempt counter with backoff that
+- [x] Rate limit: per-IP/per-connection failed-attempt counter with backoff that
   sends a `RATE_LIMITED` error frame; successful auth resets counter.
-- [ ] Refuse to start with a missing/short/oversized token file (fail-closed).
+- [x] Refuse to start with a missing/short/oversized token file (fail-closed).
 
 ### `src/core/` — version negotiation
 
-- [ ] HELLO frame carries min–max version range as two `uint16`
+- [x] HELLO frame carries min–max version range as two `uint16`
   (`major<<8|minor`); server selects the highest mutually supported version. If
   there is no overlap, it sends `VERSION_MISMATCH` + `FATAL_CONN`, then closes.
-- [ ] Negotiated version recorded on the connection and echoed in OK frame.
+- [x] Negotiated version recorded on the connection and echoed in OK frame.
 
 ### `src/core/` — error frames
 
-- [ ] Error frame encoder exactly per spec: `code | flags | msg_len | msg |
+- [x] Error frame encoder exactly per spec: `code | flags | msg_len | msg |
   stmt_id` (with `stmt_id = 0xFFFFFFFF` when not statement-scoped).
-- [ ] Central `plung_error_send(conn, code, stmt_id, msg_fmt, ...)` helper that
+- [x] Central `plung_error_send(conn, code, stmt_id, msg_fmt, ...)` helper that
   sanitizes messages (never formats input bytes into `msg`).
 
 ### `tests/` — loopback & unit tests
 
-- [ ] Echo server integration test: spawn server on loopback TCP with a
+- [x] Echo server integration test: spawn server on loopback TCP with a
   temp token file, connect, HELLO, auth, send N frames, receive identical
   payload back, close cleanly. Runs on Windows and Linux.
-- [ ] Framing unit tests: partial-read reassembly, exact-1 MiB accepted,
+- [x] Framing unit tests: partial-read reassembly, exact-1 MiB accepted,
   1 MiB + 1 rejected, unknown type tag rejected, pre-HELLO frame rejected.
-- [ ] Auth tests: correct token accepted, single-bit-diff token rejected,
+- [x] Auth tests: correct token accepted, single-bit-diff token rejected,
   `RATE_LIMITED` after N failures and recovery after backoff.
-- [ ] Version negotiation matrix: overlap succeeds (highest common); no
+- [x] Version negotiation matrix: overlap succeeds (highest common); no
   overlap yields `VERSION_MISMATCH` with `FATAL_CONN`.
-- [ ] Error frame golden-byte test: serialize each of the 10 codes and assert
+- [x] Error frame golden-byte test: serialize each of the 10 codes and assert
   exact wire bytes; flags bit0/bit1 asserted.
-- [ ] libFuzzer harness for the frame parser, written in this phase and not
+- [x] libFuzzer harness for the frame parser, written in this phase and not
   deferred to Phase 6: `tests/fuzz/fuzz_frame_parser` linked against `src/core`
   framing, dictionary seeded from the wire spec, corpus committed.
 - [ ] Fuzz CI job: a short libFuzzer run per commit (Linux, ASan+UBSan) so
@@ -150,3 +150,29 @@ echo server test over loopback TCP proves that the skeleton works.
 **L**: 3–5 weeks. Most of the risk is in framing and reactor portability across
 `poll()`/`WSAPoll()`, and in a byte-exact spec that must stay frozen for the
 SDK.
+
+## Resolved ambiguities
+
+Where this file and the locked documents differ or leave room, Phase 1 was
+built as follows.
+
+- **1 MiB cap.** `frame_len` counts the version and type bytes
+  ([wire-spec §2](../wire-spec.md)), so a frame at the cap carries
+  1 MiB − 2 bytes of payload. Exit criterion 1 is tested with that largest
+  payload and exit criterion 2 with `frame_len` = 1 MiB + 1.
+- **Error codes.** The ten codes of [wire-spec §9.1](../wire-spec.md) are used.
+  `AUDIT_OVERFLOW`, named in the task above, is not among them and has no wire
+  code, which is why that task stays open.
+- **Violations without a code of their own** (malformed length, unknown type or
+  a repeated handshake after authentication) are answered with `INTERNAL` plus
+  `FATAL_CONN`.
+- **Token file.** It has the strict format of the master key file
+  ([decisions §10](../decisions.md)): base64 of exactly 32 bytes and nothing
+  else.
+- **Rate limit.** There is one failure counter per listener, not per address or
+  connection: a local client can use any address in 127.0.0.0/8 and any number
+  of connections, so narrower counters would not limit it.
+- **Location.** Framing, auth and the connection state machine are in
+  `src/transport`; `src/core` holds the reactor and the daemon.
+- **`poll()` / `WSAPoll()` differences** are documented in `plung_io.h`, because
+  the wire spec is locked and does not depend on the platform.

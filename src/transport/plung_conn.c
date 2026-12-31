@@ -274,7 +274,9 @@ size_t plung_conn_process(plung_conn_t *conn, uint64_t now_ms) {
     } else {
       on_ready_frame(conn, &frame);
     }
-    handled++;
+    if (conn->state != PLUNG_CONN_CLOSING) {
+      handled++;
+    }
   }
   if (conn->state == PLUNG_CONN_CLOSING) {
     plung_frame_reader_free(&conn->reader);

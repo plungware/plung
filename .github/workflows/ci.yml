@@ -149,6 +149,54 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
+  # Short fuzz run on every push/PR: libFuzzer with ASan + UBSan, starting from
+  # the committed corpus. Any crash, sanitizer report, input slower than 10 s
+  # or single allocation above 2 MiB fails the job.
+  # ---------------------------------------------------------------------------
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [frame_parser]
+    runs-on: ubuntu-latest
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the libFuzzer runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y "libclang-rt-$(clang -dumpversion | cut -d. -f1)-dev"
+      - name: Configure
+        run: cmake --preset fuzz
+      - name: Build
+        run: cmake --build --preset fuzz
+      - name: Replay the committed corpus
+        run: ctest --preset fuzz -R '^fuzz\.' --no-tests=error
+      - name: Fuzz for 60 seconds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/fuzz/work build/fuzz/artifacts
+          "build/fuzz/tests/fuzz/fuzz_${TARGET}" -max_total_time=60 -timeout=10 \
+            -malloc_limit_mb=2 -max_len=4096 -print_final_stats=1 \
+            -dict="tests/fuzz/${TARGET}.dict" -artifact_prefix=build/fuzz/artifacts/ \
+            build/fuzz/work "tests/fuzz/corpus/${TARGET}"
+      - name: Upload the failing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: build/fuzz/artifacts/**
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
   # Build + test with the pinned static OpenSSL from vcpkg (decisions.md #6).
   # The openssl_is_static test checks the binary with ldd/dumpbin. The weekly
   # run uses no cache, so a broken cold build cannot stay hidden.
@@ -298,23 +346,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install valgrind
-        run: sudo apt-get update && sudo apt-get install -y valgrind
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+      - name: Install valgrind and pytest
+        run: |
+          sudo apt-get update && sudo apt-get install -y valgrind
+          python -m pip install pytest
       - name: Configure
         run: cmake --preset debug
       - name: Build
         run: cmake --build build/debug
       - name: Run ctest under valgrind memcheck
         # --overwrite sets MemoryCheckCommand (ctest -D does not stick here);
-        # -E excludes the two meta-tests whose subjects (CPython, cmake) have
-        # known valgrind noise unrelated to plung code.
+        # -E excludes the tests whose own process is CPython or cmake: known
+        # valgrind noise unrelated to plung code. The next step covers the
+        # daemon that python.daemon starts.
         # ctest itself ignores memcheck findings, so valgrind has to turn them
         # into a failing exit code.
         run: >-
-          ctest --test-dir build/debug -E 'python\.smoke|layout_check' --output-on-failure
+          ctest --test-dir build/debug -E 'python\.|layout_check' --output-on-failure
           --overwrite MemoryCheckCommand=/usr/bin/valgrind
           --overwrite "MemoryCheckCommandOptions=-q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99"
           -T memcheck
+      - name: Run the plung executables under valgrind memcheck
+        env:
+          PLUNG_TEST_WRAPPER: valgrind -q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99
+        run: ctest --test-dir build/debug -R '^python\.daemon$' --no-tests=error --output-on-failure
       - name: Upload memcheck logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

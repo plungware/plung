@@ -63,6 +63,11 @@ function(plung_set_target_flags target)
       -fno-sanitize-recover=all)
     target_link_options(${target} PRIVATE "-fsanitize=${PLUNG_SANITIZE}")
   endif()
+
+  # Coverage instrumentation for the libFuzzer targets in tests/fuzz.
+  if(PLUNG_BUILD_FUZZERS)
+    target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
+  endif()
 endfunction()
 
 # plung_add_stub_library(<target>)
