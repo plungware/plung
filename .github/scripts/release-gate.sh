@@ -10,6 +10,9 @@
 #   release-gate.sh check-repo TAG COMMIT  exit 0 if TAG still points at
 #                                          COMMIT, COMMIT is on origin/main and
 #                                          the version in the source is TAG
+#   release-gate.sh check-docs COMMIT      exit 0 if the documentation in COMMIT
+#                                          has no sentence left that is only true
+#                                          before the first release
 #   release-gate.sh fetch                  update origin/main and all tags, so that
 #                                          check-repo and repo-tags are current
 #   release-gate.sh repo-tags              list the stable tags check-repo accepts
@@ -86,6 +89,34 @@ check_repo() {
   fi
 }
 
+# What the documentation says until v1.0.0. Upper and lower case, line breaks
+# and bold type make no difference.
+readonly STALE_DOCS='not ready for real data|there is no release|nothing has been released|goes online with|no SDK is available|no SDK yet|[0-9]+\.[0-9]+\.[0-9]+-dev'
+
+# The roadmap and the proposals are about planned work and are not checked.
+check_docs() {
+  local commit files file text found stale=0
+  commit="$(git rev-parse --verify --quiet "$1^{commit}")" || {
+    echo "unknown commit $1" >&2
+    exit 1
+  }
+  files="$(git ls-tree -r --name-only "${commit}" -- README.md SECURITY.md CONTRIBUTING.md docs sdk |
+    grep '\.md$' | grep -Ev '^docs/(v1/roadmap|v[0-9]+\.[0-9]+\.[0-9]+)/')" || {
+    echo "no documentation in ${commit}" >&2
+    exit 1
+  }
+  while IFS= read -r file; do
+    text="$(git show "${commit}:${file}" | tr -d '*>' | tr -s '[:space:]' ' ')"
+    if found="$(grep -Eio "${STALE_DOCS}" <<<"${text}")"; then
+      stale=1
+      while IFS= read -r text; do
+        echo "${file}: not true for a release: '${text}'" >&2
+      done <<<"${found}"
+    fi
+  done <<<"${files}"
+  return "${stale}"
+}
+
 main() {
   local command="${1:-}" tag="${2:-}"
   case "${command}" in
@@ -104,6 +135,9 @@ main() {
     require_stable "${tag}"
     check_repo "${tag}" "${3:?COMMIT is missing}"
     ;;
+  check-docs)
+    check_docs "${2:?COMMIT is missing}"
+    ;;
   fetch)
     git fetch --quiet --force origin '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/*:refs/tags/*'
     ;;
@@ -115,7 +149,7 @@ main() {
       done
     ;;
   *)
-    echo "usage: release-gate.sh is-stable|is-newest|image-tags|check-repo|fetch|repo-tags [TAG] [COMMIT]" >&2
+    echo "usage: release-gate.sh is-stable|is-newest|image-tags|check-repo|check-docs|fetch|repo-tags [TAG] [COMMIT]" >&2
     exit 2
     ;;
   esac

@@ -267,6 +267,19 @@ jobs:
         run: shellcheck .github/scripts/*.sh
       - name: Test the release gate
         run: bash .github/scripts/test-release-gate.sh
+      - name: Check the documentation of a release
+        # The gate checks this again, but only once the tag exists. Here it
+        # fails the change that gives the source the version of a release.
+        run: |
+          set -euo pipefail
+          gate=.github/scripts/release-gate.sh
+          version="$(sed -n 's/^#define PLUNG_VERSION_STRING "\(.*\)"$/\1/p' include/plung/plung_version.h)"
+          test -n "${version}"
+          if bash "${gate}" is-stable "v${version}"; then
+            bash "${gate}" check-docs HEAD
+          else
+            echo "${version} is not the version of a release; nothing to check."
+          fi
 
   # ---------------------------------------------------------------------------
   # clang-format gate.

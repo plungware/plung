@@ -38,6 +38,15 @@ boxes stay open:
 - [ ] Docs match what ships: wire spec matches the golden-suite
   behavior, architecture matches the reactor/worker design, integration doc
   matches `sdk/python` as built.
+- [ ] Update what the documentation says about the time before the release, in
+  the same change that sets the version to `1.0.0`: the
+  [installation guide](../../installation.md) (status, download of the
+  binaries, example output, SDK), the start page of the documentation site
+  (status, SDK section), the `README.md` (status, changelog, link to the site)
+  and the status in the [development guide](../../development.md). The release
+  gate refuses a stable tag while known sentences of this kind are left
+  (`release-gate.sh check-docs`), and CI refuses the change of the version. Both
+  only find the wording listed in the script, so read the pages as well.
 - [ ] Quickstart in the top-level `README.md`: build, generate token + master
   key, run server, run the Python demo.
 

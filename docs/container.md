@@ -88,9 +88,10 @@ what separates them. Do not put unrelated containers into it.
 The [pipeline](../.github/workflows/pipeline.yml) publishes to
 `ghcr.io/plungware/plung` for stable releases only: a tag
 `vMAJOR.MINOR.PATCH` with `MAJOR` 1 or higher, on `main`, whose version matches
-the source, after all checks have passed for that commit. Pre-releases, `v0.x`
-tags and ordinary pushes publish nothing. The same rule applies to the
-documentation site.
+the source, after all checks have passed for that commit. It is refused while
+the documentation has sentences left that were only true before the first
+release. Pre-releases, `v0.x` tags and ordinary pushes publish nothing. The
+same rule applies to the documentation site.
 
 | Image tag | Points to |
 | --- | --- |

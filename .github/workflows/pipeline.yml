@@ -130,6 +130,7 @@ jobs:
           if bash "${gate}" is-stable "${TAG}"; then
             bash "${gate}" fetch
             bash "${gate}" check-repo "${TAG}" "${GITHUB_SHA}"
+            bash "${gate}" check-docs "${GITHUB_SHA}"
             publish=true
             tags="$(bash "${gate}" repo-tags)"
             if bash "${gate}" is-newest "${TAG}" <<< "${tags}"; then newest=true; fi

@@ -123,6 +123,31 @@ if [[ "$(bash "${gate}" repo-tags)" != "v1.0.0" ]]; then
   failures=$((failures + 1))
 fi
 
+# check-docs reads the commit, not the files next to it.
+git checkout -q -b docs "${release}"
+expect_docs() { # expect_docs STATUS DESCRIPTION FILE TEXT
+  mkdir -p "$(dirname "$3")"
+  printf '%b' "$4" >"$3"
+  git add "$3"
+  git commit -q --allow-empty -m "$2"
+  expect "$1" "$2" bash "${gate}" check-docs HEAD
+}
+expect 1 "no documentation" bash "${gate}" check-docs HEAD
+expect 1 "documentation of an unknown commit" bash "${gate}" check-docs 0123456789
+expect_docs 0 "documentation of a release" README.md '# plung\n\nDownload the release v1.0.0.\n'
+clean="$(git rev-parse HEAD)"
+expect_docs 1 "sentence over two lines" README.md 'It is **not ready for\nreal data.**\n'
+expect 0 "older commit without it" bash "${gate}" check-docs "${clean}"
+expect_docs 0 "sentence removed" README.md '# plung\n'
+expect_docs 1 "no release" docs/installation.md '> There is no\n> release to download yet.\n'
+expect_docs 1 "development version" docs/installation.md 'plung 1.0.0-dev listening\n'
+expect_docs 0 "version of a release" docs/installation.md 'plung 1.0.0 listening\n'
+expect_docs 1 "no SDK" docs/doxygen/mainpage.md '**No SDK is available yet.**\n'
+expect_docs 0 "SDK" docs/doxygen/mainpage.md 'The Python SDK\n'
+expect_docs 0 "roadmap" docs/v1/roadmap/phase-7.md 'There is no release yet.\n'
+expect_docs 0 "proposal" docs/v1.4.0/README.md 'There is no SDK yet.\n'
+expect_docs 1 "normative document" docs/v1/security.md 'Nothing has been released.\n'
+
 # fetch: a clone that is behind sees a newer release and a moved tag.
 git update-ref refs/heads/main "${release}"
 git clone -q --no-local "${work}" "${work}/clone"
