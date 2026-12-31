@@ -23,7 +23,7 @@ All six gates must be green. Each gate lists what to run and what proves it.
 
 ### Gate 3 — Deterministic mode conformance
 
-- Confirm DET-GCM-256 is behind a policy flag (explicit opt-in, experimental), per invariant I4 in [security.md](security.md) §2.
+- Confirm deterministic mode (AES-256-SIV) is behind a policy flag (explicit opt-in, experimental), per invariant I4 in [security.md](security.md) §2.
 - Run the 4 conformance vectors:
 
   | # | Vector | Asserts |
@@ -70,7 +70,7 @@ Run these conformance cases against **every** SDK being shipped:
 | --- | --- |
 | Daemon | Single binary; poll reactor + bounded workers. |
 | SQLite embed | Embedded in the daemon; WAL; single-writer queue. |
-| Three crypto modes | AES-256-GCM (default), ChaCha20-Poly1305, DET-GCM-256 (experimental, opt-in). |
+| Three crypto modes | AES-256-GCM (default), ChaCha20-Poly1305, AES-256-SIV (experimental, opt-in). |
 | Signed policy tables | `plunged_meta`, `plunged_policy`, `plunged_keyring`, `plunged_audit`; tamper ⇒ hard fail. |
 | Key file | Master key from file (base64 RFC 4648, exactly 32 bytes); fail-closed if missing. |
 | Audit chain | Enabled by default, hash-chained, reactor-serial, capped (see [security.md](security.md) §7). |
@@ -84,7 +84,7 @@ Run these conformance cases against **every** SDK being shipped:
 | --- | --- |
 | Rotation re-encrypt tool | Full re-encrypt of existing data (v1 is decrypt-old/add-new + `--check`/`--retire` only; see [decisions.md](decisions.md) §9). |
 | TLS / Unix socket | Transport hardening beyond loopback TCP + token. |
-| DET promotion | Consider promoting DET-GCM-256 out of experimental after field evidence. |
+| DET promotion | Consider promoting deterministic mode out of experimental after field evidence (proposed for [v1.3.0](../v1.3.0/README.md)). |
 
 ## 4. Scope: LATER
 

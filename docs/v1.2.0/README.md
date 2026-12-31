@@ -1,7 +1,7 @@
 # plung v1.2.0 — Transport hardening
 
 > **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 16 below
+> documents in [docs/v1](../v1/README.md) stay in force until decision 17 below
 > is accepted.
 
 ## Scope
@@ -15,7 +15,7 @@
 
 The design is in [transport.md](transport.md).
 
-## Decision 16 — Local sockets first, TLS as an option
+## Decision 17 — Local sockets first, TLS as an option
 
 Replaces the sentence "TLS and named pipes are deferred to v1.x" in
 [decisions.md §4](../v1/decisions.md#4-transport). The rest of that decision

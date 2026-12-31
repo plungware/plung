@@ -63,7 +63,7 @@ plung/
 │   ├── crypto/       facade vtable + backends
 │   │   ├── aes_gcm.c         AES-256-GCM (default)
 │   │   ├── chacha.c          ChaCha20-Poly1305
-│   │   └── det_gcm.c         DET-GCM-256 (experimental, opt-in)
+│   │   └── det_siv.c         AES-256-SIV (experimental, opt-in)
 │   ├── keyring/      DEK cache, unwrapping, rotation inventory, RCU swap
 │   ├── db/           SQLite embed, WAL, single-writer queue, schema migration
 │   ├── ctl/          plungctl command implementations (rotate/audit/inspect/doctor)

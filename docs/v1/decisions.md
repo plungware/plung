@@ -17,9 +17,10 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 | 9 | [Rotation strategy v1](#9-rotation-strategy-v1) | decrypt-old/add-new plus `rotate --check` / `--retire`; full re-encrypt deferred to v1.1 |
 | 10 | [Master key source](#10-master-key-source) | Pluggable key source, file default, strict parse, fail-closed, secrets in files never ENV |
 | 11 | [Audit design](#11-audit-design) | Enabled by default, hash-chained, reactor-serial, capped, value-free |
-| 12 | [Deterministic encryption](#12-deterministic-encryption) | DET mode explicit opt-in, experimental, HMAC-derived nonce; not RFC 5297 AES-SIV |
+| 12 | [Deterministic encryption](#12-deterministic-encryption) | *Construction superseded by 15.* DET mode is an explicit opt-in and experimental |
 | 13 | [Typed wire values](#13-typed-wire-values) | Tagged type system with fixed, unambiguous encodings (UTC µs, unscaled decimal) |
 | 14 | [Memory-safety hardening standard](#14-memory-safety-hardening-standard-principle-pointless) | Safe-C subset + toolchain hardening + sanitizer/fuzz gates for the whole core |
+| 15 | [AES-256-SIV for deterministic encryption](#15-aes-256-siv-for-deterministic-encryption) | RFC 5297 replaces DET-GCM-256; supersedes the construction in 12 |
 
 ---
 
@@ -226,6 +227,8 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 
 ## 12. Deterministic encryption
 
+> **Construction superseded by [decision 15](#15-aes-256-siv-for-deterministic-encryption)**, before any release. Still in force: deterministic mode is an explicit opt-in and experimental. The text below is kept as the record of the original decision.
+
 **Decision.** Deterministic encryption mode is an **explicit opt-in**, marked **experimental**, and implemented as DET-GCM-256: `N = HMAC-SHA256(k_mac, plaintext)[:12]` derives the nonce, then AES-GCM runs under a separate `k_enc`. This is **explicitly NOT RFC 5297 AES-SIV**.
 
 **Rationale.**
@@ -302,6 +305,26 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 - *Rewriting in Rust.* This would abandon the C requirement and the OpenSSL/SQLite C ecosystem fit.
 - *Relying on OS mitigations alone.* ASLR/DEP do not catch logic-level memory bugs.
 - *Post-hoc audit only.* Too late; memory safety must be continuous.
+
+---
+
+## 15. AES-256-SIV for deterministic encryption
+
+**Supersedes** the construction in [decision 12](#12-deterministic-encryption). Accepted on 2027-01-01, before any release, so no stored data is affected.
+
+**Decision.** Deterministic mode uses **AES-256-SIV (RFC 5297)** through OpenSSL EVP. DET-GCM-256 is removed and is not kept for reading. The mode stays an **explicit opt-in** and **experimental**. The exact format is in [security.md](security.md) §4.3.
+
+**Rationale.**
+- Decision 12 rejected AES-SIV as not available through the EVP-only backend. The pinned OpenSSL 3.5 provides it, so that reason no longer holds.
+- It is a published standard designed for this purpose. DET-GCM-256 was plung's own construction with no outside review.
+- The synthetic IV depends on `table.column` as well as on the value. With DET-GCM-256, two columns sharing a DEK reused a GCM nonce, which showed equality across the columns and weakened authentication.
+- The synthetic IV has 128 bits. The 96-bit nonce of DET-GCM-256 made an accidental repeat, which would reveal data, far more likely.
+- Changing before v1.0.0 costs no migration.
+
+**Rejected alternatives.**
+- *Keep DET-GCM-256 with one DEK per column enforced.* This fixes nonce reuse across columns, but not the short nonce or the missing review.
+- *Ship both.* Two deterministic formats would have to be tested and supported forever, for no user benefit.
+- *AES-256-GCM-SIV with a fixed nonce.* It is designed for random nonces that may occasionally repeat. AES-SIV is defined for use without a nonce.
 
 ---
 

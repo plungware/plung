@@ -38,10 +38,10 @@ Encrypted values on disk and on the wire use this layout:
 | `magic` | Fixed prefix identifying a plung ciphertext blob. |
 | `version` | Ciphertext format version. |
 | `key_id` | Identifies which DEK wrapped this value (see keyring). |
-| `algo` | Algorithm identifier (AES-256-GCM, ChaCha20-Poly1305, DET-GCM-256). |
-| `nonce` | Per-value nonce (random, or derived in DET mode; see §4.3). |
+| `algo` | Algorithm identifier (AES-256-GCM, ChaCha20-Poly1305, AES-256-SIV). |
+| `nonce` | Per-value random nonce. All zero in deterministic mode (§4.3). |
 | `ct` | Ciphertext body. |
-| `tag` | AEAD authentication tag. |
+| `tag` | AEAD authentication tag. In deterministic mode, the synthetic IV (§4.3). |
 
 - The `key_id` lets the daemon pick the right DEK without trial decryption.
 - `algo` is explicit so a value encrypted under one algorithm is never decrypted under another.
@@ -55,7 +55,7 @@ All crypto goes through **OpenSSL EVP only**, pinned 3.x static, behind a swappa
 | --- | --- | --- |
 | AES-256-GCM | **Default** | Random nonce per value; standard AEAD. |
 | ChaCha20-Poly1305 | Supported | Alternative AEAD where AES hardware is unavailable or preferred. |
-| DET-GCM-256 | **Experimental, opt-in** | Deterministic encryption for equality search; see §4.3. |
+| AES-256-SIV | **Experimental, opt-in** | Deterministic encryption for equality search; see §4.3. |
 
 ### 4.1 AES-256-GCM (default)
 
@@ -65,26 +65,26 @@ Random 96-bit nonce per encryption, 256-bit key, 128-bit tag, AAD = `table.colum
 
 Same structural properties as AES-GCM; 96-bit nonce, 256-bit key, 128-bit tag, AAD = `table.column`.
 
-### 4.3 DET-GCM-256 (experimental)
+### 4.3 AES-256-SIV, deterministic mode (experimental)
 
-Under the same key, deterministic mode always encrypts the same plaintext to the same ciphertext. This enables equality search on an encrypted column.
+Under the same key and column, deterministic mode always encrypts the same plaintext to the same ciphertext. This enables equality search on an encrypted column.
 
-**Construction:**
+**Construction** (RFC 5297, see [decisions.md](decisions.md) §15):
 
 ```
-N = HMAC-SHA256(k_mac, plaintext)[:12]        # 96-bit nonce derived from plaintext
-ciphertext = AES-256-GCM(k_enc, N, plaintext, AAD = table.column)
+k_siv = HKDF-SHA256(DEK, salt = empty, info = "plung.det.siv", 64 bytes)
+V, ct = AES-256-SIV(k_siv, AAD = table.column, plaintext)
 ```
 
-- `k_mac` and `k_enc` are **separate keys**, so there is no key reuse between the PRF and the cipher.
-- The nonce is the first 12 bytes of `HMAC-SHA256(k_mac, plaintext)`.
-- The nonce does not depend on the AAD. If two columns share a DEK, the same plaintext in both reuses the same GCM key and nonce with different AADs. The ciphertext bodies are then identical, which reveals equality across the columns, and the nonce reuse weakens GCM authentication under that key.
+- The first 32 bytes of `k_siv` are the S2V key and the last 32 the CTR key, as RFC 5297 defines.
+- `table.column` is the only associated-data component. There is no nonce component.
+- In the blob (§3), `tag` holds the 16-byte synthetic IV `V`. The `nonce` field is 12 zero bytes, and a blob with anything else there is refused.
+- `V` depends on the column name, so the same value in two columns gives unrelated ciphertexts even under one DEK.
+- SIV decrypts before it can verify. Plaintext that fails verification is wiped and never leaves the crypto facade (I1).
 
-> **Do not share a DEK between columns in deterministic mode** unless this interaction is acceptable for the deployment. Giving each deterministic column its own DEK avoids it.
+**What it leaks by design:** anyone who can read the database sees which rows of a column hold equal values, how often each occurs, and how long each is. An attacker who can also write through the application can test guesses. Do not use it for columns with few possible values, such as yes/no flags or status codes.
 
-> **This is explicitly NOT RFC 5297 AES-SIV.** It does not provide AES-SIV's misuse-resistant S2V binding or its standardized properties. Do not assume SIV guarantees.
-
-Deterministic mode is **explicit opt-in** (I4) and **experimental**. It is enabled only by policy flag and must pass the four conformance vectors in [release-clearance.md](release-clearance.md) gate 3 before it can be considered for promotion (planned for v1.1).
+Deterministic mode is **explicit opt-in** (I4) and **experimental**. It is enabled only by policy flag and must pass the four conformance vectors in [release-clearance.md](release-clearance.md) gate 3. The conditions for leaving experimental status are proposed in [v1.3.0](../v1.3.0/README.md).
 
 ## 5. Key Hierarchy
 

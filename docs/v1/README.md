@@ -15,7 +15,7 @@ The project follows three principles: **OPEN SOURCE**, **SECURE**, and **POINTLE
 | Document | Contents |
 | --- | --- |
 | [architecture.md](architecture.md) | System architecture: stack diagram, module layout, concurrency design, write/read data-flow walkthroughs |
-| [decisions.md](decisions.md) | The full decision record: 14 ADR-style locked decisions with rationale and rejected alternatives |
+| [decisions.md](decisions.md) | The full decision record: 15 ADR-style locked decisions with rationale and rejected alternatives |
 | [wire-spec.md](wire-spec.md) | Protocol specification v1: transport, frames, message sequence, tagged types, errors, version negotiation |
 | [security.md](security.md) | Security model: invariants, crypto backends, ciphertext format, key hierarchy, policy storage, audit log |
 | [integration.md](integration.md) | SDK integration model: driver interfaces per framework, build order, column-map rules, conformance suite |

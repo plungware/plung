@@ -1,7 +1,7 @@
 # plung v1.1.0 — Key rotation with re-encryption
 
 > **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 15 below
+> documents in [docs/v1](../v1/README.md) stay in force until decision 16 below
 > is accepted. Work starts after v1.0.0 has been released.
 
 ## Scope
@@ -14,7 +14,7 @@
 
 The design is in [reencrypt.md](reencrypt.md).
 
-## Decision 15 — Re-encryption runs in the daemon, on operator request
+## Decision 16 — Re-encryption runs in the daemon, on operator request
 
 Completes [decisions.md §9](../v1/decisions.md#9-rotation-strategy-v1), which
 deferred the full re-encrypt to v1.1.
