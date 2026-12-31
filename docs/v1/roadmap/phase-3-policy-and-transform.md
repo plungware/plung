@@ -31,9 +31,9 @@ ROWS chunks.
   never shared across threads and **never touch sockets**.
 - [ ] Single-writer queue: all write statements funnel through one writer
   queue so WAL has exactly one writer at a time; readers proceed in parallel.
-- [ ] Meta tables DDL: `plung_meta` (schema version, audit chain head),
-  `plung_policy`, `plung_keyring`, `plung_audit`; idempotent migration on
-  startup driven by a version row in `plung_meta`.
+- [ ] Meta tables DDL: `plunged_meta` (schema version, audit chain head),
+  `plunged_policy`, `plunged_keyring`, `plunged_audit`; idempotent migration on
+  startup driven by a version row in `plunged_meta`.
 - [ ] Refuse to start on a database whose schema version is newer than this
   build supports: operator-safe error, database left unchanged.
 - [ ] Back up before every schema upgrade: a consistent copy taken through
@@ -49,7 +49,7 @@ ROWS chunks.
 
 - [ ] Policy rows HMAC-signed with key `HKDF(master_key, "plung.policy-auth")`;
   every read path verifies the signature before use.
-- [ ] Startup tamper verification: re-verify every `plung_policy` row at
+- [ ] Startup tamper verification: re-verify every `plunged_policy` row at
   boot; any bad signature/byte is a **hard fail** (refuse to start,
   operator-safe error, no policy values in the message).
 - [ ] Policy Registry with RCU-style atomic snapshot swaps: build a new
@@ -116,8 +116,8 @@ ROWS chunks.
 ## Deliverables / artifacts
 
 - `src/db/sqlite/` embed with WAL, per-worker connections, single-writer
-  queue, meta-table DDL (`plung_meta`, `plung_policy`, `plung_keyring`,
-  `plung_audit`).
+  queue, meta-table DDL (`plunged_meta`, `plunged_policy`, `plunged_keyring`,
+  `plunged_audit`).
 - `src/policy/` HMAC-signed policy rows, startup tamper hard-fail, RCU Policy
   Registry, minimal SQL parser fallback (fail-closed).
 - `src/transform/` outbound/inbound pipelines, prepared-statement cache
@@ -130,7 +130,7 @@ ROWS chunks.
 ## Exit criteria / acceptance tests
 
 1. All Phase 3 tests green on Windows + Linux CI.
-2. With a tampered `plung_policy` row the process refuses to start. The error
+2. With a tampered `plunged_policy` row the process refuses to start. The error
    message is operator-safe (contains no policy values), asserted by content
    check.
 3. Unsupported SQL without colmap yields `POLICY_MAP_UNAVAILABLE` and the
@@ -160,7 +160,7 @@ ROWS chunks.
 | Parser fallback silently mis-maps a statement (fail-open) | Conservative grammar (reject anything not explicitly supported), `POLICY_MAP_UNAVAILABLE` default, fail-open audit test |
 | Policy-swap vs in-flight statement cache entries | Cache keyed by policy snapshot version; swap bumps version and invalidates |
 | Large results blow memory / stall reactor | Hard chunk caps (64 rows / 64 KiB) + per-connection ring buffers with backpressure |
-| Meta-table migration drift across versions | Version row in `plung_meta` + idempotent migration test |
+| Meta-table migration drift across versions | Version row in `plunged_meta` + idempotent migration test |
 
 ## Estimated relative effort
 

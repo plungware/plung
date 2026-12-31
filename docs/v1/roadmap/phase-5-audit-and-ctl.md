@@ -3,7 +3,7 @@
 ## Objective
 
 Implement the hash-chained audit subsystem (reactor-serial appends, bounded
-MPSC queue, size caps, chain head in `plung_meta`, 11 event types, no-value
+MPSC queue, size caps, chain head in `plunged_meta`, 11 event types, no-value
 logging rule) and the `plungctl` CLI (`rotate --check/--retire`,
 `audit --verify`, `inspect`, `doctor --restore`, `RATE_LIMITED` behavior),
 producing the evidence for clearance gates 1, 2 and the logging half of
@@ -11,7 +11,7 @@ gate 4.
 
 ## Entry criteria
 
-- **Phase 3 exit green** (meta tables incl. `plung_audit` exist, reactor +
+- **Phase 3 exit green** (meta tables incl. `plunged_audit` exist, reactor +
   worker pool, policy registry, error codes available).
 - Phase 4 may run in parallel. This phase touches `src/core`, `src/db/sqlite`
   and `src/ctl`, disjoint from `sdk/python` (see [README.md](README.md)).
@@ -34,10 +34,10 @@ gate 4.
 
 ### `src/db/sqlite/` — chain storage & caps
 
-- [ ] `plung_audit` table: `seq`, `prev_hash`, `hash`, `event_type`,
+- [ ] `plunged_audit` table: `seq`, `prev_hash`, `hash`, `event_type`,
   `ts`, `metadata` (value-free); each row's `hash =
   H(prev_hash || canonical_row)` forming the hash chain.
-- [ ] Chain head persisted in `plung_meta` (updated in the same
+- [ ] Chain head persisted in `plunged_meta` (updated in the same
   transaction as the append) so restarts continue the chain.
 - [ ] Caps: max 100 000 rows / 64 MB. Enforcement behavior is per spec
   (retire oldest with an `AUDIT_OVERFLOW` marker or refuse further appends;
@@ -47,7 +47,7 @@ gate 4.
 ### `src/ctl/` — `plungctl`
 
 - [ ] `plungctl rotate --check`: inventory of stale `key_id`s, showing which
-  `plung_audit`-adjacent data rows are still encrypted under non-active DEKs
+  `plunged_audit`-adjacent data rows are still encrypted under non-active DEKs
   (reads headers only, never decrypts values); exit code reflects
   "stale keys present".
 - [ ] `plungctl rotate --retire`: retire old DEKs from the keyring after
@@ -78,7 +78,7 @@ gate 4.
   all 11 event metadata for canary byte patterns).
 - [ ] Overflow test: drive >10 000 queued events; oldest dropped,
   `AUDIT_OVERFLOW` observed, reactor never blocks.
-- [ ] Cap test: grow `plung_audit` past 100 000 rows / 64 MB; cap behavior
+- [ ] Cap test: grow `plunged_audit` past 100 000 rows / 64 MB; cap behavior
   asserted exactly as specified.
 - [ ] `plungctl` e2e: all five subcommands exercised against a live temp
   database in CI (both OSes).
@@ -86,7 +86,7 @@ gate 4.
 ## Deliverables / artifacts
 
 - Audit subsystem: reactor-serial appends, MPSC 10k drop-oldest +
-  `AUDIT_OVERFLOW`, caps (100k rows / 64 MB), hash chain, head in `plung_meta`,
+  `AUDIT_OVERFLOW`, caps (100k rows / 64 MB), hash chain, head in `plunged_meta`,
   11 value-free event types.
 - `plungctl` with `rotate --check`, `rotate --retire`, `audit --verify`,
   `inspect`, `doctor --restore`, `RATE_LIMITED` handling.

@@ -63,7 +63,7 @@ keyring with ≥8 active DEKs. Known-answer vectors cover all of it.
   primary DEK, reads resolve any `key_id` from the header (schema-free
   rotation: decrypt-old/add-new only in v1).
 - [x] DEK material generated via CSPRNG; keyring state serializable for Phase 3
-  `plung_keyring` meta-table persistence.
+  `plunged_keyring` meta-table persistence.
 
 ### `tests/` — known-answer & negative tests
 
@@ -176,5 +176,3 @@ review.
 - **Symlinked secrets.** A symlink is always refused, so secret mounts that use
   one, such as those of Kubernetes, need the real path or a copy.
 - **Residual risk:** the directories that lead to the key file are not checked.
-- **Meta-table name.** This file and Phase 3 write `plung_keyring`; the locked
-  documents write `plunged_keyring`. The locked name applies.
