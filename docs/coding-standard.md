@@ -79,7 +79,8 @@ recorded there; use this file as the checklist when writing and reviewing code.
 - Error and log messages are **operator-safe**: never input bytes, never
   plaintext values, never SQL text
   ([wire-spec §9](../docs/v1/wire-spec.md), gate 4). Fixed strings or
-  literal formats only.
+  literal formats only. This is part of the classified principle
+  ([security.md §1.1](../docs/v1/security.md)).
 - Fail closed: ambiguity, a missing key, a tampered signature, or failed
   verification produces an explicit error, never a permissive fallback.
 

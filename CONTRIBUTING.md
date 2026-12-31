@@ -6,8 +6,10 @@ follow: the coding standard, the sign-off rule, and the PR checklist.
 ## Principles
 
 Every contribution must uphold the three project principles: **CLASSIFIED**,
-**SECURE**, and **POINTLESS**. In practice that means safe-C everywhere in
-`src/`, fail-closed behavior, and code that is clean under warnings-as-errors,
+**SECURE**, and **POINTLESS**. In practice that means no protected value and no
+key in clear in the database, a log or an error message
+([security.md §1.1](docs/v1/security.md)), fail-closed behavior, safe-C
+everywhere in `src/`, and code that is clean under warnings-as-errors,
 sanitizers, and `clang-tidy`.
 
 ## Development quickstart

@@ -6,7 +6,32 @@ This document specifies the security model of plung: its invariants, how encrypt
 
 plung protects **data at rest** against an attacker who obtains the database file or a storage snapshot. It also limits the blast radius of an application compromise by keeping keys out of application processes. It runs on a single host; the SDK↔daemon channel is loopback TCP guarded by a 256-bit token. TLS is deferred to v1.x (see [decisions.md](decisions.md) §4).
 
-The model implements the project's three principles: **CLASSIFIED**, **SECURE**, **POINTLESS**. The last means that the C core is memory-hardened (no buffer overflows, no use-after-free, no memory-info leaks, no undefined behavior), enforced by the controls in §8.
+The model implements the project's three principles: **CLASSIFIED**, **SECURE**, **POINTLESS**. The first is defined in §1.1. The last means that the C core is memory-hardened (no buffer overflows, no use-after-free, no memory-info leaks, no undefined behavior), enforced by the controls in §8.
+
+### 1.1 Disclosure Rules (principle: classified)
+
+**Classified** means that the signed policy marks columns as protected, and that protected values and keys are disclosed only where this document allows disclosure. A change that breaks one of these rules violates the principle:
+
+| Rule | Basis |
+| --- | --- |
+| The signed policy marks columns as protected and sets the kind of protection. An SDK never makes this decision. | I4, §6, [decisions.md](decisions.md) §2 |
+| Except for `NULL`, protected values are stored only as ciphertext, including values stored before the column became protected. | I1, I6, [decisions.md](decisions.md) §7 |
+| No key leaves the daemon unwrapped. The database holds only wrapped DEKs. | I3, §5 |
+| No log line, audit event or error message contains a protected value or a key. | §7.1, §9, [wire-spec.md](wire-spec.md) §9 |
+| Protected values leave the daemon in clear only in answers to an authenticated client. | [decisions.md](decisions.md) §4 |
+
+The other two principles cover different questions. SECURE is about what the daemon does when a check fails, and POINTLESS is about how the core is written.
+
+**What stays visible:**
+
+- Columns that the policy does not protect are stored in plaintext, and `NULL` is visible as `NULL`.
+- Anyone who can read the database file sees table and column names, the policy, the number of rows and the length of each value. In deterministic mode they also see which values are equal (§4.3).
+- Backups and snapshots made before a column became protected still hold its old plaintext.
+- An authenticated application receives plaintext, over loopback without TLS. plung does not control what the application does with it.
+- Anyone who has both the database and the master key file can decrypt everything.
+- `value_tag` is derived from the value and can be guessed for columns with few possible values. This is why it is off by default (§7.1).
+
+Classified describes the data, not the source code. plung is open source.
 
 ## 2. Invariants
 

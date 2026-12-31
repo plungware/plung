@@ -32,7 +32,7 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 - With the boundary at the driver interface, application code changes only its connection setup. Queries, result handling, and ORM behavior stay intact.
 - "Transparent bidirectional" means that the application never handles ciphertext. Writes are encrypted in flight and reads are decrypted in flight.
 - C gives a small, auditable binary with few dependencies that embeds easily and runs on every platform the project targets.
-- The three principles are constraints on the design. The source must be open, the crypto must be fail-closed, and the core must be memory-safe (decision 14). The concurrency design (decision 8) is also a hard architectural requirement, although it is not a named principle.
+- The three principles are constraints on the design. Classified: the signed policy marks columns as protected, protected values (except `NULL`) are stored only as ciphertext, logs and error messages contain no protected values, and no key leaves the daemon unwrapped (see [security.md](security.md) §1.1). Secure: the crypto must be fail-closed. Pointless: the core must be memory-safe (decision 14). Open source code and the concurrency design (decision 8) are also hard requirements, although they are not named principles.
 
 **Rejected alternatives.**
 - *Library linked into the app.* Crypto keys would live in every application process, and compromising any app instance would expose them.

@@ -6,7 +6,7 @@ plung is an open-source security middleware that sits between your application a
 
 plung consists of a single daemon process with an embedded SQLite store, a small per-language SDK that acts as a drop-in database driver, and a control CLI (`plungctl`). To adopt it, you swap an application's existing database driver for a plung SDK. The SDK forwards queries over a local TCP socket to the daemon, which applies your signed column-level policy, encrypts values on the way in, decrypts them on the way out, and records everything in a tamper-evident audit chain. Application code does not change beyond the connection setup.
 
-The project follows three principles: **CLASSIFIED**, **SECURE**, and **POINTLESS**. *POINTLESS* means that the main core is memory-hardened: no buffer overflows, no use-after-free, no memory-info leaks, no undefined behavior.
+The project follows three principles: **CLASSIFIED**, **SECURE**, and **POINTLESS**. *CLASSIFIED* means that the signed policy marks columns as protected, that protected values (except `NULL`) are stored only as ciphertext, that logs and error messages contain no protected values, and that no key leaves the daemon unwrapped. *POINTLESS* means that the main core is memory-hardened: no buffer overflows, no use-after-free, no memory-info leaks, no undefined behavior.
 
 **License:** Apache-2.0 for the core, MIT for the SDKs. NOTICE credits OpenSSL (Apache-2.0) and SQLite (public domain).
 
@@ -44,4 +44,5 @@ For a new reader:
 | **KEK** | Key Encryption Key; derived from the master key, wraps DEKs |
 | **PREPARE** | Wire message where the SDK declares an ordered column map for a statement |
 | **RCU** | Read-Copy-Update; lock-free snapshot swapping used for policy and keyring reads |
+| **classified (data disclosure)** | First governing principle: the signed policy marks columns as protected, and protected values and keys are disclosed only where the design allows disclosure. The name does not refer to the source code; plung is open source (see [security.md](security.md) §1.1) |
 | **pointless (memory security)** | Third governing principle: the C core is memory-hardened, with a safe-C subset, compile-time hardening, sanitizers, and fuzzing as release gates (see [decisions.md](decisions.md) §14 and [security.md](security.md) §8) |
