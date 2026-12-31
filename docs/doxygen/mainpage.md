@@ -18,6 +18,14 @@ statement that the feature behind it is finished.
 - [Container image](../container.md): how the image is built and its limits.
 - [All v1 documents](../v1/README.md) and the [roadmap](../v1/roadmap/README.md).
 
+## Proposals for later releases
+
+These describe planned work. None of it is implemented.
+
+- [v1.1.0](../v1.1.0/README.md): key rotation with re-encryption.
+- [v1.2.0](../v1.2.0/README.md): Unix domain sockets, named pipes and TLS.
+- [v1.3.0](../v1.3.0/README.md): deterministic encryption out of experimental.
+
 ## C API
 
 The public headers are listed under [Files](files.html). They are the internal

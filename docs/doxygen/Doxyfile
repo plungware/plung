@@ -10,12 +10,16 @@ OUTPUT_DIRECTORY       = build/docs
 OPTIMIZE_OUTPUT_FOR_C  = YES
 MARKDOWN_ID_STYLE      = GITHUB
 
-# Public surface only: headers, README and the v1 documents. Nothing from
+# Public surface only: headers, README, the v1 documents and the proposals for
+# later releases. Nothing from
 # src/ or third_party/.
 INPUT                  = docs/doxygen/mainpage.md \
                          README.md \
                          docs/container.md \
                          docs/v1 \
+                         docs/v1.1.0 \
+                         docs/v1.2.0 \
+                         docs/v1.3.0 \
                          include/plung
 RECURSIVE              = YES
 FILE_PATTERNS          = *.h *.md
