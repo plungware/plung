@@ -3,7 +3,7 @@
  * Envelope keyring (security.md §5, decisions #9/#10):
  *
  *   master key --HKDF(info "plung.kek")--> KEK --AES-256-GCM--> wrapped DEKs
- *              --HKDF(info "plung.policy-auth")--> policy-auth key (Phase 3)
+ *              --HKDF(info "plung.policy-auth")--> policy-auth key
  *
  * The master key itself never encrypts anything. DEKs are kept wrapped and
  * are unwrapped for one operation at a time. New values are sealed with the
@@ -14,9 +14,8 @@
  * "plung.dek" || key_id (u64 BE) || version (u32 BE), so a wrapped DEK cannot
  * be passed off under another identity.
  *
- * Changing a keyring needs exclusive access. Once published through a
- * plung_keyring_snapshot_t it must not change any more; readers may then use
- * it from any thread.
+ * Changing a keyring needs exclusive access. A published one, which is part of
+ * a plung_policy_t, does not change any more, and any thread may read it.
  */
 #ifndef PLUNG_KEYRING_H
 #define PLUNG_KEYRING_H
@@ -126,6 +125,11 @@ uint32_t plung_keyring_active_count(const plung_keyring_t *kr);
 int plung_keyring_seal(const plung_keyring_t *kr, uint8_t algo, const plung_aad_t *aad,
                        const plung_value_t *value, plung_buf_t *out);
 
+/** The same with the DEK `key_id` and its preferred algorithm. A policy names
+ * the DEK of each column (plung_policy.h). */
+int plung_keyring_seal_with(const plung_keyring_t *kr, uint64_t key_id, const plung_aad_t *aad,
+                            const plung_value_t *value, plung_buf_t *out);
+
 /**
  * Open a sealed value with the DEK its header names. `plain` receives the
  * decrypted encoding, at most blob.len bytes, and must live as long as
@@ -140,7 +144,7 @@ int plung_keyring_seal(const plung_keyring_t *kr, uint8_t algo, const plung_aad_
 int plung_keyring_open(const plung_keyring_t *kr, const plung_aad_t *aad, plung_bytes_t blob,
                        plung_buf_t *plain, plung_value_t *value, plung_ct_header_t *header_out);
 
-/* ---- persistence (Phase 3 stores this in plunged_keyring) ----
+/* ---- persistence (stored in plunged_keyring) ----
  *
  *   "PKR1" | version(1) | count(2) | primary key_id(8) | generation(4)
  *   count times: key_id(8) | version(4) | algo(1) | status(1) | nonce(12) | wrapped(48)
@@ -163,26 +167,10 @@ int plung_keyring_export(const plung_keyring_t *kr, plung_buf_t *out);
 int plung_keyring_import(plung_keyring_t *kr, const uint8_t master_key[PLUNG_KEY_LEN],
                          plung_bytes_t exported);
 
-/* ---- policy-auth subkey (Phase 3 signs policy rows with it) ---- */
+/* ---- policy-auth subkey (signs the policy, see plung_policy.h) ---- */
 
 /** Derive the policy-auth key. It is independent of the KEK. */
 int plung_policy_auth_key(const uint8_t master_key[PLUNG_KEY_LEN], plung_crypto_key_t *out);
-
-/* ---- snapshot swap (read path; reclamation of old snapshots is Phase 3) ---- */
-
-/** Holder of the currently published keyring. */
-typedef struct plung_keyring_snapshot {
-  _Atomic(const plung_keyring_t *) current; /**< published keyring; use the functions below */
-} plung_keyring_snapshot_t;
-
-/** Publish the first keyring, before any reader exists. */
-void plung_keyring_snapshot_init(plung_keyring_snapshot_t *snap, const plung_keyring_t *initial);
-/** The current keyring; lock-free (architecture.md §3.4). */
-const plung_keyring_t *plung_keyring_snapshot_read(const plung_keyring_snapshot_t *snap);
-/** Publish `next` and return the previous keyring. A reader may still be using
- * that one: destroy it only when none can hold it any longer. */
-const plung_keyring_t *plung_keyring_snapshot_swap(plung_keyring_snapshot_t *snap,
-                                                   const plung_keyring_t *next);
 
 #ifdef __cplusplus
 }

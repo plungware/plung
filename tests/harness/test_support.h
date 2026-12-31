@@ -87,4 +87,7 @@ typedef struct pt_thread pt_thread_t;
 pt_thread_t *pt_thread_start(void (*body)(void *arg), void *arg);
 void pt_thread_join(pt_thread_t *thread);
 
+/* End the program after a failure that leaves nothing to test with. */
+void pt_give_up(void);
+
 #endif /* PLUNG_TEST_SUPPORT_H */

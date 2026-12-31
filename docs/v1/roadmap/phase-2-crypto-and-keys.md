@@ -37,7 +37,7 @@ keyring with ≥8 active DEKs. Known-answer vectors cover all of it.
 - [x] `openssl_backend`: **OpenSSL EVP only**, with AES-256-GCM (default) and
   ChaCha20-Poly1305; unique random 96-bit nonce per seal from the CSPRNG,
   stored in the header; 128-bit tag; zero-copy where safe.
-- [ ] `det_siv_backend`: deterministic mode, AES-256-SIV per RFC 5297
+- [x] `det_siv_backend`: deterministic mode, AES-256-SIV per RFC 5297
   (experimental, [decision 15](../decisions.md)). 64-byte key derived from the
   DEK with HKDF-SHA256 (info `plung.det.siv`); `table.column` is the only
   associated-data component; the synthetic IV goes into the tag field and the
@@ -49,7 +49,7 @@ keyring with ≥8 active DEKs. Known-answer vectors cover all of it.
 
 ### `src/keyring/` — master key & keyring
 
-- [ ] Master key source interface (pluggable struct: `load`, `zero`,
+- [x] Master key source interface (pluggable struct: `load`, `zero`,
   capability flags) with the file implementation for v1 (pkcs11/kms later):
   strict base64 decode of **exactly 32 bytes** (reject whitespace, wrong
   length, non-canonical padding), file perms `0600` on POSIX / tight DACL
@@ -139,10 +139,9 @@ Where this file and the locked documents differ or leave room, Phase 2 was
 built as follows. Items marked **residual risk** are for the Phase 6 security
 review.
 
-- **Two tasks stay open for their logging.** The library reports whether the key
-  could be locked in memory and whether deterministic mode is on, but nothing
-  logs it yet. The daemon has to do that when it starts using the master key in
-  Phase 3.
+- **Logging came with Phase 3.** The library only reports whether the key could be
+  locked in memory and whether deterministic mode is on. The daemon logs both
+  since it uses the master key.
 - **DET flag off refuses reading as well as writing.** Exit criterion 3 says "any
   attempt to use". Values sealed while the flag was on become readable again
   only when it is turned on.

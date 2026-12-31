@@ -19,6 +19,7 @@
 
 #include <plung/plung_auth.h>
 #include <plung/plung_err.h>
+#include <plung/plung_event.h>
 #include <plung/plung_wire.h>
 
 #include <stddef.h>
@@ -54,6 +55,8 @@ typedef enum plung_conn_state {
  */
 typedef int (*plung_ready_handler_fn)(void *user, plung_conn_t *conn,
                                       const plung_frame_view_t *frame);
+/** Called before the connection is freed, for one that has a context. */
+typedef void (*plung_conn_closed_fn)(void *user, plung_conn_t *conn);
 
 /** Settings and state shared by all connections of one listener. Everything
  * is borrowed and must outlive the connections. */
@@ -63,7 +66,10 @@ typedef struct plung_conn_shared {
   uint16_t proto_min;                   /**< lowest advertised version; its major must be 1 */
   uint16_t proto_max;                   /**< highest advertised version; its major must be 1 */
   plung_ready_handler_fn ready_handler; /**< NULL = every statement fails with INTERNAL */
-  void *ready_user;                     /**< passed to ready_handler unchanged */
+  plung_conn_closed_fn closed_handler;  /**< may be NULL */
+  void *ready_user;                     /**< passed to both handlers unchanged */
+  plung_event_fn event;                 /**< told about authentication; may be NULL */
+  void *event_user;                     /**< passed to event unchanged */
 } plung_conn_shared_t;
 
 /** Returns NULL on allocation failure or an invalid shared block (fail
@@ -81,8 +87,8 @@ int plung_conn_feed(plung_conn_t *conn, const uint8_t *data, size_t len);
 /** Handle every complete buffered frame that has room for its reply. Returns
  * the number of frames after which the connection was still open. */
 size_t plung_conn_process(plung_conn_t *conn, uint64_t now_ms);
-/** Back-pressure: 0 while the output buffer is too full to take more input,
- * and always 0 once CLOSING. */
+/** Back-pressure: 0 while the output buffer is too full to take more input or
+ * a statement is being worked on, and always 0 once CLOSING. */
 int plung_conn_wants_input(const plung_conn_t *conn);
 /** Oldest contiguous output bytes (0 = nothing pending); see plung_ring_peek. */
 size_t plung_conn_output(const plung_conn_t *conn, const uint8_t **span);
@@ -113,6 +119,20 @@ int plung_conn_send_frame(plung_conn_t *conn, uint8_t type, const uint8_t *paylo
  */
 int plung_error_send(plung_conn_t *conn, plung_err_code_t code, uint32_t stmt_id,
                      const char *msg_fmt, ...) PLUNG_PRINTF_LIKE(4, 5);
+
+/** Whether a frame of any size could be queued now; 0 once CLOSING. */
+int plung_conn_has_room(const plung_conn_t *conn);
+/** While busy, the connection handles no further frames, so that answers stay
+ * in the order of the requests. */
+void plung_conn_set_busy(plung_conn_t *conn, int busy);
+/** Whether plung_conn_set_busy() is in effect. */
+int plung_conn_is_busy(const plung_conn_t *conn);
+/** Close the connection once its queued output is sent. */
+void plung_conn_close(plung_conn_t *conn);
+/** Attach data of the ready handler to the connection; NULL detaches it. */
+void plung_conn_set_context(plung_conn_t *conn, void *context);
+/** What plung_conn_set_context() stored, initially NULL. */
+void *plung_conn_context(const plung_conn_t *conn);
 
 /** Identifier given to plung_conn_create(). */
 uint32_t plung_conn_id(const plung_conn_t *conn);

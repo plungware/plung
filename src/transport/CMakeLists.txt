@@ -10,6 +10,10 @@ add_library(plung_transport STATIC
   plung_wire.c
 )
 plung_set_target_flags(plung_transport)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # poll.h only declares POLLRDHUP then.
+  set_source_files_properties(plung_io.c PROPERTIES COMPILE_DEFINITIONS _GNU_SOURCE)
+endif()
 target_include_directories(plung_transport PUBLIC "${PROJECT_SOURCE_DIR}/include")
 # plung_keyring supplies the strict secret-file loader, plung_crypto the value
 # decoder and explicit zeroization.

@@ -1,0 +1,1 @@
+INSERT INTO users(ssn) VALUES ('123')

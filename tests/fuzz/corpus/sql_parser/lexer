@@ -1,0 +1,2 @@
+SELECT /* c */ "a""b", [a], `a`, x'00ff', 0x1F, 1e5, .5, 'it''s' -- c
+FROM plain

@@ -4,6 +4,7 @@
 #include <plung/plung_auth.h>
 #include <plung/plung_conn.h>
 #include <plung/plung_err.h>
+#include <plung/plung_event.h>
 #include <plung/plung_wire.h>
 
 #include "plung_test.h"
@@ -31,6 +32,21 @@ static int echo(void *user, plung_conn_t *conn, const plung_frame_view_t *frame)
 
 static int echo_calls;
 
+/* Number of each reported event. */
+static int events[PLUNG_EVENT_RATE_LIMITED + 1];
+
+static void on_event(void *user, const plung_event_t *event) {
+  ((int *)user)[event->kind]++;
+  PT_CHECK_EQ_INT(CONN_ID, event->conn_id);
+  PT_CHECK_EQ_INT(PLUNG_ERR_STMT_NONE, event->stmt_id);
+}
+
+static void check_events(int ok, int failed, int limited) {
+  PT_CHECK_EQ_INT(ok, events[PLUNG_EVENT_AUTH_OK]);
+  PT_CHECK_EQ_INT(failed, events[PLUNG_EVENT_AUTH_FAIL]);
+  PT_CHECK_EQ_INT(limited, events[PLUNG_EVENT_RATE_LIMITED]);
+}
+
 static plung_conn_t *start(void) {
   const plung_rate_limits_t limits = {.max_failures = 3, .backoff_ms = 100};
   size_t i;
@@ -46,6 +62,9 @@ static plung_conn_t *start(void) {
   shared.proto_max = PLUNG_VER(1, 5);
   shared.ready_handler = echo;
   shared.ready_user = &echo_calls;
+  shared.event = on_event;
+  shared.event_user = events;
+  memset(events, 0, sizeof(events));
   echo_calls = 0;
   out_len = 0U;
   return plung_conn_create(&shared, CONN_ID);
@@ -333,8 +352,10 @@ static void test_rate_limit(void) {
     check_error(PLUNG_ERR_RATE_LIMITED, PLUNG_ERR_FLAG_RETRYABLE, PLUNG_ERR_STMT_NONE);
     PT_CHECK_EQ_INT(PLUNG_CONN_WAIT_AUTH, plung_conn_state(conn));
   }
+  check_events(0, 3, 1);               /* refusals are not reported one by one */
   feed_at(conn, 1100U, wire, written); /* the backoff is over: same connection */
   PT_CHECK_EQ_INT(PLUNG_CONN_READY, plung_conn_state(conn));
+  check_events(1, 3, 1);
   plung_conn_destroy(conn);
 }
 
@@ -366,6 +387,7 @@ static void test_wrong_size_counts_as_failure(void) {
     plung_conn_destroy(conn);
   }
   PT_CHECK_EQ_INT(PLUNG_CONN_WAIT_AUTH, attempt(0U, auth.token)); /* blocked */
+  check_events(0, 3, 1);
 }
 
 /* A whole session in one byte string, cut at every position, always produces

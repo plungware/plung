@@ -1,0 +1,1 @@
+SELECT p.a FROM plain p JOIN (SELECT id AS a FROM users) USING (a)

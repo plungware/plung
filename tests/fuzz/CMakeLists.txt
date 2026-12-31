@@ -24,6 +24,9 @@ function(plung_add_fuzz_target name)
   endif()
   # Both variants take corpus files as arguments.
   add_test(NAME "fuzz.${name}.replay" COMMAND ${name} ${_corpus})
+  set_tests_properties("fuzz.${name}.replay" PROPERTIES TIMEOUT 600)
 endfunction()
 
 plung_add_fuzz_target(fuzz_frame_parser CORPUS frame_parser LIBS plung_transport)
+plung_add_fuzz_target(fuzz_sql_parser CORPUS sql_parser LIBS plung_test_db)
+plung_add_fuzz_target(fuzz_policy_loader CORPUS policy_loader LIBS plung_test_db)

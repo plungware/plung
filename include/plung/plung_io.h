@@ -7,11 +7,11 @@
  *  - WSAPoll uses different event bit values (POLLRDNORM/POLLWRNORM); the
  *    shim maps them to the abstract PLUNG_POLLIN/PLUNG_POLLOUT bits.
  *  - Hang-up reporting differs: Windows raises POLLHUP as soon as the peer
- *    half-closes, Linux only once both directions are down. Any error or
- *    hang-up condition is reported as PLUNG_POLLERR *and* PLUNG_POLLIN, and
- *    the caller learns the real condition from plung_socket_read(), where
- *    both platforms agree. Like poll() itself, PLUNG_POLLERR is reported
- *    even when it was not requested.
+ *    half-closes, Linux has POLLRDHUP for that and POLLHUP for both
+ *    directions. Any error or hang-up condition, including the half-close, is
+ *    reported as PLUNG_POLLERR *and* PLUNG_POLLIN, and the caller learns the
+ *    real condition from plung_socket_read(), where both platforms agree. Like poll() itself,
+ * PLUNG_POLLERR is reported even when it was not requested.
  *  - EOF is PLUNG_IO_EOF on both platforms. A connection reset is mapped to
  *    PLUNG_IO_EOF as well: the protocol cannot tell an orderly close from a
  *    reset, and in both cases the peer is gone.
@@ -126,6 +126,22 @@ void plung_socket_close(plung_sock_t sock);
  * interruption, -1 on error.
  */
 int plung_poll(plung_pollfd_t *fds, size_t nfds, int timeout_ms);
+
+/** Lets another thread end a plung_poll(): a connected pair of sockets, one to
+ * watch and one to signal through. */
+typedef struct plung_wakeup {
+  plung_sock_t watched; /**< becomes readable after plung_wakeup_signal() */
+  plung_sock_t sender;  /**< written by plung_wakeup_signal() */
+} plung_wakeup_t;
+
+/** Create the pair. Returns 0 or -1; plung_wakeup_close() is safe either way. */
+int plung_wakeup_open(plung_wakeup_t *wakeup);
+/** Close both ends. No thread may signal any more. */
+void plung_wakeup_close(plung_wakeup_t *wakeup);
+/** Make the watched end readable. Never blocks; callable from any thread. */
+void plung_wakeup_signal(const plung_wakeup_t *wakeup);
+/** Take all signals that have arrived so far. */
+void plung_wakeup_clear(const plung_wakeup_t *wakeup);
 
 /** Monotonic milliseconds (CLOCK_MONOTONIC / GetTickCount64). */
 uint64_t plung_now_ms(void);

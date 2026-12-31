@@ -3,6 +3,7 @@
 #include <plung/plung_auth.h>
 #include <plung/plung_conn.h>
 #include <plung/plung_err.h>
+#include <plung/plung_event.h>
 #include <plung/plung_ring.h>
 #include <plung/plung_wire.h>
 
@@ -24,6 +25,8 @@ struct plung_conn {
   uint32_t id;
   plung_conn_state_t state;
   uint16_t version;
+  uint8_t busy;
+  void *context;
   plung_frame_reader_t reader;
   plung_ring_t out;
 };
@@ -105,6 +108,32 @@ static void reject_conn(plung_conn_t *conn, plung_err_code_t code, const char *m
 }
 
 /* ------------------------------------------------------------------ */
+/* Events                                                              */
+/* ------------------------------------------------------------------ */
+
+static void report(const plung_conn_t *conn, plung_event_kind_t kind) {
+  plung_event_t event;
+
+  if (conn->shared->event != NULL) {
+    memset(&event, 0, sizeof(event));
+    event.kind = kind;
+    event.conn_id = conn->id;
+    event.stmt_id = PLUNG_ERR_STMT_NONE;
+    conn->shared->event(conn->shared->event_user, &event);
+  }
+}
+
+/* Count a failed attempt. RATE_LIMITED is reported when the block begins and
+ * not for each refusal, so nobody can fill a log without the token. */
+static void count_failure(const plung_conn_t *conn, uint64_t now_ms) {
+  plung_rate_limiter_fail(conn->shared->limiter, now_ms);
+  report(conn, PLUNG_EVENT_AUTH_FAIL);
+  if (!plung_rate_limiter_check(conn->shared->limiter, now_ms)) {
+    report(conn, PLUNG_EVENT_RATE_LIMITED);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Input: header checks                                                */
 /* ------------------------------------------------------------------ */
 
@@ -140,7 +169,7 @@ static int check_handshake_head(plung_conn_t *conn, const plung_frame_head_t *he
     }
     if (head->frame_len != PLUNG_TOKEN_BYTES + 2U) {
       /* A wrong-size token is a failed attempt like any other. */
-      plung_rate_limiter_fail(conn->shared->limiter, now_ms);
+      count_failure(conn, now_ms);
       reject_conn(conn, PLUNG_ERR_AUTH_FAILED, "authentication failed");
       return -1;
     }
@@ -188,7 +217,7 @@ static void on_auth(plung_conn_t *conn, const plung_frame_view_t *frame, uint64_
     return;
   }
   if (!plung_auth_verify(shared->auth, frame->payload, frame->payload_len)) {
-    plung_rate_limiter_fail(shared->limiter, now_ms);
+    count_failure(conn, now_ms);
     reject_conn(conn, PLUNG_ERR_AUTH_FAILED, "authentication failed");
     return;
   }
@@ -200,10 +229,10 @@ static void on_auth(plung_conn_t *conn, const plung_frame_view_t *frame, uint64_
     return;
   }
   conn->state = PLUNG_CONN_READY;
+  report(conn, PLUNG_EVENT_AUTH_OK);
 }
 
-/* Built-in handler: there is no statement engine yet, so every statement
- * fails explicitly. CLOSE of an unknown handle is a no-op. */
+/* Without a handler, every statement fails explicitly. CLOSE of an unknown handle is a no-op. */
 static int refuse_statement(plung_conn_t *conn, const plung_frame_view_t *frame) {
   uint32_t stmt_id = PLUNG_ERR_STMT_NONE;
 
@@ -315,6 +344,9 @@ void plung_conn_destroy(plung_conn_t *conn) {
   if (conn == NULL) {
     return;
   }
+  if (conn->context != NULL && conn->shared->closed_handler != NULL) {
+    conn->shared->closed_handler(conn->shared->ready_user, conn);
+  }
   plung_frame_reader_free(&conn->reader);
   plung_ring_free(&conn->out);
   plung_free(conn);
@@ -327,12 +359,24 @@ int plung_conn_feed(plung_conn_t *conn, const uint8_t *data, size_t len) {
   return plung_frame_reader_feed(&conn->reader, data, len);
 }
 
-int plung_conn_wants_input(const plung_conn_t *conn) {
-  return (conn != NULL && conn->state != PLUNG_CONN_CLOSING &&
-          plung_ring_free_space(&conn->out) >= (size_t)PLUNG_FRAME_MAX_WIRE)
-             ? 1
-             : 0;
+int plung_conn_has_room(const plung_conn_t *conn) {
+  return conn != NULL && conn->state != PLUNG_CONN_CLOSING &&
+         plung_ring_free_space(&conn->out) >= (size_t)PLUNG_FRAME_MAX_WIRE;
 }
+
+int plung_conn_wants_input(const plung_conn_t *conn) {
+  return plung_conn_has_room(conn) && !conn->busy;
+}
+
+void plung_conn_set_busy(plung_conn_t *conn, int busy) { conn->busy = (busy != 0) ? 1U : 0U; }
+
+int plung_conn_is_busy(const plung_conn_t *conn) { return conn->busy != 0U; }
+
+void plung_conn_close(plung_conn_t *conn) { conn->state = PLUNG_CONN_CLOSING; }
+
+void plung_conn_set_context(plung_conn_t *conn, void *context) { conn->context = context; }
+
+void *plung_conn_context(const plung_conn_t *conn) { return conn->context; }
 
 size_t plung_conn_output(const plung_conn_t *conn, const uint8_t **span) {
   return (conn != NULL) ? plung_ring_peek(&conn->out, span) : 0U;

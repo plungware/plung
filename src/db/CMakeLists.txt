@@ -1,9 +1,17 @@
-# src/db — SQLite embed, WAL, single-writer queue, schema migration
-# (Phase 3; docs/v1/decisions.md #5). The vendored amalgamation target
-# lives in sqlite/.
+# src/db — SQLite embed, WAL, plung's own tables, upgrades
+# (docs/v1/decisions.md #5). The vendored amalgamation target lives in
+# sqlite/. The writer thread and its queue are part of src/core/engine.c.
 add_subdirectory(sqlite)
 
-plung_add_stub_library(plung_db)
-if(TARGET plung_sqlite)
-  target_link_libraries(plung_db PUBLIC plung_sqlite)
+add_library(plung_db STATIC
+  db.c
+  schema.c
+)
+if(WIN32)
+  target_sources(plung_db PRIVATE db_file_win.c)
+else()
+  target_sources(plung_db PRIVATE db_file_posix.c)
 endif()
+plung_set_target_flags(plung_db)
+target_include_directories(plung_db PUBLIC "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(plung_db PUBLIC plung_core plung_sqlite)

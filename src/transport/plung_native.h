@@ -31,6 +31,7 @@ typedef WSAPOLLFD native_pollfd_t;
 
 #define NATIVE_POLL_IN (POLLRDNORM | POLLRDBAND) /* what POLLIN means on Windows */
 #define NATIVE_POLL_OUT POLLWRNORM
+#define NATIVE_POLL_HALF 0 /* POLLHUP covers it, and it cannot be requested */
 
 static inline int native_clamp(size_t len) { return (len > (size_t)INT_MAX) ? INT_MAX : (int)len; }
 
@@ -110,6 +111,50 @@ static inline int native_stream_failure(int *result) {
   }
 }
 
+/* Two connected sockets. WinSock has no socketpair(), so they meet on an
+ * ephemeral loopback port. Another local process could connect to it first;
+ * only the connection from our own end is taken. */
+static inline int native_is_from(plung_sock_t accepted, plung_sock_t client) {
+  struct sockaddr_in peer;
+  struct sockaddr_in own;
+  int peer_len = (int)sizeof(peer);
+  int own_len = (int)sizeof(own);
+
+  return getpeername(accepted, (struct sockaddr *)&peer, &peer_len) == 0 &&
+         getsockname(client, (struct sockaddr *)&own, &own_len) == 0 &&
+         peer.sin_addr.s_addr == own.sin_addr.s_addr && peer.sin_port == own.sin_port;
+}
+
+static inline int native_socket_pair(plung_sock_t pair[2]) {
+  struct sockaddr_in addr = {0};
+  int len = (int)sizeof(addr);
+  plung_sock_t listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  int tries = 0;
+
+  pair[0] = INVALID_SOCKET;
+  pair[1] = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (listener != INVALID_SOCKET && pair[1] != INVALID_SOCKET &&
+      native_prepare_listener(listener) == 0 &&
+      bind(listener, (const struct sockaddr *)&addr, len) == 0 && listen(listener, 8) == 0 &&
+      getsockname(listener, (struct sockaddr *)&addr, &len) == 0 &&
+      connect(pair[1], (const struct sockaddr *)&addr, len) == 0) {
+    /* Our connection is in the queue already, so this does not wait. */
+    for (tries = 0; tries < 8 && pair[0] == INVALID_SOCKET; tries++) {
+      pair[0] = accept(listener, NULL, NULL);
+      if (pair[0] != INVALID_SOCKET && !native_is_from(pair[0], pair[1])) {
+        native_close(pair[0]);
+        pair[0] = INVALID_SOCKET;
+      }
+    }
+  }
+  if (listener != INVALID_SOCKET) {
+    native_close(listener);
+  }
+  return (pair[0] != INVALID_SOCKET) ? 0 : -1;
+}
+
 #else /* POSIX */
 
 #include <errno.h>
@@ -128,6 +173,11 @@ typedef struct pollfd native_pollfd_t;
 
 #define NATIVE_POLL_IN POLLIN
 #define NATIVE_POLL_OUT POLLOUT
+#ifdef POLLRDHUP
+#define NATIVE_POLL_HALF POLLRDHUP /* the peer finished sending; must be requested */
+#else
+#define NATIVE_POLL_HALF 0
+#endif
 
 static inline native_ssize_t native_recv(plung_sock_t sock, void *buf, size_t len) {
   return recv(sock, buf, len, 0);
@@ -178,6 +228,10 @@ static inline void native_shutdown_write(plung_sock_t sock) { (void)shutdown(soc
 
 static inline void native_close(plung_sock_t sock) { (void)close(sock); }
 
+static inline int native_socket_pair(plung_sock_t pair[2]) {
+  return socketpair(AF_UNIX, SOCK_STREAM, 0, pair);
+}
+
 /* Returns 0 on success (including interruption by a signal), -1 on error. */
 static inline int native_poll(native_pollfd_t *fds, size_t nfds, int timeout_ms) {
   return (poll(fds, (nfds_t)nfds, timeout_ms) < 0 && errno != EINTR) ? -1 : 0;
@@ -226,6 +280,6 @@ static inline int native_stream_failure(int *result) {
 
 #endif /* _WIN32 */
 
-#define NATIVE_POLL_ERR (POLLERR | POLLHUP | POLLNVAL)
+#define NATIVE_POLL_ERR (POLLERR | POLLHUP | POLLNVAL | NATIVE_POLL_HALF)
 
 #endif /* PLUNG_NATIVE_H */

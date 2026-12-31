@@ -1,5 +1,5 @@
-# src/keyring - master-key source, HKDF keyring, DEK cache, RCU snapshot
-# swap (Phase 2). Rotation inventory (--check/--retire) arrives Phase 5.
+# src/keyring - master-key source and the keyring derived from it. Rotation
+# inventory (--check/--retire) arrives in Phase 5.
 add_library(plung_keyring STATIC
   key_source_file.c
   keyring.c

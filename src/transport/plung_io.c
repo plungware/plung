@@ -255,7 +255,7 @@ int plung_poll(plung_pollfd_t *fds, size_t nfds, int timeout_ms) {
     return -1;
   }
   for (i = 0U; i < nfds; i++) {
-    int events = 0;
+    int events = NATIVE_POLL_HALF;
     if ((fds[i].events & PLUNG_POLLIN) != 0U) {
       events |= NATIVE_POLL_IN;
     }
@@ -287,6 +287,48 @@ int plung_poll(plung_pollfd_t *fds, size_t nfds, int timeout_ms) {
     }
   }
   return ready;
+}
+
+int plung_wakeup_open(plung_wakeup_t *wakeup) {
+  plung_sock_t pair[2] = {PLUNG_INVALID_SOCK, PLUNG_INVALID_SOCK};
+  int rc = native_socket_pair(pair);
+  int i;
+
+  for (i = 0; rc == 0 && i < 2; i++) {
+    if (native_set_nonblocking(pair[i]) != 0 || native_prepare_stream(pair[i]) != 0) {
+      rc = -1;
+    }
+  }
+  wakeup->watched = pair[0];
+  wakeup->sender = pair[1];
+  if (rc != 0) {
+    plung_wakeup_close(wakeup);
+  }
+  return rc;
+}
+
+void plung_wakeup_close(plung_wakeup_t *wakeup) {
+  plung_socket_close(wakeup->watched);
+  plung_socket_close(wakeup->sender);
+  wakeup->watched = PLUNG_INVALID_SOCK;
+  wakeup->sender = PLUNG_INVALID_SOCK;
+}
+
+void plung_wakeup_signal(const plung_wakeup_t *wakeup) {
+  static const uint8_t byte = 1U;
+  size_t sent = 0U;
+
+  /* If the buffer is full, enough signals are waiting already. */
+  (void)plung_socket_write(wakeup->sender, &byte, 1U, &sent);
+}
+
+void plung_wakeup_clear(const plung_wakeup_t *wakeup) {
+  uint8_t bytes[256];
+  size_t got = sizeof(bytes);
+
+  while (got == sizeof(bytes) &&
+         plung_socket_read(wakeup->watched, bytes, sizeof(bytes), &got) == PLUNG_IO_OK) {
+  }
 }
 
 uint64_t plung_now_ms(void) { return native_monotonic_ms(); }

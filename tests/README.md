@@ -14,13 +14,18 @@ ctest --test-dir build/debug --output-on-failure
 | `harness/plung_test.h` | Thin test-framework wrapper. Test bodies include **only** this, so the framework behind it can be swapped (roadmap Phase 0 decision; see `unit/third_party/README.md`) |
 | `unit/` | C unit tests, one executable per file, registered as `unit.<name>` |
 | `unit/crypto/` | Facade, header, serialization, known-answer and tamper tests. `kat_vectors.inc` is extracted from the published files by `extract_vectors.py`. `make_golden_vectors.py` computes the vectors for plung's own formats, with an AES-GCM and AES-SIV of its own; `python.golden_vectors` checks that the committed files match it |
-| `unit/keyring/` | Key file, keyring and snapshot tests. The tests that need real crypto are built only with OpenSSL |
+| `unit/keyring/` | Key file and keyring tests. The tests that need real crypto are built only with OpenSSL |
+| `unit/db/` | Settings of the database connections, new database files |
+| `unit/policy/` | Signed policy, its snapshots, and setting up, backing up and upgrading a database |
+| `unit/transform/` | SQL parser, check and execution of statements, and policy changes on a real database |
 | `harness/test_support.h` | Shared helpers: secret files with chosen permissions, a loopback client, threads, handle counting, a scan of the stack for leftover secrets |
-| `integration/` | Tests over real loopback sockets, registered as `integration.<name>`: the I/O shim, the reactor (single thread, injected clock) and the echo server (reactor on its own thread). `layout_check.cmake` guards the directory tree, `static_openssl_check.cmake` the static OpenSSL linkage, `openssl_boundary_check.cmake` that OpenSSL is included in `src/crypto/backends/` only |
+| `harness/toy_crypto.h`, `harness/test_db.h`, `harness/test_server.h` | A crypto backend for builds without OpenSSL, which protects nothing; databases and message payloads; the complete daemon inside a test, with a record of the security events it reports |
+| `harness/policy_tool.c` | `plung_test_policy`: sets the rule of a column from outside a test. The shipped programs have no command for it before Phase 5 |
+| `integration/` | Tests over real loopback sockets, registered as `integration.<name>`: the I/O shim, the reactor (single thread, injected clock) the echo server (reactor on its own thread), and the complete daemon with its workers, writer and database. `layout_check.cmake` guards the directory tree, `static_openssl_check.cmake` the static OpenSSL linkage, `openssl_boundary_check.cmake` that OpenSSL is included in `src/crypto/backends/` only |
 | `conformance/` | Golden wire vectors shared with every SDK (Phase 4) |
-| `fuzz/` | libFuzzer harnesses with dictionary and committed corpus: the frame parser and connection state machine now, SQL parser and policy loader in Phase 3+. Each harness lands with its parser, not later. Builds without libFuzzer replay the corpus as `fuzz.<name>.replay` |
+| `fuzz/` | libFuzzer harnesses with dictionary and committed corpus: the frame parser with the connection state machine, the SQL parser with the check of statements, and the policy loader. Each harness lands with its parser, not later. Builds without libFuzzer replay the corpus as `fuzz.<name>.replay` |
 | `perf/` | Benchmarks (post-v1) |
-| `python/` | pytest tests; `python.smoke` proves pytest runs through ctest, `python.daemon` starts the real `plung` and `plungctl` and talks to them with an independent client. The Phase 4 SDK grows here |
+| `python/` | pytest tests; `python.smoke` proves pytest runs through ctest, `python.daemon` starts the real `plung` and `plungctl` and talks to them with an independent client. `plung_daemon.py` is the way to start a daemon with a database, a policy and secrets, for any Python test. The Phase 4 SDK grows here |
 
 ## Conventions
 

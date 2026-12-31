@@ -159,7 +159,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [frame_parser]
+        target: [frame_parser, sql_parser, policy_loader]
     runs-on: ubuntu-latest
     env:
       TARGET: ${{ matrix.target }}
@@ -226,6 +226,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+      - name: Install pytest
+        # For python.daemon, the only test that starts the shipped daemon.
+        run: python -m pip install pytest
       - uses: ./.github/actions/setup-vcpkg
         with:
           triplet: ${{ matrix.triplet }}
@@ -307,26 +313,36 @@ jobs:
   # concurrency-*, performance-*) — part of release gate 6.
   # ---------------------------------------------------------------------------
   clang-tidy:
-    name: clang-tidy
+    name: clang-tidy (${{ matrix.preset }})
     if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Some code is only compiled with OpenSSL and some only without.
+        preset: [ debug, openssl-debug ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install clang-tidy
-        # libssl-dev only lets clang-tidy parse the OpenSSL backend; nothing
-        # is linked here and the build refuses a system OpenSSL.
+        # libssl-dev only lets clang-tidy parse the OpenSSL backend in the
+        # debug configuration; nothing is linked here and the build refuses a
+        # system OpenSSL.
         run: sudo apt-get update && sudo apt-get install -y clang-tidy libssl-dev
+      - uses: ./.github/actions/setup-vcpkg
+        if: matrix.preset == 'openssl-debug'
+        with:
+          triplet: x64-linux
       - name: Configure (generates compile_commands.json)
-        run: cmake --preset debug
+        run: cmake --preset ${{ matrix.preset }}
       - name: Run clang-tidy
         shell: bash
         run: |
           set -euo pipefail
           mapfile -t files < <(find src tests -name '*.c' | sort)
           echo "clang-tidy over ${#files[@]} files"
-          clang-tidy -p build/debug --warnings-as-errors='*' "${files[@]}"
+          clang-tidy -p build/${{ matrix.preset }} --warnings-as-errors='*' "${files[@]}"
 
   # ---------------------------------------------------------------------------
   # Valgrind memcheck: nightly, and for every release tag; without a crypto

@@ -14,6 +14,7 @@
 #include "test_hex.h"
 #include "test_support.h"
 
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -672,11 +673,11 @@ static void test_import_refuses_nonsense(void) {
 #define ROUNDS 300U
 
 typedef struct worker {
-  plung_keyring_snapshot_t *snapshot;
+  const _Atomic(plung_keyring_t *) *current;
   unsigned int failures;
 } worker_t;
 
-/* Seals under whatever is current and opens it under a later snapshot. */
+/* Seals with whatever ring is current and opens with a later one. */
 static void seal_and_open(void *arg) {
   worker_t *self = (worker_t *)arg;
   unsigned int i;
@@ -689,10 +690,9 @@ static void seal_and_open(void *arg) {
     plung_value_t value = text_value("Ada");
     plung_value_t back;
 
-    if (plung_keyring_seal(plung_keyring_snapshot_read(self->snapshot), 0U, &name_aad, &value,
-                           &out) != PLUNG_OK ||
-        plung_keyring_open(plung_keyring_snapshot_read(self->snapshot), &name_aad,
-                           plung_bytes(blob, out.len), &plain, &back, NULL) != PLUNG_OK ||
+    if (plung_keyring_seal(atomic_load(self->current), 0U, &name_aad, &value, &out) != PLUNG_OK ||
+        plung_keyring_open(atomic_load(self->current), &name_aad, plung_bytes(blob, out.len),
+                           &plain, &back, NULL) != PLUNG_OK ||
         back.as.blob.len != 3U || memcmp(back.as.blob.ptr, "Ada", 3U) != 0) {
       self->failures++;
     }
@@ -704,7 +704,7 @@ static void seal_and_open(void *arg) {
 static void test_use_from_threads(void) {
   static plung_keyring_t rings[2];
   static worker_t workers[WORKERS];
-  plung_keyring_snapshot_t snapshot;
+  _Atomic(plung_keyring_t *) current;
   pt_thread_t *threads[WORKERS];
   size_t i;
 
@@ -715,15 +715,15 @@ static void test_use_from_threads(void) {
                                 &rings[0], &(plung_dek_spec_t){2U, 1U, PLUNG_ALGO_AES_256_SIV}));
   rings[1] = rings[0];
   PT_CHECK_EQ_INT(PLUNG_OK, plung_keyring_set_primary(&rings[1], 2U));
-  plung_keyring_snapshot_init(&snapshot, &rings[0]);
+  atomic_init(&current, &rings[0]);
   for (i = 0U; i < WORKERS; i++) {
-    workers[i].snapshot = &snapshot;
+    workers[i].current = &current;
     workers[i].failures = 0U;
     threads[i] = pt_thread_start(seal_and_open, &workers[i]);
     PT_CHECK(threads[i] != NULL);
   }
   for (i = 0U; i < 1000U; i++) {
-    (void)plung_keyring_snapshot_swap(&snapshot, &rings[(i + 1U) % 2U]);
+    atomic_store(&current, &rings[(i + 1U) % 2U]);
   }
   for (i = 0U; i < WORKERS; i++) {
     pt_thread_join(threads[i]);

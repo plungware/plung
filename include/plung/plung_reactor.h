@@ -2,8 +2,9 @@
  * @file
  * Single-thread poll reactor — accept, read, dispatch and flush on one
  * thread (decisions.md #8, architecture.md §3.1). It never blocks on
- * anything but poll() and does no CPU-bound work: Phase 1 answers frames
- * inline, Phase 3 hands statements to bounded workers.
+ * anything but poll() and does no CPU-bound work: statements go through the
+ * ready handler to other threads (plung_engine.h), which mark the connection
+ * busy, and come back through the pull handler.
  *
  * Bounds: a fixed connection table (further clients wait in the listen
  * backlog), fixed per-connection buffers (plung_conn.h), and a per-iteration
@@ -13,6 +14,7 @@
 #define PLUNG_REACTOR_H
 
 #include <plung/plung_conn.h>
+#include <plung/plung_event.h>
 #include <plung/plung_io.h>
 
 #include <stddef.h>
@@ -27,10 +29,17 @@ typedef struct plung_reactor plung_reactor_t;
 
 /** Connection table size when none is configured. */
 #define PLUNG_REACTOR_DEFAULT_CONNECTIONS 64
-/** Largest connection table; one poll slot belongs to the listener. */
-#define PLUNG_REACTOR_MAX_CONNECTIONS ((int)PLUNG_POLL_MAX_FDS - 1)
+/** Largest connection table; two poll slots belong to the listener and
+ * the wake-up. */
+#define PLUNG_REACTOR_MAX_CONNECTIONS ((int)PLUNG_POLL_MAX_FDS - 2)
 /** Idle timeout in milliseconds when none is configured. */
 #define PLUNG_REACTOR_DEFAULT_IDLE_MS 30000
+
+/** Moves finished output of a busy connection into it, as far as
+ * plung_conn_has_room() allows, and ends the busy state after the last frame.
+ * Returns the number of frames moved, or -1 to close the connection after what
+ * is queued. */
+typedef int (*plung_ready_pull_fn)(void *user, plung_conn_t *conn);
 
 /** Settings for plung_reactor_create(). */
 typedef struct plung_reactor_opts {
@@ -43,14 +52,21 @@ typedef struct plung_reactor_opts {
    * 0 = default; negative is rejected, the timeout cannot be disabled.
    * READY connections are closed after this long without a complete frame
    * received or output accepted by the peer, so dribbling single bytes does
-   * not keep one alive. Before READY it is a deadline for the whole
-   * handshake, measured from accept.
+   * not keep one alive. Waiting for the answer to a statement does not count,
+   * unless the peer has finished sending: then the statement gets two seconds
+   * more before it is abandoned. Before READY it is a
+   * deadline for the whole handshake, measured from accept.
    */
   int idle_timeout_ms;
   uint16_t proto_min;                   /**< 0 = PLUNG_PROTO_MIN */
   uint16_t proto_max;                   /**< 0 = PLUNG_PROTO_MAX */
   plung_ready_handler_fn ready_handler; /**< NULL = statements fail with INTERNAL */
-  void *ready_user;                     /**< passed to ready_handler unchanged */
+  plung_ready_pull_fn ready_pull;       /**< together with `wakeup`: for busy connections */
+  plung_conn_closed_fn closed_handler;  /**< see plung_conn_closed_fn; may be NULL */
+  void *ready_user;                     /**< passed to the three handlers unchanged */
+  plung_event_fn event;                 /**< told about authentication; may be NULL */
+  void *event_user;                     /**< passed to event unchanged */
+  const plung_wakeup_t *wakeup;         /**< signalled when there is output to pull */
   uint64_t (*now_ms)(void *user);       /**< NULL = plung_now_ms(); tests inject a clock */
   void *now_user;                       /**< passed to now_ms unchanged */
 } plung_reactor_opts_t;

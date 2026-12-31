@@ -18,8 +18,8 @@ credited in the top-level `NOTICE`.
 | `sqlite3.h` | Public C API |
 | `sqlite3ext.h` | Loadable-extension API header (compiled out via `SQLITE_OMIT_LOAD_EXTENSION`) |
 
-It is built as target `plung_sqlite` by `src/db/sqlite/CMakeLists.txt` when
-`PLUNG_WITH_SQLITE=ON` (the default) and linked into `plung_db`. The vendored
+It is built as target `plung_sqlite` by `src/db/sqlite/CMakeLists.txt`, which
+also sets the compile-time options, and linked into `plung_db`. The vendored
 file is compiled **without** the project's `-Werror` flags because it is not
 audited to the plung safe-C standard. Our code that calls it is.
 
@@ -57,8 +57,6 @@ cmake --preset release && cmake --build build/release
 
 ## CMake guard
 
-If the files are absent while `PLUNG_WITH_SQLITE=ON` (the default), the
-configure step **fails with an explicit error** pointing at this README. The
-build never silently falls back to a system or vcpkg SQLite. Configure
-with `-DPLUNG_WITH_SQLITE=OFF` only if you are deliberately building
-without storage (Phase 0 scaffolding); Phase 3 requires the amalgamation.
+If the files are absent, the configure step **fails with an explicit error**
+pointing at this README. The build never silently falls back to a system or
+vcpkg SQLite.

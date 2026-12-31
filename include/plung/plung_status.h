@@ -23,7 +23,10 @@ typedef enum plung_status {
   PLUNG_ERR_PERM = -10,       /**< key file permissions failed fail-closed check */
   PLUNG_ERR_KEY = -11,        /**< malformed key material (strict parse) */
   PLUNG_ERR_NOT_FOUND = -12,  /**< key_id not present in the keyring */
-  PLUNG_ERR_STATE = -13       /**< operation not valid in current state */
+  PLUNG_ERR_STATE = -13,      /**< operation not valid in current state */
+  PLUNG_ERR_DB = -14,         /**< the database reported an error */
+  PLUNG_ERR_BUSY = -15,       /**< locked or overloaded; may work later */
+  PLUNG_ERR_TAMPERED = -16    /**< stored metadata is missing, changed or not ours */
 } plung_status_t;
 
 #endif /* PLUNG_STATUS_H */

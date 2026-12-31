@@ -193,6 +193,42 @@ static void test_poll_arguments(void) {
   PT_CHECK(plung_now_ms() <= plung_now_ms());
 }
 
+/* ---- wake-up ---- */
+
+static void signal_it(void *arg) { plung_wakeup_signal((const plung_wakeup_t *)arg); }
+
+static void test_wakeup(void) {
+  plung_wakeup_t wakeup;
+  pt_thread_t *thread;
+  int i;
+
+  PT_CHECK_EQ_INT(0, plung_wakeup_open(&wakeup));
+  thread = pt_thread_start(signal_it, &wakeup);
+  PT_CHECK_EQ_INT(PLUNG_POLLIN, wait_for(&wakeup.watched, PLUNG_POLLIN));
+  if (thread != NULL) {
+    pt_thread_join(thread);
+  }
+  plung_wakeup_clear(&wakeup);
+  /* Far more than the buffers hold: it neither blocks nor gets lost. */
+  for (i = 0; i < 300000; i++) {
+    plung_wakeup_signal(&wakeup);
+  }
+  for (i = 0; i < 10000 && wait_for(&wakeup.watched, PLUNG_POLLIN) != 0U; i++) {
+    plung_pollfd_t fd;
+
+    plung_wakeup_clear(&wakeup);
+    fd.fd = wakeup.watched;
+    fd.events = PLUNG_POLLIN;
+    if (plung_poll(&fd, 1U, 50) == 0) {
+      break; /* empty */
+    }
+  }
+  PT_CHECK(i < 10000);
+  plung_wakeup_signal(&wakeup);
+  PT_CHECK_EQ_INT(PLUNG_POLLIN, wait_for(&wakeup.watched, PLUNG_POLLIN));
+  plung_wakeup_close(&wakeup);
+}
+
 int main(void) {
   PT_CHECK_EQ_INT(0, plung_io_init());
   PT_CHECK_EQ_INT(0, plung_io_init()); /* counted: one cleanup is not enough */
@@ -203,6 +239,7 @@ int main(void) {
   PT_RUN(test_listener_is_loopback_and_exclusive);
   PT_RUN(test_ipv6);
   PT_RUN(test_poll_arguments);
+  PT_RUN(test_wakeup);
   plung_io_cleanup();
   return pt_report();
 }

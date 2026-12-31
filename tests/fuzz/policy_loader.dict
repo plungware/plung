@@ -1,0 +1,15 @@
+# Names in the stored policy, with a length byte in front.
+"\x0eschema_version"
+"\x0epolicy_version"
+"\x0bpolicy_seal"
+"\x0aaudit_head"
+"\x01t"
+"\x01u"
+"\x01a"
+"\x01b"
+"\x01c"
+"\x0cplunged_meta"
+# Rows: change, kind, mode, algorithm, key.
+"\x00\x01\x01\x01\x01"
+"\x00\x01\x02\x03\x02"
+"\x00\x01\x00\x00\x00"

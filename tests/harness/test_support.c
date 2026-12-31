@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
@@ -379,4 +380,9 @@ void pt_client_close(pt_client_t *client) {
 void pt_client_reset(pt_client_t *client) {
   native_reset_on_close(client->sock);
   pt_client_close(client);
+}
+
+void pt_give_up(void) {
+  (void)fputs("cannot go on after this failure\n", stderr);
+  abort();
 }

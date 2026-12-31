@@ -2,14 +2,19 @@
 # keys, tokens and local files cannot end up in a layer by accident.
 *
 !CMakeLists.txt
+!CMakePresets.json
 !LICENSE
 !NOTICE
 !cmake/**
 !include/**
 !src/**
 !third_party/sqlite/**
+!vcpkg.json
 **/*token*
 **/*master_key*
 **/*.key
 **/*.pem
 **/*.env
+**/*.db
+**/*.db-*
+**/*.db.*

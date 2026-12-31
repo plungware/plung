@@ -1,5 +1,5 @@
-/* Envelope keyring: key derivation, DEKs, values and the snapshot swap. The
- * contract is in include/plung/plung_keyring.h. */
+/* Envelope keyring: key derivation, DEKs and values. The contract is in
+ * include/plung/plung_keyring.h. */
 #include <plung/plung_alloc.h>
 #include <plung/plung_bytes.h>
 #include <plung/plung_crypto.h>
@@ -10,7 +10,6 @@
 
 #include "../crypto/bytes_util.h"
 
-#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -224,9 +223,15 @@ uint32_t plung_keyring_active_count(const plung_keyring_t *kr) {
 /* Database values                                                     */
 /* ------------------------------------------------------------------ */
 
-static int seal_encoded(const plung_keyring_t *kr, uint8_t algo, const plung_aad_t *aad,
-                        plung_bytes_t encoded, plung_buf_t *out) {
-  uint32_t i = find_dek(kr, kr->primary_key_id);
+/* Which DEK to seal with, and how. */
+typedef struct seal_choice {
+  uint64_t key_id;
+  uint8_t algo; /* 0 = the one of the DEK */
+} seal_choice_t;
+
+static int seal_encoded(const plung_keyring_t *kr, const seal_choice_t *choice,
+                        const plung_aad_t *aad, plung_bytes_t encoded, plung_buf_t *out) {
+  uint32_t i = find_dek(kr, choice->key_id);
   plung_crypto_key_t dek;
   int rc;
 
@@ -236,29 +241,22 @@ static int seal_encoded(const plung_keyring_t *kr, uint8_t algo, const plung_aad
   if (kr->deks[i].status != PLUNG_DEK_ACTIVE) {
     return PLUNG_ERR_STATE;
   }
-  rc = plung_keyring_lookup(kr, kr->primary_key_id, &dek);
+  rc = plung_keyring_lookup(kr, choice->key_id, &dek);
   if (rc == PLUNG_OK) {
-    rc = plung_crypto_seal((algo != 0U) ? algo : kr->deks[i].algo, &dek, kr->primary_key_id, aad,
-                           encoded, out);
+    rc = plung_crypto_seal((choice->algo != 0U) ? choice->algo : kr->deks[i].algo, &dek,
+                           choice->key_id, aad, encoded, out);
   }
   plung_memzero(&dek, sizeof(dek));
   return rc;
 }
 
-int plung_keyring_seal(const plung_keyring_t *kr, uint8_t algo, const plung_aad_t *aad,
-                       const plung_value_t *value, plung_buf_t *out) {
+static int seal_value(const plung_keyring_t *kr, const seal_choice_t *choice,
+                      const plung_aad_t *aad, const plung_value_t *value, plung_buf_t *out) {
   plung_buf_t encoded;
   size_t size = 0U;
   uint8_t *mem;
   int rc;
 
-  if (out == NULL) {
-    return PLUNG_ERR_ARG;
-  }
-  out->len = 0U;
-  if (kr == NULL) {
-    return PLUNG_ERR_ARG;
-  }
   rc = plung_serialized_size(value, &size);
   if (rc != PLUNG_OK) {
     return rc;
@@ -273,11 +271,38 @@ int plung_keyring_seal(const plung_keyring_t *kr, uint8_t algo, const plung_aad_
   encoded = plung_buf(mem, size);
   rc = plung_serialize_value(value, &encoded);
   if (rc == PLUNG_OK) {
-    rc = seal_encoded(kr, algo, aad, plung_bytes(encoded.ptr, encoded.len), out);
+    rc = seal_encoded(kr, choice, aad, plung_bytes(encoded.ptr, encoded.len), out);
   }
   plung_memzero(mem, size);
   plung_free(mem);
   return rc;
+}
+
+int plung_keyring_seal(const plung_keyring_t *kr, uint8_t algo, const plung_aad_t *aad,
+                       const plung_value_t *value, plung_buf_t *out) {
+  seal_choice_t choice;
+
+  if (out == NULL) {
+    return PLUNG_ERR_ARG;
+  }
+  out->len = 0U;
+  if (kr == NULL) {
+    return PLUNG_ERR_ARG;
+  }
+  choice.key_id = kr->primary_key_id;
+  choice.algo = algo;
+  return seal_value(kr, &choice, aad, value, out);
+}
+
+int plung_keyring_seal_with(const plung_keyring_t *kr, uint64_t key_id, const plung_aad_t *aad,
+                            const plung_value_t *value, plung_buf_t *out) {
+  seal_choice_t choice = {key_id, 0U};
+
+  if (out == NULL) {
+    return PLUNG_ERR_ARG;
+  }
+  out->len = 0U;
+  return (kr != NULL) ? seal_value(kr, &choice, aad, value, out) : PLUNG_ERR_ARG;
 }
 
 int plung_keyring_open(const plung_keyring_t *kr, const plung_aad_t *aad, plung_bytes_t blob,
@@ -483,23 +508,4 @@ int plung_keyring_import(plung_keyring_t *kr, const uint8_t master_key[PLUNG_KEY
     plung_keyring_destroy(kr);
   }
   return rc;
-}
-
-/* ------------------------------------------------------------------ */
-/* Snapshot swap                                                       */
-/* ------------------------------------------------------------------ */
-
-void plung_keyring_snapshot_init(plung_keyring_snapshot_t *snap, const plung_keyring_t *initial) {
-  if (snap != NULL) {
-    atomic_init(&snap->current, initial);
-  }
-}
-
-const plung_keyring_t *plung_keyring_snapshot_read(const plung_keyring_snapshot_t *snap) {
-  return (snap != NULL) ? atomic_load(&snap->current) : NULL;
-}
-
-const plung_keyring_t *plung_keyring_snapshot_swap(plung_keyring_snapshot_t *snap,
-                                                   const plung_keyring_t *next) {
-  return (snap != NULL) ? atomic_exchange(&snap->current, next) : NULL;
 }

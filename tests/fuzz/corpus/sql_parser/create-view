@@ -1,0 +1,1 @@
+CREATE VIEW made AS SELECT ssn AS a FROM users

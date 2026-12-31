@@ -1,0 +1,1 @@
+CREATE TABLE made(ssn, x UNIQUE)INSERT INTO made VALUES (?, ?)INSERT INTO made SELECT * FROM made

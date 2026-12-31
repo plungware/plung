@@ -1,30 +1,24 @@
 """Tests of the plung executable: start-up checks, the handshake as seen by an
-independent client written from docs/v1/wire-spec.md, and a clean stop.
-
-CTest sets PLUNG_BIN and PLUNGCTL_BIN. PLUNG_TEST_WRAPPER may hold a command
-to run the daemon under, for example valgrind.
+independent client written from docs/v1/wire-spec.md, statements on a protected
+table, and a clean stop. plung_daemon.py says which programs are used.
 """
 
 import base64
 import os
-import shlex
 import signal
 import socket
 import struct
-import subprocess
-import sys
 import time
 from pathlib import Path
 
 import pytest
 
-WINDOWS = sys.platform == "win32"
-LIMIT = 120  # seconds until a hanging daemon fails the test
+from plung_daemon import (AVAILABLE, LIMIT, WINDOWS, Daemon, Setup, restrict, run,
+                          strip_lock_warning, write_secret)
 
-if "PLUNG_BIN" not in os.environ:
-    pytest.skip("PLUNG_BIN is not set; run through ctest", allow_module_level=True)
+if not AVAILABLE:
+    pytest.skip("PLUNG_DAEMON_BIN is not set; run through ctest", allow_module_level=True)
 
-WRAPPER = shlex.split(os.environ.get("PLUNG_TEST_WRAPPER", ""))
 VERSION = next(
     line.split('"')[1]
     for line in (Path(__file__).parents[2] / "include/plung/plung_version.h")
@@ -34,57 +28,16 @@ VERSION = next(
 )
 
 
-def run(*args, program="PLUNG_BIN"):
-    return subprocess.run(
-        [*WRAPPER, os.environ[program], *map(str, args)],
-        capture_output=True, text=True, timeout=LIMIT, stdin=subprocess.DEVNULL,
-    )
-
-
-def restrict(path, everyone=False):
-    """Give the file the permissions plung wants, or ones it must refuse."""
-    if WINDOWS:
-        grants = ["*S-1-3-4:F"] + (["*S-1-1-0:R"] if everyone else [])
-        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", *grants],
-                       check=True, capture_output=True)
-    else:
-        path.chmod(0o644 if everyone else 0o600)
+HAS_CRYPTO = os.environ["PLUNG_BIN"] == os.environ["PLUNG_DAEMON_BIN"]
 
 
 @pytest.fixture
-def secret(tmp_path):
-    """A fresh random 256-bit token and the file that holds it."""
-    value = os.urandom(32)
-    path = tmp_path / "client_secret"
-    path.write_bytes(base64.b64encode(value))
-    restrict(path)
-    return value, path
-
-
-class Daemon:
-    def __init__(self, path, *extra):
-        flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
-        self.process = subprocess.Popen(
-            [*WRAPPER, os.environ["PLUNG_BIN"], "--token-file", str(path), "--port", "0", *extra],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            stdin=subprocess.DEVNULL, **flags,
-        )
-        self.banner = self.process.stdout.readline()
-        assert self.banner, self.process.communicate(timeout=LIMIT)[1]
-        self.port = int(self.banner.split()[-1])
-
-    def stop(self, how=None):
-        self.process.send_signal(how or (signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGTERM))
-        out, err = self.process.communicate(timeout=LIMIT)
-        return self.process.returncode, out, err
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        if self.process.poll() is None:
-            self.process.kill()
-        self.process.communicate()
+def setup(tmp_path):
+    made = Setup(tmp_path)
+    result = made.init()
+    assert (result.returncode, result.stdout) == (0, "plung: the database is set up\n")
+    assert strip_lock_warning(result.stderr) == ""
+    return made
 
 
 class Client:
@@ -113,8 +66,8 @@ class Client:
         assert body[0] == 1
         return body[1], body[2:]
 
-    def error(self):
-        kind, payload = self.receive()
+    def error(self, message=None):
+        kind, payload = message or self.receive()
         assert kind == 0x0A
         code, flags, length = struct.unpack(">HBH", payload[:5])
         assert len(payload) == 9 + length
@@ -131,11 +84,69 @@ class Client:
         kind, payload = self.receive()
         assert kind == 3 and payload[:2] == bytes([1, 0]) and len(payload) == 6
 
+    def prepare(self, sql, columns=()):
+        """Statement id and number of parameters, or an error."""
+        text = sql.encode()
+        payload = struct.pack(">I", len(text)) + text + struct.pack(">H", len(columns))
+        self.send(4, payload + b"".join(map(encode, columns)))
+        kind, payload = self.receive()
+        return struct.unpack(">IH", payload) if kind == 5 else self.error((kind, payload))
+
+    def execute(self, sql, params=(), columns=()):
+        """(rows, row count), or an error."""
+        prepared = self.prepare(sql, columns)
+        if len(prepared) != 2:
+            return prepared
+        assert prepared[1] == len(params)
+        self.send(6, struct.pack(">I", prepared[0]) + b"".join(map(encode, params)))
+        rows = []
+        while True:
+            kind, payload = self.receive()
+            if kind == 7:
+                rows += decode_rows(payload)
+            elif kind == 8:
+                return rows, struct.unpack(">Q", payload)[0]
+            else:
+                return self.error((kind, payload))
+
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
         self.sock.close()
+
+
+def encode(value):
+    if value is None:
+        return b"\x00"
+    if isinstance(value, int):
+        return struct.pack(">Bq", 1, value)
+    if isinstance(value, str):
+        return struct.pack(">BI", 3, len(value.encode())) + value.encode()
+    return struct.pack(">BI", 4, len(value)) + value
+
+
+def decode(data):
+    if data[0] == 0:
+        return None, data[1:]
+    if data[0] == 1:
+        return struct.unpack(">q", data[1:9])[0], data[9:]
+    end = 5 + struct.unpack(">I", data[1:5])[0]
+    assert data[0] in (3, 4)
+    return data[5:end].decode() if data[0] == 3 else data[5:end], data[end:]
+
+
+def decode_rows(payload):
+    """The frame does not say how many columns there are; all values are split
+    evenly over its rows."""
+    count, data = struct.unpack(">H", payload[:2])[0], payload[2:]
+    values = []
+    while data:
+        value, data = decode(data)
+        values.append(value)
+    width = len(values) // count
+    assert width * count == len(values)
+    return [tuple(values[i:i + width]) for i in range(0, len(values), width)]
 
 
 @pytest.mark.parametrize("name", ["plung", "plungctl"])
@@ -149,17 +160,38 @@ def test_plungctl_has_no_commands_yet():
     assert run(program="PLUNGCTL_BIN").returncode == 2
 
 
+@pytest.mark.skipif(HAS_CRYPTO, reason="only a build without OpenSSL refuses")
+def test_without_openssl_nothing_starts(tmp_path):
+    made = Setup(tmp_path)
+    for args in (made.args(), ["--init", *made.store]):
+        result = run(*args, program="PLUNG_BIN")
+        assert (result.returncode, result.stdout) == (1, "")
+        assert "no cryptography" in result.stderr
+    assert not made.database.exists()
+
+
+STORE = ["--database", "x", "--master-key-file", "x"]
+ALL = [*STORE, "--token-file", "x", "--port", "0"]
+
+
 @pytest.mark.parametrize("args", [
     [],
-    ["--token-file"],
-    ["--token-file", "x"],
-    ["--port", "0"],
-    ["--token-file", "x", "--port", "65536"],
-    ["--token-file", "x", "--port", "-1"],
-    ["--token-file", "x", "--port", ""],
-    ["--token-file", "x", "--port", "0", "--bind", "0.0.0.0"],
-    ["--token-file", "x", "--port", "0", "--bind", "localhost"],
-    ["--token-file", "x", "--port", "0", "--unknown", "SECRET"],
+    STORE,
+    ALL[2:],
+    [*ALL[:2], *ALL[4:]],
+    [*STORE, "--token-file", "x"],
+    [*STORE, "--port", "0"],
+    [*STORE, "--token-file"],
+    [*STORE, "--token-file", "x", "--port", "65536"],
+    [*STORE, "--token-file", "x", "--port", "-1"],
+    [*STORE, "--token-file", "x", "--port", ""],
+    [*ALL, "--bind", "0.0.0.0"],
+    [*ALL, "--bind", "localhost"],
+    [*ALL, "--unknown", "SECRET"],
+    ["--init"],
+    ["--init", *STORE[:2]],
+    ["--init", *ALL],
+    ["--init", *STORE, "--bind", "127.0.0.1"],
     ["--version", "extra"],
 ])
 def test_bad_options(args):
@@ -177,38 +209,133 @@ GOOD = base64.b64encode(bytes(range(32)))
     b"", GOOD[:-1], GOOD + b"\n", base64.b64encode(bytes(31)), base64.b64encode(bytes(33)),
     b"!" * 44, GOOD * 1000, bytes(range(32)),
 ], ids=["empty", "short", "newline", "31-bytes", "33-bytes", "alphabet", "oversized", "raw"])
-def test_refuses_bad_secret_content(tmp_path, content):
-    path = tmp_path / "client_secret"
+@pytest.mark.parametrize("which", ["token_file", "key_file"])
+def test_refuses_bad_secret_content(setup, which, content):
+    path = getattr(setup, which)
+    path.unlink()
     path.write_bytes(content)
     restrict(path)
-    result = run("--token-file", path, "--port", 0)
+    result = run(*setup.args())
     assert result.returncode == 1
     assert result.stdout == ""  # it never got as far as listening
     assert "refusing to start" in result.stderr
 
 
-def test_refuses_missing_directory_and_readable_secret(tmp_path):
-    path = tmp_path / "client_secret"
-    assert run("--token-file", path, "--port", 0).returncode == 1
-    assert run("--token-file", tmp_path, "--port", 0).returncode == 1
+@pytest.mark.parametrize("which", ["token_file", "key_file"])
+def test_refuses_missing_directory_and_readable_secret(setup, tmp_path, which):
+    path = getattr(setup, which)
+    path.unlink()
+    assert run(*setup.args()).returncode == 1
+    setattr(setup, which, tmp_path)
+    assert run(*setup.args()).returncode == 1
+    setattr(setup, which, path)
     path.write_bytes(GOOD)
     restrict(path, everyone=True)
-    result = run("--token-file", path, "--port", 0)
+    result = run(*setup.args())
     assert result.returncode == 1
+    assert "refusing to start" in result.stderr
     assert GOOD.decode() not in result.stderr
 
 
-def test_session_and_clean_stop(secret):
-    token, path = secret
-    with Daemon(path) as daemon:
+def test_init(tmp_path):
+    made = Setup(tmp_path)
+    result = run(*made.args())  # never sets up a database in passing
+    assert result.returncode == 1
+    assert not made.database.exists()
+    made.sql("CREATE TABLE mine(a)", "INSERT INTO mine VALUES (1)")
+    result = run(*made.args())
+    assert result.returncode == 1
+    assert "has not been set up" in result.stderr
+    assert made.init().returncode == 0
+    before = made.database.read_bytes()
+    result = made.init()
+    assert result.returncode == 1
+    assert "set up already; nothing was changed" in result.stderr
+    assert made.database.read_bytes() == before
+    assert made.sql("SELECT * FROM mine") == [[(1,)]]
+
+
+# Exit criterion 2 of phase 3, and what else is wrong with a policy or a key.
+@pytest.mark.parametrize("change", [
+    "UPDATE plunged_policy SET mode = 0, algo = 0, key_id = 0",
+    "UPDATE plunged_policy SET column_name = 'name'",
+    "UPDATE plunged_policy SET signature = zeroblob(32)",
+    "DELETE FROM plunged_policy",
+    "DROP TABLE plunged_policy",
+    "UPDATE plunged_meta SET value = value + 1 WHERE name = 'policy_version'",
+    None,
+])
+def test_refuses_tampered_policy(setup, change):
+    setup.sql("CREATE TABLE patients(name, diagnosis)")
+    setup.protect("patients.diagnosis", "random")
+    if change is None:
+        setup.key_file.unlink()
+        write_secret(setup.key_file, os.urandom(32))
+    else:
+        setup.sql(change)
+    before = setup.sql("SELECT * FROM plunged_meta", "SELECT * FROM sqlite_schema")
+    result = run(*setup.args())
+    assert (result.returncode, result.stdout) == (1, "")
+    assert strip_lock_warning(result.stderr) == (
+        "plung: refusing to start: the stored policy failed verification: it was changed, or "
+        "this is not its master key\n")
+    for detail in ("patients", "diagnosis", str(setup.database), str(setup.key_file)):
+        assert detail not in result.stderr
+    assert setup.sql("SELECT * FROM plunged_meta", "SELECT * FROM sqlite_schema") == before
+
+
+def test_refuses_newer_database(setup):
+    setup.sql("UPDATE plunged_meta SET value = 2 WHERE name = 'schema_version'")
+    before = setup.database.read_bytes()
+    result = run(*setup.args())
+    assert result.returncode == 1
+    assert "newer version" in result.stderr
+    assert setup.database.read_bytes() == before
+
+
+def test_protected_table(setup):
+    setup.sql("CREATE TABLE users(id INTEGER PRIMARY KEY, ssn, note)")
+    setup.protect("users.ssn", "deterministic")
+    setup.protect("users.note", "random")
+    with Daemon(setup) as daemon:
+        with Client(daemon.port) as client:
+            client.login(setup.token)
+            columns = ["users.id", "users.ssn", "users.note"]
+            for row in [(1, "123-45-6789", "first"), (2, "987-65-4321", None)]:
+                assert client.execute("INSERT INTO users(id, ssn, note) VALUES (?, ?, ?)", row,
+                                      [None, *columns[1:]]) == ([], 1)
+            assert client.execute("SELECT id, ssn, note FROM users WHERE ssn = ?",
+                                  ["123-45-6789"], [None, *columns[1:]]) == (
+                                      [(1, "123-45-6789", "first")], 1)
+            assert client.execute("SELECT * FROM users") == (
+                [(1, "123-45-6789", "first"), (2, "987-65-4321", None)], 2)
+            assert client.execute("SELECT id FROM users WHERE note = ?", ["first"])[0] == 0x0009
+            assert client.execute("SELECT upper(note) FROM users")[0] == 0x0007
+            assert client.execute("SELECT * FROM plunged_policy")[0] == 0x000A
+        returncode, _, err = daemon.stop()
+    assert returncode == 0
+    assert err.startswith("plung: warning: deterministic encryption is in use")
+    stored = setup.sql("SELECT id, typeof(ssn), typeof(note) FROM users")[0]
+    assert stored == [(1, "blob", "blob"), (2, "blob", "null")]
+    for file in setup.database.parent.glob("data.db*"):
+        assert b"123-45-6789" not in file.read_bytes()
+        assert b"first" not in file.read_bytes()
+
+
+def test_session_and_clean_stop(setup):
+    token = setup.token
+    with Daemon(setup) as daemon:
         assert daemon.banner == f"plung {VERSION} listening on 127.0.0.1 port {daemon.port}\n"
         with Client(daemon.port) as client:
             client.login(token)
-            # No statement engine yet: each statement fails, naming itself.
+            # An error names its statement, and a broken frame ends everything.
             client.send(6, struct.pack(">I", 77))
             assert client.error() == (0x000A, 0, 77)
             client.send(4, b"")
-            assert client.error() == (0x000A, 0, 0xFFFFFFFF)
+            assert client.error() == (0x000A, 1, 0xFFFFFFFF)
+            assert client.receive() is None
+        with Client(daemon.port) as client:
+            client.login(token)
             client.send(9, b"\xff" * 4)
             assert client.receive() is None
         # Stop with one client connected and another one half-way in.
@@ -225,14 +352,14 @@ def test_session_and_clean_stop(secret):
 
 
 @pytest.mark.skipif(WINDOWS, reason="Ctrl+C cannot be sent to one process group")
-def test_sigint_stops_too(secret):
-    with Daemon(secret[1]) as daemon:
+def test_sigint_stops_too(setup):
+    with Daemon(setup) as daemon:
         assert daemon.stop(signal.SIGINT) == (0, "", "")
 
 
-def test_rejections(secret):
-    token, path = secret
-    with Daemon(path) as daemon:
+def test_rejections(setup):
+    token = setup.token
+    with Daemon(setup) as daemon:
         for low, high in [((2, 0), (2, 1)), ((0, 1), (0, 9)), ((1, 1), (1, 0))]:
             with Client(daemon.port) as client:
                 client.hello(low, high)
@@ -273,8 +400,8 @@ def test_rejections(secret):
         assert daemon.stop()[0] == 0
 
 
-def test_only_loopback_is_reachable(secret):
-    with Daemon(secret[1]) as daemon:
+def test_only_loopback_is_reachable(setup):
+    with Daemon(setup) as daemon:
         addresses = {info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None,
                                                                socket.AF_INET)}
         for address in addresses:
@@ -284,21 +411,20 @@ def test_only_loopback_is_reachable(secret):
                 socket.create_connection((address, daemon.port), timeout=5).close()
 
 
-def test_ipv6_loopback(secret):
+def test_ipv6_loopback(setup):
     try:
         with socket.socket(socket.AF_INET6) as probe:
             probe.bind(("::1", 0))
     except OSError:
         pytest.skip("no IPv6 loopback here")
-    token, path = secret
-    with Daemon(path, "--bind", "::1") as daemon:
+    with Daemon(setup, "--bind", "::1") as daemon:
         assert " on ::1 port " in daemon.banner
         with Client(daemon.port, "::1") as client:
-            client.login(token)
+            client.login(setup.token)
 
 
-def test_port_in_use(secret):
-    with Daemon(secret[1]) as daemon:
-        result = run("--token-file", secret[1], "--port", daemon.port)
+def test_port_in_use(setup):
+    with Daemon(setup) as daemon:
+        result = run(*setup.args(daemon.port))
         assert result.returncode == 1
         assert "cannot listen" in result.stderr

@@ -1,13 +1,21 @@
 /*
- * plung daemon entry point: parse options, load the token (fail closed), run
- * the reactor until a stop signal or console event arrives.
- *
- * There is no storage, policy or statement engine yet, so authenticated
- * clients get an explicit error for every statement.
+ * plung daemon entry point: parse options, load the secrets and the policy,
+ * run the reactor until a stop signal or console event arrives. Whatever is
+ * missing or looks wrong keeps it from starting; --init is the only way to set
+ * up a database.
  */
 #include <plung/plung_auth.h>
+#include <plung/plung_crypto.h>
+#include <plung/plung_db.h>
+#include <plung/plung_engine.h>
 #include <plung/plung_io.h>
+#include <plung/plung_key_source.h>
+#include <plung/plung_keyring.h>
+#include <plung/plung_mem.h>
+#include <plung/plung_policy.h>
 #include <plung/plung_reactor.h>
+#include <plung/plung_status.h>
+#include <plung/plung_store.h>
 #include <plung/plung_version.h>
 
 #include "stop_signal.h"
@@ -22,19 +30,56 @@
 
 typedef struct daemon_options {
   const char *token_file;
+  const char *master_key_file;
+  const char *database;
   plung_loopback_t family;
   uint16_t port;
   int port_set;
+  int family_set;
+  int init;
 } daemon_options_t;
 
+/* What serving needs besides the options. */
+typedef struct daemon_state {
+  plung_auth_t auth;
+  plung_crypto_key_t auth_key;
+  plung_policy_t *policy;
+  plung_wakeup_t wakeup;
+  plung_engine_t *engine;
+  plung_reactor_t *reactor;
+} daemon_state_t;
+
+/* ------------------------------------------------------------------ */
+/* Messages                                                            */
+/* ------------------------------------------------------------------ */
+
+/* `text` is always a literal of this program. */
+static void log_warning(void *user, const char *text) {
+  (void)user;
+  (void)fprintf(stderr, "plung: warning: %s\n", text);
+}
+
+static int refuse(const char *text) {
+  (void)fprintf(stderr, "plung: refusing to start: %s\n", text);
+  return -1;
+}
+
 static void print_usage(FILE *stream) {
-  (void)fputs("usage: plung --token-file PATH --port PORT [--bind 127.0.0.1|::1]\n"
+  (void)fputs("usage: plung --database PATH --master-key-file PATH --token-file PATH --port PORT\n"
+              "             [--bind 127.0.0.1|::1]\n"
+              "       plung --init --database PATH --master-key-file PATH\n"
               "       plung --version | --help\n"
               "\n"
-              "  --token-file PATH  file holding the 256-bit client token: base64 of exactly\n"
-              "                     32 bytes, nothing else, readable by the owner only\n"
-              "  --port PORT        TCP port to listen on (0 = pick a free one)\n"
-              "  --bind ADDRESS     loopback address to listen on (default 127.0.0.1)\n",
+              "  --database PATH         the SQLite database\n"
+              "  --master-key-file PATH  file holding the 256-bit master key\n"
+              "  --token-file PATH       file holding the 256-bit client token\n"
+              "  --port PORT             TCP port to listen on (0 = pick a free one)\n"
+              "  --bind ADDRESS          loopback address to listen on (default 127.0.0.1)\n"
+              "  --init                  add plung's tables to the database, which is created if\n"
+              "                          it does not exist, and stop\n"
+              "\n"
+              "Both files hold the base64 encoding of exactly 32 bytes and nothing else, and are\n"
+              "readable by the owner only.\n",
               stream);
 }
 
@@ -59,73 +104,207 @@ static int parse_port(const char *text, uint16_t *port) {
   return 0;
 }
 
-/* Returns 0, or -1 after reporting what is wrong. Argument values are not
- * echoed. */
-static int parse_options(int argc, char **argv, daemon_options_t *opts) {
-  int i;
-
-  opts->token_file = NULL;
-  opts->family = PLUNG_LOOPBACK_V4;
-  opts->port = 0U;
-  opts->port_set = 0;
-  for (i = 1; i < argc; i += 2) {
-    const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
-
-    if (value == NULL) {
-      (void)fputs("plung: unknown option or missing value\n", stderr);
-      return -1;
-    }
-    if (strcmp(argv[i], "--token-file") == 0) {
-      opts->token_file = value;
-    } else if (strcmp(argv[i], "--port") == 0) {
-      if (parse_port(value, &opts->port) != 0) {
-        (void)fputs("plung: --port must be a number from 0 to 65535\n", stderr);
-        return -1;
-      }
-      opts->port_set = 1;
-    } else if (strcmp(argv[i], "--bind") == 0) {
-      if (strcmp(value, "127.0.0.1") == 0) {
-        opts->family = PLUNG_LOOPBACK_V4;
-      } else if (strcmp(value, "::1") == 0) {
-        opts->family = PLUNG_LOOPBACK_V6;
-      } else {
-        (void)fputs("plung: --bind accepts only 127.0.0.1 or ::1\n", stderr);
-        return -1;
-      }
-    } else {
-      (void)fputs("plung: unknown option\n", stderr);
-      return -1;
-    }
+static int parse_bind(const char *text, plung_loopback_t *family) {
+  if (strcmp(text, "127.0.0.1") == 0) {
+    *family = PLUNG_LOOPBACK_V4;
+  } else if (strcmp(text, "::1") == 0) {
+    *family = PLUNG_LOOPBACK_V6;
+  } else {
+    return -1;
   }
-  if (opts->token_file == NULL || !opts->port_set) {
+  return 0;
+}
+
+/* `args` points to the name of an option; behind it is its value, or the NULL
+ * that ends the arguments. Returns 0, or -1 after reporting what is wrong.
+ * Argument values are not echoed. */
+static int parse_option(char *const *args, daemon_options_t *opts) {
+  const char *name = args[0];
+  const char *value = args[1];
+
+  if (value == NULL) {
+    (void)fputs("plung: unknown option or missing value\n", stderr);
+    return -1;
+  }
+  if (strcmp(name, "--token-file") == 0) {
+    opts->token_file = value;
+  } else if (strcmp(name, "--master-key-file") == 0) {
+    opts->master_key_file = value;
+  } else if (strcmp(name, "--database") == 0) {
+    opts->database = value;
+  } else if (strcmp(name, "--port") == 0) {
+    if (parse_port(value, &opts->port) != 0) {
+      (void)fputs("plung: --port must be a number from 0 to 65535\n", stderr);
+      return -1;
+    }
+    opts->port_set = 1;
+  } else if (strcmp(name, "--bind") == 0) {
+    if (parse_bind(value, &opts->family) != 0) {
+      (void)fputs("plung: --bind accepts only 127.0.0.1 or ::1\n", stderr);
+      return -1;
+    }
+    opts->family_set = 1;
+  } else {
+    (void)fputs("plung: unknown option\n", stderr);
+    return -1;
+  }
+  return 0;
+}
+
+static int parse_options(int argc, char **argv, daemon_options_t *opts) {
+  int i = 1;
+
+  memset(opts, 0, sizeof(*opts));
+  opts->family = PLUNG_LOOPBACK_V4;
+  while (i < argc) {
+    if (strcmp(argv[i], "--init") == 0) {
+      opts->init = 1;
+      i++;
+      continue;
+    }
+    if (parse_option(&argv[i], opts) != 0) {
+      return -1;
+    }
+    i += 2;
+  }
+  if (opts->database == NULL || opts->master_key_file == NULL) {
+    (void)fputs("plung: --database and --master-key-file are required\n", stderr);
+    return -1;
+  }
+  if (opts->init) {
+    if (opts->token_file != NULL || opts->port_set || opts->family_set) {
+      (void)fputs("plung: --init only takes --database and --master-key-file\n", stderr);
+      return -1;
+    }
+  } else if (opts->token_file == NULL || !opts->port_set) {
     (void)fputs("plung: --token-file and --port are required\n", stderr);
     return -1;
   }
   return 0;
 }
 
-static int serve(const daemon_options_t *opts) {
-  plung_reactor_opts_t reactor_opts;
-  plung_reactor_t *reactor;
-  plung_auth_t auth;
-  int rc = 0;
+/* ------------------------------------------------------------------ */
+/* Database                                                            */
+/* ------------------------------------------------------------------ */
 
-  if (plung_auth_load(&auth, opts->token_file) != 0) {
-    (void)fputs("plung: refusing to start: the token file is missing, malformed, or readable by "
-                "other users\n",
-                stderr);
-    return -1;
+static const char *store_problem(int status) {
+  switch (status) {
+  case PLUNG_ERR_NOT_FOUND:
+    return "the database has not been set up for plung (see --init)";
+  case PLUNG_ERR_UNSUPPORTED:
+    return "the database was written by a newer version of plung";
+  case PLUNG_ERR_TAMPERED:
+    return "the stored policy failed verification: it was changed, or this is not its master key";
+  case PLUNG_ERR_STATE:
+    return "no free name for the backup before the upgrade";
+  case PLUNG_ERR_BUSY:
+    return "another program keeps the database locked";
+  case PLUNG_ERR_NOMEM:
+    return "out of memory";
+  default:
+    return "the database cannot be opened, backed up or upgraded";
   }
+}
+
+typedef int (*with_key_fn)(const uint8_t master_key[PLUNG_KEY_LEN], const char *database,
+                           daemon_state_t *state);
+
+/* Load the master key, call `body`, and wipe the key again: only keys derived
+ * from it stay in memory. */
+static int with_master_key(const daemon_options_t *opts, with_key_fn body, daemon_state_t *state) {
+  plung_key_source_t *source = plung_key_source_file_create(opts->master_key_file);
+  uint8_t master_key[PLUNG_KEY_LEN];
+  int rc;
+
+  if (source == NULL) {
+    return refuse("the master key file is missing or malformed");
+  }
+  if (source->load(source, master_key) != PLUNG_OK) {
+    rc = refuse("the master key file is missing, malformed, or readable by other users");
+  } else {
+    if (source->lock_status(source) == PLUNG_KEY_LOCK_FAILED) {
+      log_warning(NULL, "the master key could not be locked in memory and may reach the swap file");
+    }
+    rc = body(master_key, opts->database, state);
+    source->unload(source, master_key);
+  }
+  source->destroy(source);
+  return rc;
+}
+
+static int set_up_store(const uint8_t master_key[PLUNG_KEY_LEN], const char *database,
+                        daemon_state_t *state) {
+  int rc = plung_store_create(database, master_key);
+
+  (void)state;
+  if (rc == PLUNG_OK) {
+    return (puts("plung: the database is set up") >= 0) ? 0 : -1;
+  }
+  (void)fputs((rc == PLUNG_ERR_STATE)
+                  ? "plung: the database is set up already; nothing was changed\n"
+                  : "plung: the database cannot be set up; nothing was changed\n",
+              stderr);
+  return -1;
+}
+
+static int open_store(const uint8_t master_key[PLUNG_KEY_LEN], const char *database,
+                      daemon_state_t *state) {
+  int rc = plung_store_open(database, master_key, plung_schema_current(), &state->policy);
+
+  if (rc != PLUNG_OK) {
+    return refuse(store_problem(rc));
+  }
+  return (plung_policy_auth_key(master_key, &state->auth_key) == PLUNG_OK)
+             ? 0
+             : refuse("a key cannot be derived");
+}
+
+/* ------------------------------------------------------------------ */
+/* Serving                                                             */
+/* ------------------------------------------------------------------ */
+
+static void on_output(void *user) { plung_wakeup_signal((const plung_wakeup_t *)user); }
+
+static int start_engine(const daemon_options_t *opts, daemon_state_t *state) {
+  plung_engine_opts_t engine_opts;
+
+  memset(&engine_opts, 0, sizeof(engine_opts));
+  engine_opts.path = opts->database;
+  engine_opts.auth_key = &state->auth_key;
+  engine_opts.policy = state->policy;
+  engine_opts.wake = on_output;
+  engine_opts.wake_user = &state->wakeup;
+  engine_opts.log = log_warning;
+  if (plung_engine_create(&engine_opts, &state->engine) != PLUNG_OK) {
+    return refuse("the database connections or threads cannot be created");
+  }
+  state->policy = NULL; /* the engine has it now */
+  return 0;
+}
+
+static int start_reactor(const daemon_options_t *opts, daemon_state_t *state) {
+  plung_reactor_opts_t reactor_opts;
+
   memset(&reactor_opts, 0, sizeof(reactor_opts));
-  reactor_opts.auth = &auth;
+  reactor_opts.auth = &state->auth;
   reactor_opts.bind_family = opts->family;
   reactor_opts.bind_port = opts->port;
-  reactor = plung_reactor_create(&reactor_opts);
-  plung_auth_destroy(&auth); /* the reactor keeps its own copy */
-  if (reactor == NULL) {
+  reactor_opts.ready_handler = plung_engine_submit;
+  reactor_opts.ready_pull = plung_engine_pull;
+  reactor_opts.closed_handler = plung_engine_closed;
+  reactor_opts.ready_user = state->engine;
+  reactor_opts.wakeup = &state->wakeup;
+  state->reactor = plung_reactor_create(&reactor_opts);
+  if (state->reactor == NULL) {
     (void)fputs("plung: cannot listen on the requested loopback address and port\n", stderr);
     return -1;
   }
+  return 0;
+}
+
+static int run(const daemon_options_t *opts, plung_reactor_t *reactor) {
+  int rc = 0;
+
   if (printf("plung %s listening on %s port %u\n", plung_version(),
              (opts->family == PLUNG_LOOPBACK_V6) ? "::1" : "127.0.0.1",
              (unsigned int)plung_reactor_port(reactor)) < 0 ||
@@ -138,9 +317,44 @@ static int serve(const daemon_options_t *opts) {
   if (rc != 0) {
     (void)fputs("plung: stopping after a fatal listener error\n", stderr);
   }
-  plung_reactor_destroy(reactor);
   return rc;
 }
+
+static int serve(const daemon_options_t *opts) {
+  daemon_state_t state;
+  int rc = 0;
+
+  memset(&state, 0, sizeof(state));
+  if (plung_auth_load(&state.auth, opts->token_file) != 0) {
+    return refuse("the token file is missing, malformed, or readable by other users");
+  }
+  if (plung_wakeup_open(&state.wakeup) != 0) {
+    plung_auth_destroy(&state.auth);
+    return refuse("cannot create sockets");
+  }
+  rc = with_master_key(opts, open_store, &state);
+  if (rc == 0) {
+    rc = start_engine(opts, &state);
+  }
+  if (rc == 0) {
+    rc = start_reactor(opts, &state);
+  }
+  /* The engine and the reactor keep their own copies. */
+  plung_memzero(&state.auth_key, sizeof(state.auth_key));
+  plung_auth_destroy(&state.auth);
+  if (rc == 0) {
+    rc = run(opts, state.reactor);
+  }
+  plung_reactor_destroy(state.reactor);
+  plung_engine_destroy(state.engine);
+  plung_policy_destroy(state.policy);
+  plung_wakeup_close(&state.wakeup);
+  return rc;
+}
+
+/* ------------------------------------------------------------------ */
+/* Main                                                                */
+/* ------------------------------------------------------------------ */
 
 int main(int argc, char **argv) {
   daemon_options_t opts;
@@ -157,12 +371,18 @@ int main(int argc, char **argv) {
     print_usage(stderr);
     return 2;
   }
-  if (plung_stop_signal_install() != 0 || plung_io_init() != 0) {
-    (void)fputs("plung: cannot initialize signals or sockets\n", stderr);
+  if (plung_crypto_register_default_backends() != PLUNG_OK) {
+    (void)refuse("this build has no cryptography (it was built without OpenSSL)");
     return 1;
   }
-  rc = serve(&opts);
+  if (plung_stop_signal_install() != 0 || plung_io_init() != 0) {
+    (void)fputs("plung: cannot initialize signals or sockets\n", stderr);
+    plung_crypto_fini();
+    return 1;
+  }
+  rc = opts.init ? with_master_key(&opts, set_up_store, NULL) : serve(&opts);
   plung_io_cleanup();
+  plung_crypto_fini();
   plung_stop_signal_finished();
   return (rc == 0) ? 0 : 1;
 }

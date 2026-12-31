@@ -39,4 +39,7 @@ if(PLUNG_WITH_OPENSSL)
 endif()
 
 add_subdirectory(crypto)
+add_subdirectory(db)
 add_subdirectory(keyring)
+add_subdirectory(transform)
+add_subdirectory(policy)

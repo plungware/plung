@@ -1,0 +1,1 @@
+SELECT id, ssn, email FROM users WHERE email = ? AND id > ?

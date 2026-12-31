@@ -1,0 +1,56 @@
+/**
+ * @file
+ * Security events (docs/v1/security.md §7.2): the place where the parts of the
+ * daemon report them, whoever records them.
+ *
+ * A reporter calls the plung_event_fn it was given. Events carry names and
+ * numbers only, never a value, a key or SQL.
+ */
+#ifndef PLUNG_EVENT_H
+#define PLUNG_EVENT_H
+
+#include <plung/plung_crypto.h>
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** The event catalog of security.md §7.2. */
+typedef enum plung_event_kind {
+  PLUNG_EVENT_NONE = 0,        /**< nothing to report */
+  PLUNG_EVENT_AUTH_OK,         /**< a client presented the right token */
+  PLUNG_EVENT_AUTH_FAIL,       /**< a client presented a wrong token */
+  PLUNG_EVENT_POLICY_LOADED,   /**< a policy is in force: at the start and after a change */
+  PLUNG_EVENT_POLICY_TAMPERED, /**< the stored policy failed its check */
+  PLUNG_EVENT_MAP_REJECTED,    /**< a statement was refused with POLICY_MAP_UNAVAILABLE */
+  PLUNG_EVENT_ENCRYPT_FAIL,    /**< a parameter could not be encrypted */
+  PLUNG_EVENT_DECRYPT_FAIL,    /**< a stored value could not be decrypted */
+  PLUNG_EVENT_ROTATE_CHECK,    /**< for plungctl; the daemon does not report it */
+  PLUNG_EVENT_ROTATE_RETIRE,   /**< for plungctl; the daemon does not report it */
+  PLUNG_EVENT_AUDIT_OVERFLOW,  /**< for the audit log itself */
+  PLUNG_EVENT_RATE_LIMITED     /**< failed attempts have just blocked authentication */
+} plung_event_kind_t;
+
+/** One event with what is known about it. */
+typedef struct plung_event {
+  plung_event_kind_t kind;         /**< what happened */
+  uint32_t conn_id;                /**< connection, as in AUTH_OK; 0 = none */
+  uint32_t stmt_id;                /**< statement, or PLUNG_ERR_STMT_NONE */
+  uint8_t algo;                    /**< PLUNG_ALGO_*; 0 = not known */
+  uint64_t key_id;                 /**< DEK; 0 = not known */
+  size_t ct_len;                   /**< length of the ciphertext blob in bytes; 0 = not known */
+  char column[PLUNG_AAD_MAX + 1u]; /**< "table.column"; empty = not known */
+} plung_event_t;
+
+/** Receives an event, which is borrowed for the duration of the call. It must
+ * not block, and may be called from any thread of the daemon. */
+typedef void (*plung_event_fn)(void *user, const plung_event_t *event);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PLUNG_EVENT_H */

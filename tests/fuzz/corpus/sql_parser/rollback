@@ -1,0 +1,1 @@
+INSERT OR ROLLBACK INTO users(id) VALUES (1)

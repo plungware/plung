@@ -6,7 +6,6 @@
 option(PLUNG_BUILD_TESTS "Build the CTest test suite" ON)
 option(PLUNG_BUILD_CTL "Build the plungctl control CLI (Phase 5)" ON)
 option(PLUNG_BUILD_SDK_PYTHON "Build/package the Python SDK (Phase 4)" OFF)
-option(PLUNG_WITH_SQLITE "Build the vendored SQLite amalgamation (third_party/sqlite)" ON)
 option(PLUNG_WITH_OPENSSL "Link OpenSSL 3.x (Phase 2+); requires static vcpkg" OFF)
 option(PLUNG_TSAN "Build with ThreadSanitizer (GCC/Clang only)" OFF)
 option(PLUNG_BUILD_FUZZERS "Build the fuzz targets with libFuzzer (Clang only)" OFF)

@@ -14,6 +14,35 @@ plung_set_target_flags(plung_test_support)
 target_include_directories(plung_test_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/harness")
 target_link_libraries(plung_test_support PUBLIC plung_transport Threads::Threads)
 
+# Databases and a crypto backend that every build has, for the tests above the
+# crypto facade.
+add_library(plung_test_db STATIC harness/test_db.c harness/toy_crypto.c)
+plung_set_target_flags(plung_test_db)
+target_link_libraries(plung_test_db PUBLIC plung_test_support plung_transform plung_crypto_openssl)
+
+# The complete daemon inside a test.
+add_library(plung_test_server STATIC harness/test_server.c)
+plung_set_target_flags(plung_test_server)
+target_link_libraries(plung_test_server PUBLIC plung_test_db plung_engine plung_reactor)
+
+# For the Python tests: a way to set a policy, and the daemon itself, in a
+# build without OpenSSL with the toy backend instead of none.
+add_executable(plung_test_policy harness/policy_tool.c)
+plung_set_target_flags(plung_test_policy)
+target_link_libraries(plung_test_policy PRIVATE plung_test_db)
+if(PLUNG_WITH_OPENSSL)
+  set(_plung_daemon plung)
+else()
+  set(_plung_daemon plung_test_daemon)
+  add_executable(plung_test_daemon
+    "${PROJECT_SOURCE_DIR}/src/core/daemon_main.c"
+    "${PROJECT_SOURCE_DIR}/src/core/stop_signal.c"
+    harness/test_backends.c
+    harness/toy_crypto.c)
+  plung_set_target_flags(plung_test_daemon)
+  target_link_libraries(plung_test_daemon PRIVATE plung_reactor plung_engine)
+endif()
+
 add_subdirectory(unit)
 add_subdirectory(integration)
 add_subdirectory(fuzz)
@@ -52,6 +81,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME python.daemon
       COMMAND "${CMAKE_COMMAND}" -E env
               "PLUNG_BIN=$<TARGET_FILE:plung>" "PLUNGCTL_BIN=$<TARGET_FILE:plungctl>"
+              "PLUNG_DAEMON_BIN=$<TARGET_FILE:${_plung_daemon}>"
+              "PLUNG_POLICY_BIN=$<TARGET_FILE:plung_test_policy>"
               "PYTHONDONTWRITEBYTECODE=1"
               "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider
               "${CMAKE_CURRENT_SOURCE_DIR}/python/test_daemon.py"
