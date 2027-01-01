@@ -162,19 +162,44 @@ static void test_two_clients(void) {
   stop(&server);
 }
 
+/* Wait until the server has closed all of these connections but one, and return
+ * the index of that one. None of the clients has been sent anything. */
+static int find_open(server_t *server, const pt_client_t *clients, int count) {
+  uint64_t give_up_ms = plung_now_ms() + PT_WAIT_LIMIT_MS;
+  int open_count = count;
+  int found = 0;
+
+  while (open_count != 1 && plung_now_ms() < give_up_ms) {
+    int i;
+
+    step(server);
+    open_count = 0;
+    for (i = 0; i < count; i++) {
+      plung_pollfd_t fd = {clients[i].sock, PLUNG_POLLIN, 0U};
+
+      if (plung_poll(&fd, 1U, 0) == 0) {
+        found = i;
+        open_count++;
+      }
+    }
+  }
+  PT_CHECK_EQ_INT(1, open_count);
+  return found;
+}
+
 /* Slowloris: a table full of clients that never say anything. */
 static void test_idle_connections_fill_the_table(void) {
   server_t server;
-  pt_client_t idle[TABLE_SIZE];
-  pt_client_t waiting;
+  pt_client_t clients[TABLE_SIZE + 1];
+  int waiting;
   int i;
 
   start(&server);
-  for (i = 0; i < TABLE_SIZE; i++) {
-    connect_client(&server, &idle[i]);
+  /* One too many: it stays in the kernel's backlog. Under load that is not
+   * always the last one, because the kernel finishes connections in any order. */
+  for (i = 0; i <= TABLE_SIZE; i++) {
+    connect_client(&server, &clients[i]);
   }
-  /* Already queued while the table fills up: stays in the kernel's backlog. */
-  connect_client(&server, &waiting);
   settle(&server, TABLE_SIZE);
   run_some(&server);
   PT_CHECK_EQ_INT(TABLE_SIZE, open_connections(&server));
@@ -184,13 +209,15 @@ static void test_idle_connections_fill_the_table(void) {
   PT_CHECK_EQ_INT(TABLE_SIZE, open_connections(&server)); /* not yet */
   server.now_ms += 1U;
   settle(&server, 1); /* all idle ones are gone, the waiting one got a slot */
-  PT_CHECK_EQ_INT(0, pt_client_login(&waiting, token));
-  check_echo(&waiting, "served");
-  for (i = 0; i < TABLE_SIZE; i++) {
-    check_closed(&idle[i]);
-    pt_client_close(&idle[i]);
+  waiting = find_open(&server, clients, TABLE_SIZE + 1);
+  PT_CHECK_EQ_INT(0, pt_client_login(&clients[waiting], token));
+  check_echo(&clients[waiting], "served");
+  for (i = 0; i <= TABLE_SIZE; i++) {
+    if (i != waiting) {
+      check_closed(&clients[i]);
+    }
+    pt_client_close(&clients[i]);
   }
-  pt_client_close(&waiting);
   settle(&server, 0);
   stop(&server);
 }
@@ -313,14 +340,19 @@ static void test_peer_that_does_not_read(void) {
   }
   PT_CHECK(intact);
 
-  /* A peer that stops reading for good is dropped by the idle timeout. */
+  /* A peer that stops reading for good is dropped by the idle timeout, which
+   * starts again if the kernel takes some more output late. */
   (void)send_until_refused(&server, &slow, frame, frame_len, total);
   server.now_ms += (uint64_t)IDLE_MS - 1U;
   check_echo(&other, "keeps going");
   PT_CHECK_EQ_INT(2, open_connections(&server));
   server.now_ms += 1U;
   check_echo(&other, "and going");
-  settle(&server, 1);
+  for (i = 0U; i < 20U && open_connections(&server) != 1; i++) {
+    server.now_ms += (uint64_t)IDLE_MS / 2U;
+    check_echo(&other, "still going");
+  }
+  PT_CHECK_EQ_INT(1, open_connections(&server));
   pt_client_close(&slow);
   pt_client_close(&other);
   settle(&server, 0);

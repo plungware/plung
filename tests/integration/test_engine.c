@@ -767,6 +767,7 @@ static void test_slow_client(void) {
   pt_client_t slow;
   pt_client_t other;
   pt_result_t result;
+  plung_pollfd_t rows;
   uint32_t id;
 
   setup();
@@ -775,6 +776,11 @@ static void test_slow_client(void) {
   log_in(&other);
   id = pt_prepare(&slow, NUMBERS("40000") "SELECT randomblob(1000) FROM n", "", &result);
   PT_CHECK_EQ_INT(0, pt_send_exec(&slow, id, NULL, 0U));
+  /* Otherwise the other one might be served first, and then nobody waits. */
+  rows.fd = slow.sock;
+  rows.events = PLUNG_POLLIN;
+  rows.revents = 0U;
+  PT_CHECK_EQ_INT(1, plung_poll(&rows, 1U, PT_WAIT_LIMIT_MS));
   PT_CHECK_EQ_INT(1, number_of(&other, "SELECT 1"));
   pt_receive(&slow, &result); /* what was on its way, then the error */
   check_error(PLUNG_ERR_INTERNAL, "the client takes its rows too slowly", &result);
