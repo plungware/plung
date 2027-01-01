@@ -158,9 +158,9 @@ decimal number in its own types, as the [guide](python.md) explains.
 | Linux executables | Holds: position-independent, full RELRO, no executable stack, no memory that is writable and executable, stack protector, in optimized builds also fortified functions. | `python.hardening`: `test_executables` reads the built files |
 | Windows executables | Holds: 64-bit ASLR, no executable data, Control Flow Guard, security cookie. | the same test |
 | SQLite and OpenSSL | Built without plung's warning flags, and on Windows without Control Flow Guard inside. The executable around them has the properties above. Both run under the sanitizers and valgrind only as far as plung uses them. | Accepted |
-| ASan and UBSan, TSan | One job each, without and with OpenSSL, for every change | to be confirmed on GitHub |
-| Fuzzing | Four targets, a minute each for every change, 30 minutes each night; also on Windows. Every build replays the corpus. | to be confirmed on GitHub |
-| clang-tidy with the static analyzer | Two jobs for every change, without and with OpenSSL | to be confirmed on GitHub |
+| ASan and UBSan, TSan | One job each, without and with OpenSSL, for every change | Passed on GitHub |
+| Fuzzing | Four targets, a minute each for every change, 30 minutes each night; also on Windows. Every build replays the corpus. | The runs for every change passed on GitHub; the nightly ones are to be confirmed |
+| clang-tidy with the static analyzer | Two jobs for every change, without and with OpenSSL | Passed on GitHub |
 | valgrind | Each night and for release tags | to be confirmed on GitHub |
 | Zeroization | Holds for keys, plaintext and messages (`plung_memzero`). | `python.keys`; `unit.test_ring`: `test_dropped_bytes_are_erased`; `unit.test_frame`: `test_trim_erases_consumed_bytes`; `unit.test_keyring`: `test_no_keys_left_on_stack`, `test_no_plaintext_left_on_heap`; `unit.test_det`: `test_nothing_left_on_stack` |
 | Locked memory | Holds. The master key while it is loaded, and the three keys that stay. Of the policy only the keyring, with the KEK and the wrapped DEKs, is in such pages (`src/policy/policy.c`); its rules are no secret and on the normal heap. Core dumps are off. If the system refuses the lock, the daemon warns and goes on. | `unit.test_mem`: `test_secret_memory`; `python.daemon`: `test_keys_stay_in_memory`; `python.keys` |
@@ -308,6 +308,8 @@ the same rights. This is the boundary of the security model.
 
 ## To be confirmed on GitHub
 
-The results of the jobs for sanitizers, fuzzing, clang-tidy and valgrind, and the
-comparison of the golden results between Linux and Windows, belong to a run of CI and
-are not claimed here.
+The jobs for sanitizers, fuzzing and clang-tidy, and the comparison of the golden
+results between Linux and Windows, passed in
+[the run for 2d4a8bb](https://github.com/plungware/plung/actions/runs/53181995059).
+The nightly jobs, valgrind and the long fuzzing runs, belong to a later run and are not
+claimed here.

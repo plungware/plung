@@ -11,8 +11,9 @@ Windows and Linux. This closes clearance gates 3, 4, 5, 6 and re-confirms
 
 ## Status
 
-Implemented. Still open is what only a run on GitHub can show: the nightly valgrind
-job and the comparison of Windows with Linux. How things that were left open have been
+Implemented. The golden results of Windows and Linux are identical in
+[the run for 2d4a8bb](https://github.com/plungware/plung/actions/runs/53181995059).
+Still open is the nightly valgrind job on GitHub. How things that were left open have been
 settled is under [Resolved ambiguities](#resolved-ambiguities).
 
 ## Entry criteria
@@ -112,7 +113,7 @@ settled is under [Resolved ambiguities](#resolved-ambiguities).
 
 ### CI — Windows + Linux parity
 
-- [ ] Parity run: the entire golden suite executes on both OSes and
+- [x] Parity run: the entire golden suite executes on both OSes and
   produces **identical** results (same vectors, same error codes, same
   ciphertext bytes); any divergence is a release blocker.
 
