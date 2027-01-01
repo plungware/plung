@@ -11,9 +11,8 @@ gate 4.
 
 ## Status
 
-Implemented. All exit criteria are met on Linux and Windows; the end-to-end test
-still has to run once in CI. How things that were left open have been settled is
-under [Resolved ambiguities](#resolved-ambiguities).
+Implemented. All exit criteria are met on Linux and Windows. How things that were
+left open have been settled is under [Resolved ambiguities](#resolved-ambiguities).
 
 ## Entry criteria
 
@@ -88,7 +87,7 @@ under [Resolved ambiguities](#resolved-ambiguities).
   `AUDIT_OVERFLOW` observed, reactor never blocks.
 - [x] Cap test: grow `plunged_audit` past 100 000 rows / 64 MB; cap behavior
   asserted exactly as specified.
-- [ ] `plungctl` e2e: all five subcommands exercised against a live temp
+- [x] `plungctl` e2e: all five subcommands exercised against a live temp
   database in CI (both OSes).
 
 ## Deliverables / artifacts
