@@ -5,7 +5,7 @@
 Produce the normative wire spec and implement the transport skeleton: framing
 layer, single-thread poll-based reactor with a `plung_io.h` platform shim,
 constant-time token-file auth with rate limiting, HELLO version-range
-negotiation, the 10-code error frame, and the connection accept loop. A dummy
+negotiation, the 12-code error frame, and the connection accept loop. A dummy
 echo server test over loopback TCP proves that the skeleton works.
 
 ## Entry criteria
@@ -38,7 +38,7 @@ echo server test over loopback TCP proves that the skeleton works.
 - [x] `plung_wire.h`: frame header struct, type-tag enum, version encoding
   (`uint16 = major << 8 | minor`), error-frame struct
   (`code | flags | msg_len | msg | stmt_id`), `PLUNG_MAX_FRAME = 1 MiB`.
-- [x] `plung_err.h`: the 10 error codes as an enum + flags constants (single
+- [x] `plung_err.h`: the 12 error codes as an enum + flags constants (single
   source of truth shared with `docs/v1/wire-spec.md`).
 
 ### `src/core/` — framing
@@ -95,7 +95,7 @@ echo server test over loopback TCP proves that the skeleton works.
   `RATE_LIMITED` after N failures and recovery after backoff.
 - [x] Version negotiation matrix: overlap succeeds (highest common); no
   overlap yields `VERSION_MISMATCH` with `FATAL_CONN`.
-- [x] Error frame golden-byte test: serialize each of the 10 codes and assert
+- [x] Error frame golden-byte test: serialize each of the 12 codes and assert
   exact wire bytes; flags bit0/bit1 asserted.
 - [x] libFuzzer harness for the frame parser, written in this phase and not
   deferred to Phase 6: `tests/fuzz/fuzz_frame_parser` linked against `src/core`
@@ -126,7 +126,7 @@ echo server test over loopback TCP proves that the skeleton works.
    delayed, asserted with a counter-based test (no timing-sensitive asserts).
 4. Version matrix test: `[1.0–1.2]` vs `[1.0–1.5]` negotiates `1.2`;
    `[2.0–2.1]` vs `[1.0–1.5]` yields `VERSION_MISMATCH | FATAL_CONN`.
-5. Golden error-frame bytes match the spec table for all 10 codes. A fuzz-lite
+5. Golden error-frame bytes match the spec table for all 12 codes. A fuzz-lite
    random byte stream over the parser does not crash or allocate beyond the
    1 MiB cap, and the committed libFuzzer frame-parser harness runs its short
    CI budget clean (long-budget fuzzing and the remaining two targets in
@@ -160,7 +160,8 @@ built as follows.
   ([wire-spec §2](../wire-spec.md)), so a frame at the cap carries
   1 MiB − 2 bytes of payload. Exit criterion 1 is tested with that largest
   payload and exit criterion 2 with `frame_len` = 1 MiB + 1.
-- **Error codes.** The ten codes of [wire-spec §9.1](../wire-spec.md) are used.
+- **Error codes.** The codes of [wire-spec §9.1](../wire-spec.md) are used: ten in this
+  phase, and two that later phases added.
   `AUDIT_OVERFLOW`, named in the task above, is not among them and has no wire
   code, which is why that task stays open.
 - **Violations without a code of their own** (malformed length, unknown type or

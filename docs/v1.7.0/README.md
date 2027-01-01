@@ -1,7 +1,7 @@
 # plung v1.7.0 — PostgreSQL and MySQL adapters
 
 > **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 22 below
+> documents in [docs/v1](../v1/README.md) stay in force until decision 23 below
 > is accepted. Until then plung stores data in its embedded SQLite only.
 
 ## Scope
@@ -15,7 +15,7 @@
 
 The design is in [adapters.md](adapters.md).
 
-## Decision 22 — The adapter moves data, the daemon keeps the keys
+## Decision 23 — The adapter moves data, the daemon keeps the keys
 
 Carries out the last sentence of
 [decisions.md §5](../v1/decisions.md#5-storage-engine), which planned external adapters.

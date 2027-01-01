@@ -1,7 +1,7 @@
 # plung v1.6.0 — Seal and open at the API layer
 
 > **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decisions 21 and 24
+> documents in [docs/v1](../v1/README.md) stay in force until decisions 22 and 25
 > below are accepted. Until then plung encrypts database columns only.
 
 ## Scope
@@ -17,7 +17,7 @@
 This is for values that leave the database: a message queue, a cache, an export, another
 service's storage. The design is in [seal-open.md](seal-open.md).
 
-## Decision 21 — Named contexts, never table columns
+## Decision 22 — Named contexts, never table columns
 
 Adds a second way to use plung next to the database driver of
 [decisions.md §1](../v1/decisions.md#1-middleware-placement).
@@ -49,7 +49,7 @@ Adds a second way to use plung next to the database driver of
   avoid.
 - *Let the caller choose the algorithm or key.* The policy decides, as for columns.
 
-## Decision 24 — Every client has its own token and rights
+## Decision 25 — Every client has its own token and rights
 
 Extends [decisions.md §4](../v1/decisions.md#4-transport), which has one token with full
 rights. The number follows the decisions already proposed for v1.7.0 and v1.8.0.

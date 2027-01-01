@@ -1,7 +1,7 @@
 # plung v1.5.0 — PKCS#11 and KMS key sources
 
 > **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 20 below
+> documents in [docs/v1](../v1/README.md) stay in force until decision 21 below
 > is accepted. Until then the master key comes from a file.
 
 ## Scope
@@ -14,7 +14,7 @@
 
 The design is in [key-sources.md](key-sources.md).
 
-## Decision 20 — Unwrap at start, in a separate program
+## Decision 21 — Unwrap at start, in a separate program
 
 Adds the sources that [decisions.md §10](../v1/decisions.md#10-master-key-source)
 announced.

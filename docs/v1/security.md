@@ -133,7 +133,7 @@ Deterministic mode is **explicit opt-in** (I4) and **experimental**. It is enabl
 
 | Property | v1 requirement |
 | --- | --- |
-| Permissions | Linux: `0600` file, `0755` directory (`/etc/plung/`). Windows: `%ProgramData%\plung\` DACL = service + Administrators + SYSTEM. |
+| Permissions | Linux: `0600` file, `0755` directory (`/etc/plung/`). Windows: `%ProgramData%\plung\` DACL = service + Administrators + SYSTEM. The service is the virtual account `NT SERVICE\plung`; the files belong to the Administrators. |
 | Open flags | `O_NOFOLLOW`: never follow a symlink when reading the key file. |
 | Load | Loaded once at daemon start; not re-read per request. `plungctl` loads it for each command that needs it, under the same rules. |
 | Memory | `mlock` the master key while it is loaded, and the KEK, the policy-auth key and the token as long as the daemon runs, to prevent swap-out. If the system refuses, the daemon warns and goes on. Core dumps are off. |
@@ -212,7 +212,7 @@ The **pointless (memory security)** principle requires the daemon's C core to be
 
 | Toolchain | Flags |
 | --- | --- |
-| GCC / Clang | `-Wall -Wextra -Werror`, `-fstack-protector-strong`, `-D_FORTIFY_SOURCE`, `-fstack-clash-protection`, `-Wl,-z,relro,-z,now`, C11 |
+| GCC / Clang | `-Wall -Wextra -Werror`, `-fstack-protector-strong`, `-D_FORTIFY_SOURCE`, `-fstack-clash-protection`, `-Wvla`, `-fPIE -pie`, `-Wl,-z,relro,-z,now`, C11 |
 | Windows / MSVC | `/GS`, `/sdl`, `/guard:cf` (the MSVC equivalents of the above) |
 
 CI also runs `clang-tidy` with `bugprone-*` and `cert-*` checks and the clang static analyzer. All of these run on every commit.
@@ -223,7 +223,7 @@ CI also runs `clang-tidy` with `bugprone-*` and `cert-*` checks and the clang st
 | --- | --- | --- |
 | AddressSanitizer + UndefinedBehaviorSanitizer | All tests (Linux) | Every commit |
 | ThreadSanitizer | Reactor/worker concurrency suite | Every commit |
-| valgrind | Full test run | Nightly |
+| valgrind | Full test run | Nightly, and for every release tag |
 
 **Zero sanitizer findings are required to merge.**
 
@@ -243,7 +243,7 @@ CI also runs `clang-tidy` with `bugprone-*` and `cert-*` checks and the clang st
 
 The following memory-hygiene controls are part of I8:
 
-- zeroization of key material (`explicit_bzero` / `SecureZeroMemory`, §5.1);
+- zeroization of key material (`explicit_bzero` / `SecureZeroMemory`, §5.1), and of the part of the stack that the crypto library has used;
 - `mlock` of the master key, the KEK, the policy-auth key and the token, and no core dumps (§5.1);
 - the **1 MiB frame cap** as a hard allocation bound;
 - keys never held in unbounded heap buffers;

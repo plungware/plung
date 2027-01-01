@@ -57,18 +57,19 @@ Stack, top to bottom:
 ```
 plung/
 ├── src/
-│   ├── core/         reactor, worker pool, config, error model, logging
+│   ├── core/         reactor, worker pool, single-writer queue, audit queue, error model
 │   ├── transform/    minimal C SQL parser, column-map resolution, statement analysis
-│   ├── policy/       policy engine, RCU snapshots, signed policy rows, fail-closed rules
+│   ├── policy/       RCU snapshots, signed policy rows, setup and upgrade of the database
 │   ├── crypto/       facade vtable + backends
-│   │   ├── openssl_backend.c  AES-256-GCM (default), ChaCha20-Poly1305
-│   │   └── det_siv_backend.c  AES-256-SIV (experimental, opt-in)
+│   │   └── backends/
+│   │       ├── openssl_backend.c  AES-256-GCM (default), ChaCha20-Poly1305
+│   │       └── det_siv_backend.c  AES-256-SIV (experimental, opt-in)
 │   ├── keyring/      key sources, wrapped DEKs, unwrapping for each operation
-│   ├── db/           SQLite embed, WAL, single-writer queue, schema migration
+│   ├── db/           SQLite embed, WAL, own tables, audit log, backup
 │   ├── ctl/          plungctl command implementations (policy/rotate/audit/inspect/doctor)
 │   └── transport/    loopback listener, token auth, frame codec, connection state
 ├── sdk/
-│   └── python/       first SDK: PEP 249 driver, framing client, conformance runner
+│   └── python/       first SDK: PEP 249 driver, framing client
 ├── tests/
 │   ├── conformance/  golden vectors shared by every SDK
 │   ├── fuzz/         fuzz targets: frames, SQL, policy, audit log
@@ -81,12 +82,12 @@ plung/
 
 | Module | Responsibility | Notes |
 | --- | --- | --- |
-| `src/core` | Reactor, bounded workers, config, error model | Owns process lifecycle |
-| `src/transform` | Minimal C SQL parser; resolves statement → column map | Fallback path when SDK does not declare a map |
-| `src/policy` | Policy evaluation, RCU snapshots, signed rows | Fail-closed on any ambiguity |
+| `src/core` | Reactor, bounded workers, single-writer queue, audit queue, error model | Owns process lifecycle. One writer, many readers |
+| `src/transform` | Minimal C SQL parser; resolves statement → column map; encrypts parameters and decrypts results | Compares its reading with the one of SQLite; fail-closed on any ambiguity |
+| `src/policy` | Signed rows, RCU snapshots, setup and upgrade of the database | Hard fail on a changed row |
 | `src/crypto` | Facade vtable over OpenSSL EVP backends | Backends swappable (future PKCS#11) |
 | `src/keyring` | Key sources, wrapping and unwrapping of DEKs | A DEK is unwrapped for one operation and wiped after it, never cached. The keyring is read through RCU snapshots |
-| `src/db` | Embedded SQLite, WAL, single-writer queue | One writer, many readers |
+| `src/db` | Embedded SQLite, WAL, plung's own tables, audit log, backup | |
 | `src/ctl` | `plungctl` subcommands | A process of its own that opens the database itself. Commands that change the policy or keys, or restore them, need the daemon to be stopped |
 | `src/transport` | Listener, token auth, frame codec | Loopback only in v1 |
 | `sdk/python` | PEP 249 driver + framing client | Built first; other SDKs mirror it |
@@ -182,14 +183,15 @@ A query that is slow (large scan, expensive predicate) must not stall other conn
     │                  │                       │                  │    t.ssn → ENCRYPT│
     │                  │                       │                  │    t.name → plain │
     │                  │                       │                  │                   │
-    │                  │                       │                  │ 4. for each bound │
+    │                  │  ◄── PREPARED ────────│◄─────────────────│                   │
+    │                  │ 4. frame EXEC         │                  │                   │
+    │                  │    params as          │                  │                   │
+    │                  │    tagged values      │                  │                   │
+    │                  │──────────────────────►│─────────────────►│                   │
+    │                  │                       │                  │ 5. for each bound │
     │                  │                       │                  │    column:        │
     │                  │                       │                  │    AEAD encrypt   │
     │                  │                       │                  │    (AAD=table.col)│
-    │                  │                       │                  │                   │
-    │                  │                       │                  │ 5. frame EXEC    │
-    │                  │                       │                  │    params as      │
-    │                  │                       │                  │    tagged values  │
     │                  │  ◄── DONE (row_count) ─│──────────────────│──────────────────►│
     │                  │                       │                  │  single-writer   │
     │◄── execute() ok ─│                       │                  │  queue, WAL commit│
@@ -198,11 +200,11 @@ A query that is slow (large scan, expensive predicate) must not stall other conn
 Step by step:
 
 1. **SDK PREPARE.** The SDK sends the statement text plus an ordered column map declaring which bound parameter maps to which `table.column` (or `null` for unmapped). This is the primary mapping mechanism; the daemon's minimal C SQL parser is only a fallback (see [decisions.md](decisions.md) §3).
-2. **Dispatch.** The reactor hands the prepared statement to a worker.
-3. **Policy lookup.** The worker reads the current policy snapshot (RCU, lock-free). Each mapped column resolves to an action: encrypt with a specific key/algo, or pass through.
-4. **Encrypt.** For every column whose policy says encrypt, the worker performs an AEAD operation using the column's DEK, with **AAD = `table.column`** so the ciphertext is cryptographically bound to its column. Columns with no policy are written as plaintext.
-5. **EXEC.** The worker sends the parameters as tagged typed values. The daemon enqueues the write to the single-writer queue.
-6. **Commit and DONE.** The single writer commits in WAL mode, together with any pending policy change in the same transaction. The daemon replies with `DONE` carrying `row_count`.
+2. **Dispatch.** The reactor hands the request to a worker.
+3. **Policy lookup.** The worker reads the current policy snapshot (RCU, lock-free). Each mapped column resolves to an action: encrypt with a specific key/algo, or pass through. The answer is `PREPARED` with a handle.
+4. **SDK EXEC.** The SDK sends the handle and the parameters as tagged typed values. The daemon puts the request into the single-writer queue.
+5. **Encrypt.** For every column whose policy says encrypt, the writer performs an AEAD operation using the column's DEK, with **AAD = `table.column`** so the ciphertext is cryptographically bound to its column. Columns with no policy are written as plaintext.
+6. **Commit and DONE.** The writer commits in WAL mode, or at the `COMMIT` of the client if it has opened a transaction. The daemon replies with `DONE` carrying `row_count`.
 
 ### 4.2 Read path — `SELECT`
 
@@ -241,8 +243,8 @@ Step by step:
 
 1. **SDK PREPARE.** The SDK declares the ordered list of result columns it expects, so the daemon knows which result position corresponds to which `table.column`.
 2. **Dispatch.** The reactor hands the query to a worker.
-3. **Policy lookup.** The worker resolves each result column's policy from the RCU snapshot.
-4. **Read.** The worker reads through a WAL snapshot, which does not block the writer or other readers.
+3. **Policy lookup.** The worker resolves each result column's policy from the RCU snapshot and answers with `PREPARED`.
+4. **Read.** The SDK sends `EXEC`, and the worker reads through a WAL snapshot, which does not block the writer or other readers.
 5. **Decrypt.** For each cell whose column policy says decrypt, the worker checks the ciphertext magic, performs AEAD decryption, and **verifies the AAD matches `table.column`**. A mismatch or authentication failure is a per-statement error (see [wire-spec.md](wire-spec.md) §9), never a silent pass-through.
 6. **ROWS then DONE.** Results stream back as chunked `ROWS` frames (bounded by 64 KiB or 64 rows, whichever comes first; a single larger row has a frame for itself), terminated by `DONE` carrying `row_count`.
 

@@ -45,7 +45,7 @@ Every message is one length-prefixed frame:
 | Field | Size | Description |
 | --- | --- | --- |
 | `frame_len` | 4 bytes | Length of the remaining frame bytes (`version + type + payload`). Excludes itself. |
-| `version` | 1 byte | Protocol version of this frame (see §11). |
+| `version` | 1 byte | Major part of the protocol version of this frame: `0x01` for all of 1.x (see §11). |
 | `type` | 1 byte | Message type (§4). |
 | `payload` | `frame_len - 2` | Type-specific body. |
 
@@ -78,7 +78,7 @@ HELLO ──► AUTH ──► PREPARE ──► EXEC ──► ROWS* ──► 
 
 | Type byte | Name | Direction |
 | --- | --- | --- |
-| `0x01` | `HELLO` | C→S |
+| `0x01` | `HELLO` | C→S, and S→C as the answer |
 | `0x02` | `AUTH` | C→S |
 | `0x03` | `AUTH_OK` | S→C |
 | `0x04` | `PREPARE` | C→S |
@@ -186,7 +186,7 @@ The `PREPARE` payload contains:
 | --- | --- | --- |
 | `code` | 2 bytes | Error code (table below). |
 | `flags` | 1 byte | `bit0 = FATAL_CONN`, `bit1 = RETRYABLE`. Other bits reserved (`0`). |
-| `msg_len` | 2 bytes | Length of `msg` in bytes. |
+| `msg_len` | 2 bytes | Length of `msg` in bytes. The daemon sends at most 255. |
 | `msg` | `msg_len` | UTF-8 human-readable message (see the rule below). |
 | `stmt_id` | 4 bytes | Related statement handle, or `0xFFFFFFFF` if none. |
 
@@ -237,7 +237,7 @@ Two codes describe what happened to the data:
 - On `HELLO`, the daemon advertises its supported `min`–`max` range.
 - The SDK picks the **highest common version** in `[min, max]` and uses it for the session.
 - If no version overlaps, the daemon replies `VERSION_MISMATCH` (`FATAL_CONN`).
-- Every frame carries its own `version` byte so mid-session drift is detectable.
+- Every frame carries the major version, so a peer that speaks another protocol is noticed at once.
 
 ```
 SDK HELLO:  client_min .. client_max
@@ -251,7 +251,7 @@ if no overlap  →  ERR VERSION_MISMATCH (FATAL_CONN)
 
 | Message | Payload |
 | --- | --- |
-| `HELLO` | `client_min(u16)`, `client_max(u16)` |
+| `HELLO` | `client_min(u16)`, `client_max(u16)`; in the answer `daemon_min(u16)`, `daemon_max(u16)` |
 | `AUTH` | `token` (32 raw bytes) |
 | `AUTH_OK` | `server_version(u16)`, the version chosen for the session (§11); `conn_id(u32)` |
 | `PREPARE` | stmt text + column map (§7.1) |

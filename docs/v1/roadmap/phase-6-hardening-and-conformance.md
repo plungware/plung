@@ -140,7 +140,7 @@ settled is under [Resolved ambiguities](#resolved-ambiguities).
 2. **Gate 3 green**: the 4 DET vectors pass, with the DET policy flag
    required (flag-off rejection also asserted).
 3. **Gate 4 green**: frame-parser fuzz runs the fixed budget with zero
-   crashes/leaks; no-input-in-messages fuzz passes across all 10 codes and
+   crashes/leaks; no-input-in-messages fuzz passes across all 12 codes and
    all 11 events (extends gates already seeded in Phase 5).
 4. **Gates 1–2 re-confirmed**: Phase 5 rotate/audit evidence tests re-run
    green inside this phase's full suite.

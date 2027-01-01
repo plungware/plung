@@ -1,7 +1,7 @@
 # plung v1.3.0 — Deterministic encryption out of experimental
 
 > **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 18 below
+> documents in [docs/v1](../v1/README.md) stay in force until decision 19 below
 > is accepted. Until then deterministic mode is experimental and off by default.
 
 ## Scope
@@ -19,7 +19,7 @@ AES-256-SIV. That is settled: v1.0 uses AES-256-SIV
 The analysis is in [deterministic.md](deterministic.md). Changing the key of a
 deterministic column depends on [v1.1.0](../v1.1.0/reencrypt.md#5-deterministic-columns).
 
-## Decision 18 — Promotion on evidence, not on age
+## Decision 19 — Promotion on evidence, not on age
 
 Would remove the word "experimental" from
 [decisions.md §15](../v1/decisions.md#15-aes-256-siv-for-deterministic-encryption) and

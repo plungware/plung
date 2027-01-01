@@ -1,7 +1,7 @@
 # plung v1.8.0 — FIPS-validated crypto path
 
 > **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 23 below
+> documents in [docs/v1](../v1/README.md) stay in force until decision 24 below
 > is accepted. **No released version of plung uses a FIPS-validated module.**
 
 ## Scope
@@ -14,7 +14,7 @@
 
 The design is in [fips.md](fips.md).
 
-## Decision 23 — A separate build, one algorithm, no fallback
+## Decision 24 — A separate build, one algorithm, no fallback
 
 Uses the place that [decisions.md §6](../v1/decisions.md#6-crypto-backend) kept free for a
 FIPS module.

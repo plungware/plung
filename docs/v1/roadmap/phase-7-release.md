@@ -8,36 +8,32 @@ setup docs, systemd unit + Windows service notes, container example with
 secret-file mounts), finalize NOTICE, prepare the announcement, and seed the
 v1.1 backlog.
 
+## Status
+
+Prepared, not released. What can be built and tried without a release is there and
+ticked below. An open box is one that only the release itself, GitHub or the owner of
+the project can finish, and a note says what is missing. Nothing has been published,
+and the clearance is not signed. How things that were left open have been settled is
+under [Resolved ambiguities](#resolved-ambiguities).
+
 ## Entry criteria
 
 - **Phase 6 exit green**: all six clearance gates pass in CI on Windows and
   Linux; security review has zero open critical/high findings.
 - All implementation phases (0–5) done; no open release-blocking issues.
 
-## Delivered early
-
-Parts of this phase already exist. They do not complete any task below, so the
-boxes stay open:
-
-- A documentation site with a link checker, and a container image with a smoke
-  test, are built for every push and pull request
-  ([pipeline.yml](../../../.github/workflows/pipeline.yml)).
-- The same pipeline publishes both, for stable release tags only
-  ([container.md](../../container.md)). Still missing: the check for a signed
-  clearance file, the Windows and Linux binaries, and the image test with
-  mounted secrets and a working daemon.
-
 ## Tasks by module
 
 ### `docs/` — complete and link the v1 doc set
 
-- [ ] Verify `docs/v1/` is complete: `README.md`, `architecture.md`,
+- [x] Verify `docs/v1/` is complete: `README.md`, `architecture.md`,
   `decisions.md`, `wire-spec.md`, `security.md`, `integration.md`,
   `release-clearance.md`, plus this roadmap. Every internal link resolves
   (link-checker job in CI).
-- [ ] Docs match what ships: wire spec matches the golden-suite
+- [x] Docs match what ships: wire spec matches the golden-suite
   behavior, architecture matches the reactor/worker design, integration doc
   matches `sdk/python` as built.
+  *Compared with the code, and the sentences that differed are corrected.*
 - [ ] Update what the documentation says about the time before the release, in
   the same change that sets the version to `1.0.0`: the
   [installation guide](../../installation.md) (status, download of the
@@ -47,7 +43,7 @@ boxes stay open:
   gate refuses a stable tag while known sentences of this kind are left
   (`release-gate.sh check-docs`), and CI refuses the change of the version. Both
   only find the wording listed in the script, so read the pages as well.
-- [ ] Quickstart in the top-level `README.md`: build, generate token + master
+- [x] Quickstart in the top-level `README.md`: build, generate token + master
   key, run server, run the Python demo.
 
 ### Release clearance (the 6 gates)
@@ -57,7 +53,7 @@ boxes stay open:
   1. `rotate --check` + stale-key test
   2. audit chain verify + ordering test
   3. DET policy flag + 4 vectors
-  4. 10 codes + fuzz no-input-in-messages
+  4. 12 codes + fuzz no-input-in-messages
   5. frame/chunk/stmt-cache/version/UTC-decimal conformance vs every shipped
      SDK (v1 ships **Python only**: one SDK, full suite)
   6. memory safety: ASan+UBSan clean on all tests, TSan clean on the
@@ -66,19 +62,26 @@ boxes stay open:
      valgrind nightly clean
 - [ ] Record sign-off (who/when/evidence) in `docs/v1/release-clearance.md`;
   checklist is merge-blocking, with no tag before all six are green.
+  *The gate refuses a stable tag without a complete and signed record
+  (`release-gate.sh check-clearance`). The record itself is open.*
 
 ### Packaging (static binary, services, container)
 
 - [ ] Single static binary: Release build of the server (static OpenSSL
   3.x + embedded SQLite) plus `plungctl`; reproducible build notes; artifact
   uploaded by the tag pipeline for Windows and Linux.
-- [ ] Token & key setup docs: generate 256-bit token file, generate the
+  *Built, packed and checked for every change; see
+  [reproducible builds](../../reproducible-builds.md). The upload runs for the first
+  time with the first tag.*
+- [x] Token & key setup docs: generate 256-bit token file, generate the
   32-byte master key (base64), set `0600` / Windows DACL, location defaults,
   rotation pointer to `plungctl rotate`.
 - [ ] systemd unit example (hardening directives: `NoNewPrivileges`,
   `ProtectSystem`, `ReadOnlyPaths` for token/key) + Windows service notes
   (service wrapper / `sc.exe` instructions, DACL on the secret files).
-- [ ] Container example with secret-file mounts: token and master key
+  *[Written](../../services.md), and the systemd part was run on a clean system. The
+  Windows part has to pass in CI first.*
+- [x] Container example with secret-file mounts: token and master key
   mounted read-only as secrets (**never** baked into the image, **never** passed
   as env vars); loopback-only port exposure documented; compose/k8s snippet.
 
@@ -88,34 +91,45 @@ boxes stay open:
   documentation site back to an earlier stable release. It can only choose a
   version that passed the release gate and whose image has a valid provenance
   attestation; it re-tags that image and never builds or publishes a new one.
+  *[Written](../../../.github/workflows/rollback.yml), never run on GitHub.*
 - [ ] Runs from `main` only, asks for confirmation through a protected
   environment, and shares the concurrency groups of the publishing jobs.
-- [ ] A re-run of the withdrawn release must not move the tags or the site
+  *The environment `rollback` exists and has two reviewers, and whoever starts a rollback
+  cannot approve it. Never run on GitHub.*
+- [x] A re-run of the withdrawn release must not move the tags or the site
   forward again; the next higher stable release does.
 - [ ] The decision logic is a tested script, like the release gate. Dry run
   before `v1.0.0`.
-- [ ] Rollback guide: pinning a version, withdrawing a release, and restoring a
+  *The script is tested. A dry run on GitHub needs two releases, see below.*
+- [x] Rollback guide: pinning a version, withdrawing a release, and restoring a
   database backup when the bad release had upgraded the schema (Phase 3).
 
 ### `NOTICE` and licensing
 
-- [ ] Finalize NOTICE contents: Apache-2.0 core attribution, OpenSSL
+- [x] Finalize NOTICE contents: Apache-2.0 core attribution, OpenSSL
   (license notice for static linking), SQLite (public domain), any vendored
   test-harness third-party code, and the MIT notice for `sdk/`.
-- [ ] Verify LICENSE/NOTICE placement in the release tarball/artifacts.
+- [x] Verify LICENSE/NOTICE placement in the release tarball/artifacts.
 
 ### Announcement readiness
 
 - [ ] Release notes for v1.0.0 (features, limits, experimental DET caveat,
   security contact).
-- [ ] `SECURITY.md` disclosure policy live; versioning policy stated
+  *[Draft](../../releases/v1.0.0.md). The gate refuses it until the draft note is
+  gone.*
+- [x] `SECURITY.md` disclosure policy live; versioning policy stated
   (semver from v1.0.0).
+  *[Security policy](../../../SECURITY.md), with private reporting switched on, and
+  [versions](../../versioning.md).*
 - [ ] Demo + quickstart verified from a clean machine following only the docs
   (dry run on both OSes).
+  *Followed from a fresh clone: on Linux in an Ubuntu system without build tools, on
+  Windows on a machine that had Visual Studio, Git and Python already.*
 
 ### v1.1 backlog seeding
 
-- [ ] Seed the v1.1 backlog (issue tracker + `docs/` backlog note):
+- [ ] Seed the v1.1 backlog (issue tracker + `docs/` backlog note).
+  *The [note](../../backlog.md) is there, the issues are not.*
   - rotation re-encrypt tool (beyond decrypt-old/add-new + `--check/--retire`)
   - TLS transport (beyond loopback + token file)
   - DET promotion from experimental to supported (or documented sunset)
@@ -171,3 +185,48 @@ boxes stay open:
 
 **M**: 1–2 weeks for packaging, docs finalization, and the sign-off dry runs.
 Buffer a few days for fixes surfaced by the clean-machine announcement test.
+
+## Resolved ambiguities
+
+Where this file and the other documents differed or left room, Phase 7 was built as
+follows.
+
+### Programs
+
+- **"Static"** means OpenSSL and SQLite. The Linux programs use the glibc of the system,
+  2.34 or newer. A static glibc would need replacing for every one of its security fixes.
+- **One build for Linux.** The archive has the programs of the container image, so what
+  was tested in the image is what people download.
+- **The configuration of OpenSSL on the machine is ignored.** With a static OpenSSL it
+  could still load a library into the process with the keys.
+- **Windows service.** plung registers with Windows itself, with the option
+  `--service-log`. So no wrapper of somebody else runs with access to the keys. The
+  service has an account of its own, which the check of the key files accepts.
+
+### Clearance
+
+- **Signed** means a line with name and date in a block of a strict form. It stands in
+  the repository, and the signed tag covers it. The gate compares the tagged commit with
+  the one that was checked: only the clearance document may differ.
+- **Dates** may be up to 14 hours ahead of UTC, because the day begins earlier in the east.
+
+### Publishing
+
+- **Nothing is replaced.** If the pipeline runs again for a tag, the image and the files
+  that are there stay. If they have no valid provenance, it stops.
+- **The GitHub release comes last**, when everything that its notes speak about exists.
+- **The Python package** is a file of the release. Publishing it on PyPI needs an account
+  and is not part of the pipeline.
+
+### Rollback
+
+- **Withdrawn releases** are a list on `main`, so taking one back is a reviewed change, and
+  the pipeline reads the same list.
+- **Only the newest release that is left** can take the place. Any other would give people
+  a version that was replaced already.
+- **The documentation** of the older version comes from the files of its release, because
+  a new build could differ.
+- **Dry run before `v1.0.0`:** before the first release there is no image and no
+  provenance. The tests run the decisions with prepared answers of GitHub, and the move of
+  image tags was tried with a local registry. The dry run on GitHub is possible from the
+  second release on.

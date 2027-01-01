@@ -77,7 +77,7 @@ next phases build on under [Interfaces for Phases 4 and 5](#interfaces-for-phase
 - [x] Prepared-statement cache: `stmt_id` is `uint32`, LRU of 256 per
   connection, eviction issues `CLOSE`; cache keyed by (sql, colmap digest,
   policy snapshot version) so a policy swap invalidates safely.
-- [x] Parser fallback (`src/policy/`): minimal SQL parser for
+- [x] Parser fallback (`src/transform/`): minimal SQL parser for
   single-table INSERT/UPDATE and plain SELECT projections **only**. Anything
   else without an SDK colmap is **FAIL-CLOSED** with
   `POLICY_MAP_UNAVAILABLE` (never a silent pass-through).
@@ -230,9 +230,9 @@ Nothing in the [wire specification](../wire-spec.md) had to change.
 
 ### Statements
 
-- **Place of the parser.** This file says `src/policy/`, while
-  [architecture §2](../architecture.md) and [security §8.4](../security.md) say
-  `src/transform/`. It is in `src/transform/`.
+- **Place of the parser.** This file first said `src/policy/`. It is in
+  `src/transform/`, as [architecture §2](../architecture.md) and
+  [security §8.4](../security.md) say.
 - **Two readings have to agree.** SQLite reports through its authorizer which
   tables and columns a statement really touches, including those behind views,
   triggers and foreign keys. plung's own parser, or for a query it cannot read

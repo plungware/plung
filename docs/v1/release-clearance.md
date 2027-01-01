@@ -103,6 +103,30 @@ v1 is cleared for release only when:
 
 1. All **six gates** in §1 pass on the release candidate.
 2. Every SDK marked **IN v1** passes **Gate 5**.
-3. No clearance item is waived without a written exception referencing the affected gate.
+3. Nothing is waived. If a gate cannot pass, the gate is changed first, in a change of this document that is reviewed on its own.
+
+The record below is the sign-off. The release pipeline reads it from the tagged commit and publishes nothing without it (`check-clearance` in `.github/scripts/release-gate.sh`).
+
+```text
+clearance record
+release: open
+candidate: open
+gate 1: open
+gate 2: open
+gate 3: open
+gate 4: open
+gate 5: open
+gate 6: open
+signed: open
+end of record
+```
+
+How to fill it in:
+
+- `release:` is the tag, `v1.0.0`. `candidate:` is the full commit that the gates were checked on. It has the version, the documentation and the notes of the release already.
+- `gate N:` becomes `gate N: green | LOGIN | YYYY-MM-DD | URL`: who has checked the gate, when, and the evidence. Evidence is one or more links into this repository, separated by spaces, such as `https://github.com/plungware/plung/actions/runs/…`. A gate without evidence stays `open`.
+- `signed:` becomes `signed: LOGIN | YYYY-MM-DD`, when all six are green. Only the owner of the project signs.
+- The record has these eleven lines and no others. Put remarks outside of it.
+- After the candidate, nothing but this file may change before the tag. Any other change needs a new candidate, and the gates are checked again.
 
 See [README.md](README.md) for the full documentation index and [roadmap/README.md](roadmap/README.md) for release sequencing.

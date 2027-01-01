@@ -31,6 +31,8 @@ them. The review found these defects, which are fixed:
 | Requests and answers stayed in the buffers of an open connection | decrypted values were in memory longer than needed | buffers are wiped as soon as they are empty or sent |
 | One connection could keep the event loop busy | other clients waited behind a large result | each connection gets a limited turn |
 | The event loop read more input while whole requests were still waiting | a client that sent many requests without waiting for the answers could be disconnected | waiting requests come first (`slot_read` in `src/core/reactor.c`); tests `integration.test_reactor`: `test_pipelined_requests`, `test_pipelined_requests_slow_reader` |
+| On Linux, ChaCha20-Poly1305 of OpenSSL left a copy of its key on the stack | the DEK of a column with that algorithm could be found in the memory of the daemon after an operation | the stack below is wiped after every call with a key (`plung_stack_wipe`); test `unit.test_stack_wipe` |
+| OpenSSL read the `openssl.cnf` of the machine | whoever could write that file could load a library into the daemon | it is ignored; test `python.daemon`: `test_ignores_the_configuration_of_openssl` |
 
 Accepted risks that an operator should know, the most important first:
 
@@ -77,7 +79,8 @@ The row is not bound: see [risk 13](#risk-13-values-can-be-moved-between-rows).
 - The daemon reads the master key, derives two keys and wipes it (`with_master_key` in
   `src/core/daemon_main.c`). It keeps the KEK, the policy-auth key and the token.
 - DEKs are unwrapped for one operation and wiped after it (`seal_encoded` and
-  `plung_keyring_open` in `src/keyring/keyring.c`). Nothing caches them.
+  `plung_keyring_open` in `src/keyring/keyring.c`). Nothing caches them. What OpenSSL
+  leaves on the stack is wiped as well (`plung_stack_wipe` in `src/crypto/mem.c`).
 - `plung_keyring_export` writes wrapped DEKs only.
 - The SDK has no cryptography: `python.sdk`: `test_package.py`.
 
@@ -145,24 +148,24 @@ decimal number in its own types, as the [guide](python.md) explains.
 | The token is compared in constant time | Holds. `plung_auth_verify` (`src/transport/plung_auth.c`) visits all 32 bytes. Only the length, which is no secret, ends it early. | `unit.test_constant_time`, when it runs under valgrind: it marks the token as undefined, and valgrind reports any branch that depends on it |
 | Other secret comparisons | Argued. Tags are compared by OpenSSL, signatures of the policy by `same_mac`, which is written like the token comparison. The key files are decoded without branches on valid characters. | results only |
 | No value, SQL or key in logs, events and errors | Holds. Error texts are literals, and `plung_error_format` accepts numbers only. An event has no field for a value. | `python.canary`, for all 12 error codes and, with `integration.test_auditor`: `test_encrypt_fail`, all 11 events; `unit.test_error_frame`: `test_messages_cannot_carry_strings`; `fuzz_sql_parser`, which knows every text |
-| Key files of others are refused | Holds. The checks look at the opened file, so it cannot be exchanged after them. Linux: no link, regular file, mode `0600`, own or root's. Windows: owner and every entry of the access list are checked, no link. Content: exactly 44 characters. | `unit.test_key_file`; `unit.test_auth`: `test_load_refuses_bad_files`, `test_load_refuses_bad_content`; `python.daemon`: `test_refuses_missing_directory_and_readable_secret` |
+| Key files of others are refused | Holds. The checks look at the opened file, so it cannot be exchanged after them. Linux: no link, regular file, mode `0600`, own or root's. Windows: owner and every entry of the access list are checked, no link; besides the user, the system and administrators, only the account of a service named `plung` may be in the list. Content: exactly 44 characters. | `unit.test_key_file`; `unit.test_auth`: `test_load_refuses_bad_files`, `test_load_refuses_bad_content`; `python.daemon`: `test_refuses_missing_directory_and_readable_secret` |
 
 ## Memory-safety checklist
 
 | Control | State | Checked by |
 | --- | --- | --- |
-| Safe-C subset | Holds. No forbidden function, no array of variable length. The C allocator is called in `src/core/alloc.c` only, whose functions check sizes for overflow. | `python.hardening`: `test_rules_for_c_code`, `test_no_arrays_of_variable_length`; `unit.test_alloc` |
+| Safe-C subset | Holds. No forbidden function, no array of variable length, which GCC and Clang refuse as well (`-Wvla`). The C allocator is called in `src/core/alloc.c` only, whose functions check sizes for overflow. | `python.hardening`: `test_rules_for_c_code`, `test_no_arrays_of_variable_length`; `unit.test_alloc` |
 | No exceptions for tools | Holds. Nothing in `src` or `include` switches a warning or a check off. | `python.hardening`: `test_rules_for_c_code` |
 | Parser depth | Holds. The SQL parser has a stack of fixed size instead of recursion; the other parsers have no nesting. | `unit.test_sql`: `test_depth` |
 | Flags for each source file | Holds, with GCC, Clang and MSVC. | `python.hardening`: `test_every_source_file_is_protected` |
-| Linux executables | Holds: position-independent, full RELRO, no executable stack, no memory that is writable and executable, stack protector, in optimized builds also fortified functions. | `python.hardening`: `test_executables` reads the built files |
+| Linux executables | Holds: position-independent, full RELRO, no executable stack, no memory that is writable and executable, stack protector, in optimized builds also fortified functions. | `python.hardening`: `test_executables` reads the built files, and in the pipeline also those of the container image and the Linux archive |
 | Windows executables | Holds: 64-bit ASLR, no executable data, Control Flow Guard, security cookie. | the same test |
 | SQLite and OpenSSL | Built without plung's warning flags, and on Windows without Control Flow Guard inside. The executable around them has the properties above. Both run under the sanitizers and valgrind only as far as plung uses them. | Accepted |
 | ASan and UBSan, TSan | One job each, without and with OpenSSL, for every change | Passed on GitHub |
 | Fuzzing | Four targets, a minute each for every change, 30 minutes each night; also on Windows. Every build replays the corpus. | The runs for every change passed on GitHub; the nightly ones are to be confirmed |
 | clang-tidy with the static analyzer | Two jobs for every change, without and with OpenSSL | Passed on GitHub |
 | valgrind | Each night and for release tags | to be confirmed on GitHub |
-| Zeroization | Holds for keys, plaintext and messages (`plung_memzero`). | `python.keys`; `unit.test_ring`: `test_dropped_bytes_are_erased`; `unit.test_frame`: `test_trim_erases_consumed_bytes`; `unit.test_keyring`: `test_no_keys_left_on_stack`, `test_no_plaintext_left_on_heap`; `unit.test_det`: `test_nothing_left_on_stack` |
+| Zeroization | Holds for keys, plaintext and messages (`plung_memzero`). | `python.keys`; `unit.test_stack_wipe`; `unit.test_ring`: `test_dropped_bytes_are_erased`; `unit.test_frame`: `test_trim_erases_consumed_bytes`; `unit.test_keyring`: `test_no_keys_left_on_stack`, `test_no_plaintext_left_on_heap`; `unit.test_det`: `test_nothing_left_on_stack` |
 | Locked memory | Holds. The master key while it is loaded, and the three keys that stay. Of the policy only the keyring, with the KEK and the wrapped DEKs, is in such pages (`src/policy/policy.c`); its rules are no secret and on the normal heap. Core dumps are off. If the system refuses the lock, the daemon warns and goes on. | `unit.test_mem`: `test_secret_memory`; `python.daemon`: `test_keys_stay_in_memory`; `python.keys` |
 | 1 MiB for a frame | Holds. A larger length is refused before memory is allocated, and the buffers of a connection are bounded. | `unit.test_frame`: `test_largest_frame`, `test_reader_is_bounded`; `unit.test_ring`: `test_bounds`; `integration.test_engine`: `test_large_rows`; `python.golden`: `test_a_frame_above_1_mib` |
 
@@ -301,9 +304,6 @@ the same rights. This is the boundary of the security model.
   the sanitizers do, so `python.keys` makes them resolve theirs at the start, too.
 - What the operating system does with locked memory: the tests see that pages are
   locked, not that they never reach a disk.
-- The properties of the executable in the container image. The image is built with the
-  same flags and as a static position-independent executable, but
-  `python.hardening` does not look at it.
 - Permissions of directories (risk 4), and another program on the daemon's port (risk 9).
 
 ## To be confirmed on GitHub

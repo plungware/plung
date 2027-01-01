@@ -18,8 +18,8 @@ reproducible Windows + Linux baseline with statically linked OpenSSL 3.x.
 
 - [x] Create the directory tree exactly as consumed by later phases:
   - `src/core/`: reactor, framing, auth, error frames (Phase 1)
-  - `src/transform/`: transform engine, stmt cache (Phase 3)
-  - `src/policy/`: policy registry, SQL parser fallback (Phase 3)
+  - `src/transform/`: transform engine, SQL parser fallback, stmt cache (Phase 3)
+  - `src/policy/`: policy registry (Phase 3)
   - `src/crypto/backends/`: OpenSSL + DET backends (Phase 2)
   - `src/keyring/`: master key source, HKDF keyring (Phase 2)
   - `src/db/sqlite/`: SQLite embed, meta tables, single-writer queue (Phase 3)

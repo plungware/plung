@@ -116,7 +116,7 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 
 ## 6. Crypto backend
 
-**Decision.** The crypto backend is **OpenSSL EVP only** (vcpkg on Windows / `libssl-dev` on Linux, pinned 3.x, static). Crypto sits behind a facade vtable so that backends stay swappable (future PKCS#11).
+**Decision.** The crypto backend is **OpenSSL EVP only** (built by vcpkg on Windows and Linux, pinned 3.x, static). Crypto sits behind a facade vtable so that backends stay swappable (future PKCS#11).
 
 **Rationale.**
 - EVP is a well-audited interface that provides AEAD and is constant-time-capable. Using it directly avoids hand-written crypto.
@@ -188,7 +188,7 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 
 ## 10. Master key source
 
-**Decision.** The master key comes from a pluggable `plung_key_source` struct. The default source is a file containing base64 (RFC 4648) of **exactly 32 bytes**, parsed strictly. The locations are `/etc/plung/` on Linux (`0600`, dir `0755`) and `%ProgramData%\plung\` on Windows (DACL: service + Administrators + SYSTEM), selected by config `master_key_file`. **A missing key fails closed.** Containers use secret files, never ENV. Later sources: `pkcs11`, `kms`, `prompt`.
+**Decision.** The master key comes from a pluggable `plung_key_source` struct. The default source is a file containing base64 (RFC 4648) of **exactly 32 bytes**, parsed strictly. The locations are `/etc/plung/` on Linux (`0600`, dir `0755`) and `%ProgramData%\plung\` on Windows (DACL: service + Administrators + SYSTEM), selected with the option `--master-key-file`; there is no default. **A missing key fails closed.** Containers use secret files, never ENV. Later sources: `pkcs11`, `kms`, `prompt`.
 
 **Rationale.**
 - With a pluggable source struct, PKCS#11/HSM and KMS can be added later without touching callers.
@@ -279,7 +279,7 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 - **No unchecked format strings**: `-Wformat-security` is on, and format strings are literals.
 
 **Compile-time hardening.**
-- GCC/Clang: `-Wall -Wextra -Werror`, `-fstack-protector-strong`, `-D_FORTIFY_SOURCE`, `-fstack-clash-protection`, `-Wl,-z,relro,-z,now`, **C11**.
+- GCC/Clang: `-Wall -Wextra -Werror`, `-fstack-protector-strong`, `-D_FORTIFY_SOURCE`, `-fstack-clash-protection`, `-Wvla`, `-fPIE -pie`, `-Wl,-z,relro,-z,now`, **C11**.
 - Windows/MSVC equivalents: `/GS`, `/sdl`, `/guard:cf`.
 - `clang-tidy` with `bugprone-*` and `cert-*` checks, plus the clang static analyzer.
 

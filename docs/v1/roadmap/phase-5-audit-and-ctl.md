@@ -110,7 +110,7 @@ left open have been settled is under [Resolved ambiguities](#resolved-ambiguitie
    correct `seq`; chain head survives process restart.
 3. **Gate 4 (logging) green**: canary fuzz across queries/errors/events shows
    zero occurrences of input bytes in logs, error `msg` fields, and audit
-   metadata, across all 10 codes and all 11 events.
+   metadata, across all 12 codes and all 11 events.
 4. Overflow: >10k queued events give drop-oldest + exactly one `AUDIT_OVERFLOW`
    signal, reactor latency unaffected (asserted by a probe).
 5. Caps enforced at 100 000 rows / 64 MB with the specified behavior.

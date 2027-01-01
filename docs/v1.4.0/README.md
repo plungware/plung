@@ -1,7 +1,7 @@
 # plung v1.4.0 — Go, Node, Dart and PHP SDKs
 
 > **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 19 below
+> documents in [docs/v1](../v1/README.md) stay in force until decision 20 below
 > is accepted. v1.0 ships the Python SDK only.
 
 ## Scope
@@ -14,7 +14,7 @@
 
 The design is in [sdks.md](sdks.md).
 
-## Decision 19 — One SDK at a time, each with its own version
+## Decision 20 — One SDK at a time, each with its own version
 
 Completes [integration.md §3](../v1/integration.md#3-build-order-and-rationale),
 which fixed the order **Python → Go → Node → Dart → PHP**.
