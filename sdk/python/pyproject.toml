@@ -12,7 +12,7 @@ requires-python = ">=3.11"
 authors = [{ name = "The plung contributors" }]
 keywords = ["database", "encryption", "sqlite", "dbapi", "pep249"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",

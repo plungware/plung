@@ -6,9 +6,6 @@ daemon, with a dialect for SQLAlchemy and a backend for Django. It replaces
 and decrypts the columns that its policy protects. The package contains no
 cryptography and never sees a key.
 
-**plung is in development and not ready for real data.** The
-[status](development.md#status) says what is missing.
-
 It runs on Linux and Windows with Python 3.11 or newer and needs nothing but
 the standard library. The SDK is MIT licensed, the daemon Apache-2.0.
 
@@ -17,24 +14,34 @@ the standard library. The SDK is MIT licensed, the daemon Apache-2.0.
 ### 1. Start a daemon
 
 Follow the [installation guide](installation.md) until the daemon runs on port
-7000. You then have a token file, `plung.token`, and a database that
+7000. You then have a directory with a token file, `plung.token`, and a database that
 `plung --init` has set up. The SDK never does that step for you.
 
 ### 2. Install the package
 
-There is no release on PyPI. Install it from the repository into a virtual
+The package is a file of the release, `plung-1.0.0-py3-none-any.whl`. Download and check
+it with the commands for the programs: [Use a release](installation.md#use-a-release)
+has them, only the name of the file is another one. Then install it in a virtual
 environment:
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate            # Windows: .venv\Scripts\Activate.ps1
-pip install ./sdk/python
+pip install ./plung-1.0.0-py3-none-any.whl
 ```
 
-For a framework, add its name: `pip install "./sdk/python[sqlalchemy]"`, and in the
-same way `django` or `fastapi`.
+For a framework, add its name in brackets: `sqlalchemy`, `django` or `fastapi`, as in
+`pip install "./plung-1.0.0-py3-none-any.whl[sqlalchemy]"`.
+
+The project does not publish on PyPI. Do not install a package named `plung` from there:
+it does not come from this project.
+
+In a clone of the repository, `pip install ./sdk/python` installs the package from
+source.
 
 ### 3. Store and read
+
+Run this in the directory with the token file, while the daemon runs:
 
 ```python
 import plung
@@ -60,8 +67,7 @@ connection.close()
 
 Until a column has a rule, its values are stored as they are. Stop the daemon and
 set the rules with
-[`plungctl`](installation.md#choose-the-columns-to-protect), which was built
-together with it:
+[`plungctl`](installation.md#choose-the-columns-to-protect), which comes with it:
 
 ```sh
 plungctl policy set people.email random --database data.db --master-key-file plung.key
@@ -75,7 +81,8 @@ the deterministic mode, which is experimental. Searching for `email` raises
 `ProgrammingError` with the code `NOT_SEARCHABLE`.
 
 [sdk/python/examples](../sdk/python/examples) has this as a program, and the
-same table with FastAPI and with Django.
+same table with FastAPI and with Django. The examples are in the repository, not in the
+package.
 
 ## Connecting
 

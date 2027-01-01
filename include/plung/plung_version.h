@@ -12,8 +12,8 @@
 /** Patch version of the plung release line. */
 #define PLUNG_VERSION_PATCH 0
 
-/** Development version of the 1.0.0 line; bumped per release. */
-#define PLUNG_VERSION_STRING "1.0.0-dev"
+/** Version of this source; changed for each release. */
+#define PLUNG_VERSION_STRING "1.0.0"
 
 #ifdef __cplusplus
 extern "C" {

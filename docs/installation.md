@@ -2,17 +2,91 @@
 
 This page takes you from nothing to a running daemon on Linux or Windows.
 
-**plung is in development and not ready for real data.** There is no release to
-download yet, so you build it from source. The [status](development.md#status)
-lists what works. Use this guide to try plung, not to protect anything.
+Get the programs in one of two ways: download a [release](#use-a-release), which is
+quicker, or build them from source. Everything after that is the same.
+
+Before you trust plung with real data, read what
+[stays visible](v1/security.md#11-disclosure-rules-principle-classified) in a protected
+database and which [risks are known](v1/decisions.md#16-accepted-risks-of-v1). Nobody
+independent has reviewed plung.
 
 | You want to | Go to |
 | --- | --- |
-| run plung on Linux | [Build on Linux](#build-on-linux), then [Set up and start on Linux](#set-up-and-start-on-linux) |
-| run plung on Windows | [Build on Windows](#build-on-windows), then [Set up and start on Windows](#set-up-and-start-on-windows) |
+| run plung on Linux | [Use a release](#use-a-release) or [Build on Linux](#build-on-linux), then [Set up and start on Linux](#set-up-and-start-on-linux) |
+| run plung on Windows | [Use a release](#use-a-release) or [Build on Windows](#build-on-windows), then [Set up and start on Windows](#set-up-and-start-on-windows) |
 | run plung in a container | [Container image](container.md) |
 | start plung with the machine | [Running plung as a service](services.md) |
-| use a release instead of a build | [Use a release](#use-a-release) |
+
+## Use a release
+
+Every release has these files on its
+[GitHub page](https://github.com/plungware/plung/releases):
+
+| File | Contents |
+| --- | --- |
+| `plung-VERSION-linux-x64.tar.gz` | `plung` and `plungctl` for Linux on x86-64 with glibc 2.34 or newer, for example Debian 12, Ubuntu 22.04 or RHEL 9 |
+| `plung-VERSION-windows-x64.zip` | `plung.exe` and `plungctl.exe` for 64-bit Windows 10, Windows Server 2016 or newer |
+| `plung-VERSION-py3-none-any.whl`, `plung-VERSION.tar.gz` | the [Python SDK](python.md) |
+| `plung-VERSION-docs.tar.gz` | this documentation as web pages |
+| `SHA256SUMS` | the checksums of the other files |
+
+OpenSSL and SQLite are inside the programs, so there is nothing else to install.
+
+The commands below download a file and check that the pipeline of this repository has
+built it from the tag of the release. They use the [GitHub CLI](https://cli.github.com),
+which needs a GitHub account for the check: run `gh auth login` once.
+
+### Download and check on Linux
+
+```sh
+version=1.0.0
+file=plung-$version-linux-x64.tar.gz
+gh release download "v$version" --repo plungware/plung --pattern "$file"
+gh attestation verify "$file" --repo plungware/plung \
+  --signer-workflow plungware/plung/.github/workflows/pipeline.yml \
+  --source-ref "refs/tags/v$version"
+```
+
+If the last command fails, stop here and do not unpack the file. Otherwise:
+
+```sh
+tar -xzf "$file"
+cd "plung-$version-linux-x64"
+./plung --version
+```
+
+Continue in this directory with [Set up and start on Linux](#set-up-and-start-on-linux).
+
+### Download and check on Windows
+
+In PowerShell:
+
+```powershell
+$version = "1.0.0"
+$file = "plung-$version-windows-x64.zip"
+gh release download "v$version" --repo plungware/plung --pattern $file
+gh attestation verify $file --repo plungware/plung `
+  --signer-workflow plungware/plung/.github/workflows/pipeline.yml `
+  --source-ref "refs/tags/v$version"
+```
+
+If the last command fails, stop here and do not unpack the file. Otherwise:
+
+```powershell
+Expand-Archive $file -DestinationPath .
+cd "plung-$version-windows-x64"
+.\plung.exe --version
+```
+
+The programs carry no Windows signature, so Windows may warn you when you start them.
+Continue in this directory with
+[Set up and start on Windows](#set-up-and-start-on-windows).
+
+### What the checksums show
+
+`sha256sum --check --ignore-missing SHA256SUMS` only finds a damaged download: whoever
+can replace a file can replace the checksums as well. On Windows, compare with
+`Get-FileHash`.
 
 ## Build on Linux
 
@@ -28,7 +102,7 @@ plung is linked with a pinned version of OpenSSL, which
 vcpkg at the commit that plung expects:
 
 ```sh
-git clone https://github.com/plungware/plung
+git clone --branch v1.0.0 https://github.com/plungware/plung
 cd plung
 export VCPKG_ROOT=$HOME/vcpkg
 baseline=$(sed -n 's/.*"builtin-baseline": "\([0-9a-f]*\)".*/\1/p' vcpkg.json)
@@ -44,10 +118,19 @@ your own checkout stays as it is. Then build:
 ```sh
 cmake --preset openssl-linux
 cmake --build build/openssl-linux --target plung plungctl
-build/openssl-linux/src/core/plung --version
 ```
 
-The first build takes several minutes because it includes OpenSSL.
+The first build takes several minutes because it includes OpenSSL. Put the two programs
+into one directory:
+
+```sh
+mkdir build/programs
+cp build/openssl-linux/src/core/plung build/openssl-linux/src/ctl/plungctl build/programs/
+cd build/programs
+./plung --version
+```
+
+Continue in this directory with [Set up and start on Linux](#set-up-and-start-on-linux).
 
 ## Build on Windows
 
@@ -58,7 +141,7 @@ development with C++", which includes CMake. Run all commands in the
 As on Linux, vcpkg builds the pinned OpenSSL:
 
 ```powershell
-git clone https://github.com/plungware/plung
+git clone --branch v1.0.0 https://github.com/plungware/plung
 cd plung
 $env:VCPKG_ROOT = "$HOME\vcpkg"
 $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
@@ -74,38 +157,20 @@ your own checkout stays as it is. Then build:
 ```powershell
 cmake --preset openssl-windows
 cmake --build build/openssl-windows --config Release --target plung plungctl
-.\build\openssl-windows\src\core\Release\plung.exe --version
 ```
 
-The first build takes several minutes because it includes OpenSSL.
+The first build takes several minutes because it includes OpenSSL. Put the two programs
+into one directory:
 
-## Use a release
-
-There is no release to download yet. Every release will have these files on its
-[GitHub page](https://github.com/plungware/plung/releases):
-
-| File | Contents |
-| --- | --- |
-| `plung-VERSION-linux-x64.tar.gz` | `plung` and `plungctl` for Linux on x86-64 with glibc 2.34 or newer, for example Debian 12, Ubuntu 22.04 or RHEL 9 |
-| `plung-VERSION-windows-x64.zip` | `plung.exe` and `plungctl.exe` for 64-bit Windows 10, Windows Server 2016 or newer |
-| `plung-VERSION-py3-none-any.whl`, `plung-VERSION.tar.gz` | the [Python SDK](python.md) |
-| `plung-VERSION-docs.tar.gz` | this documentation as web pages |
-| `SHA256SUMS` | the checksums of all files |
-
-OpenSSL and SQLite are inside the programs, so there is nothing else to install.
-Before you unpack a file, check that the pipeline of this repository has built it
-from the tag of the release. The [GitHub CLI](https://cli.github.com) does that:
-
-```sh
-gh attestation verify plung-VERSION-linux-x64.tar.gz --repo plungware/plung \
-  --signer-workflow plungware/plung/.github/workflows/pipeline.yml \
-  --source-ref refs/tags/vVERSION
+```powershell
+New-Item -ItemType Directory build\programs
+Copy-Item build\openssl-windows\src\*\Release\plung*.exe build\programs
+cd build\programs
+.\plung.exe --version
 ```
 
-`sha256sum --check --ignore-missing SHA256SUMS` only finds a damaged download:
-whoever can replace a file can replace the checksums as well. On Windows, compare
-with `Get-FileHash`. The programs carry no Windows signature, so Windows may warn
-you when you start them.
+Continue in this directory with
+[Set up and start on Windows](#set-up-and-start-on-windows).
 
 ## What the daemon needs
 
@@ -149,33 +214,35 @@ look like an empty one. A second `--init` changes nothing and fails.
 
 ## Set up and start on Linux
 
-Run this once, in the directory `plung` that you built in:
+Run this once, in the directory with `plung` and `plungctl`. The first line lets you call
+both from everywhere, until you close the terminal:
 
 ```sh
-plung=$PWD/build/openssl-linux/src/core/plung
+export PATH="$PWD:$PATH"
 mkdir -m 700 ~/plung-data
 cd ~/plung-data
 (umask 077
  head -c 32 /dev/urandom | base64 | tr -d '\n' > plung.token
  head -c 32 /dev/urandom | base64 | tr -d '\n' > plung.key)
-$plung --init --database data.db --master-key-file plung.key
+plung --init --database data.db --master-key-file plung.key
 ```
 
 Then start the daemon:
 
 ```sh
-$plung --database data.db --master-key-file plung.key --token-file plung.token --port 7000
+plung --database data.db --master-key-file plung.key --token-file plung.token --port 7000
 ```
 
 Continue with [Check that it runs](#check-that-it-runs).
 
 ## Set up and start on Windows
 
-Run this once in PowerShell, in the directory `plung` that you built in. Each
-secret file is closed to other users before the secret is written to it:
+Run this once in PowerShell, in the directory with `plung.exe` and `plungctl.exe`. The
+first line lets you call both from everywhere, until you close the window. Each secret
+file is closed to other users before the secret is written to it:
 
 ```powershell
-$plung = "$PWD\build\openssl-windows\src\core\Release\plung.exe"
+$env:PATH = "$PWD;$env:PATH"
 New-Item -ItemType Directory "$HOME\plung-data"
 cd "$HOME\plung-data"
 foreach ($name in "plung.token", "plung.key") {
@@ -186,7 +253,7 @@ foreach ($name in "plung.token", "plung.key") {
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   [IO.File]::WriteAllText($path, [Convert]::ToBase64String($bytes))
 }
-& $plung --init --database data.db --master-key-file plung.key
+plung --init --database data.db --master-key-file plung.key
 ```
 
 `S-1-3-4` stands for the owner of the file, whatever the language of Windows.
@@ -196,7 +263,7 @@ not accept.
 Then start the daemon:
 
 ```powershell
-& $plung --database data.db --master-key-file plung.key --token-file plung.token --port 7000
+plung --database data.db --master-key-file plung.key --token-file plung.token --port 7000
 ```
 
 ## Check that it runs
@@ -204,7 +271,7 @@ Then start the daemon:
 The daemon prints one line and keeps running in the foreground:
 
 ```text
-plung 1.0.0-dev listening on 127.0.0.1 port 7000
+plung 1.0.0 listening on 127.0.0.1 port 7000
 ```
 
 It listens on loopback only, so clients have to run on the same machine.
@@ -222,28 +289,48 @@ one of the same column.
 
 ## Choose the columns to protect
 
-The daemon encrypts what the policy names. `plungctl`, which was built together
-with the daemon, sets it. The examples run in the directory of the database:
+The daemon encrypts the columns that the policy names, and no others. `plungctl` sets the
+policy, while the daemon is stopped. The table has to exist: a new database has none
+until an application creates it through plung, as the
+[example for Python](python.md#3-store-and-read) does.
+
+Run this in the directory of the database, on Linux and Windows:
 
 ```sh
-plungctl=<directory of plung>/build/openssl-linux/src/ctl/plungctl
-$plungctl policy set users.ssn random --database data.db --master-key-file plung.key
+plungctl policy set users.ssn random --database data.db --master-key-file plung.key
 ```
 
-On Windows the program is `build\openssl-windows\src\ctl\Release\plungctl.exe`.
-The table has to exist. Values that are in the column already are encrypted in
+Write the names in lower case. Values that are in the column already are encrypted in
 the same step; if anything fails, nothing is changed.
 
 | Mode | Use it for |
 | --- | --- |
-| `random` | everything that nobody has to search for; equal values look different |
-| `deterministic` | values that applications look up with `=`; **experimental**, and everybody who sees the database sees which values are equal |
+| `random` | everything that nobody has to search for; equal values look different (AES-256-GCM) |
+| `deterministic` | values that applications look up with `=`; **experimental**, and everybody who sees the database sees which values are equal (AES-256-SIV) |
 | `plaintext` | columns that are not protected |
 
 To remove the protection of a column, add `--allow-plaintext`: this decrypts
 all its values. The option is there so that it cannot happen by mistake.
 A change does not reach copies: a backup from before a column was protected still
 holds its plaintext.
+
+### Columns that cannot be protected
+
+`plungctl` refuses
+
+- both ends of a foreign key,
+- columns with a default value other than `NULL`, and generated columns,
+- `INTEGER` columns of a primary key,
+- in the mode `random`, all columns of a primary key or a `UNIQUE` constraint,
+- in a `STRICT` table, columns of another type than `BLOB` or `ANY`.
+
+A `CHECK` constraint sees the ciphertext. If that breaks it, the change fails.
+
+**A database has room for 64 keys**, old ones included, and every protected column has at
+least one. So at most 64 columns can be protected. Leave room for one more key, or you
+cannot [change the keys](#change-the-keys).
+
+### Commands and the daemon
 
 These commands work on the file itself and have no connection to the daemon:
 
@@ -272,8 +359,10 @@ them. All commands but `audit` need `--database` and `--master-key-file`;
 Each protected column has a key of its own, wrapped by the master key. To give a
 column a new one:
 
-1. Stop the daemon and run `plungctl rotate --add users.ssn`. From now on new
-   values get the new key; old ones stay readable.
+1. Stop the daemon and run `plungctl rotate --add users.ssn`. In a `deterministic`
+   column this encrypts all values with the new key at once, because searching needs a
+   single key: go on with step 4. In a `random` column only new values get the new key;
+   old ones stay readable.
 2. Start the daemon and let your application write the old values again, for
    example read each row and update it with the same value.
 3. `plungctl rotate --check` counts the values under each key. It looks only at
@@ -297,8 +386,8 @@ be decrypted, and work on the keys. Entries have names of columns and numbers,
 never a value, SQL or a key.
 
 ```sh
-$plungctl audit --list --last 20 --database data.db
-$plungctl audit --verify --database data.db
+plungctl audit --list --last 20 --database data.db
+plungctl audit --verify --database data.db
 ```
 
 Every entry contains a hash over the one before it. `--verify` computes them
@@ -344,7 +433,7 @@ Keep copies of the database: stop the daemon and copy the file, or use the
 damaged, a copy can help:
 
 ```sh
-$plungctl doctor --restore --from copy.db --database data.db --master-key-file plung.key
+plungctl doctor --restore --from copy.db --database data.db --master-key-file plung.key
 ```
 
 This puts the policy and the keys of the copy back, and the recorded end of the

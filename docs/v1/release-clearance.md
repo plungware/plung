@@ -71,7 +71,7 @@ Run these conformance cases against **every** SDK being shipped:
 | --- | --- |
 | Daemon | Single binary; poll reactor + bounded workers. |
 | SQLite embed | Embedded in the daemon; WAL; single-writer queue. |
-| Three crypto modes | AES-256-GCM (default), ChaCha20-Poly1305, AES-256-SIV (experimental, opt-in). |
+| Three crypto modes | AES-256-GCM (default), ChaCha20-Poly1305 (in the daemon; `plungctl` v1 has no option to choose it), AES-256-SIV (experimental, opt-in). |
 | Signed policy tables | `plunged_meta`, `plunged_policy`, `plunged_keyring`, `plunged_audit`; tamper ⇒ hard fail. |
 | Key file | Master key from file (base64 RFC 4648, exactly 32 bytes); fail-closed if missing. |
 | Audit chain | Enabled by default, hash-chained, in the order of one queue, capped (see [security.md](security.md) §7). |

@@ -1,7 +1,7 @@
 # Backlog after v1.0
 
-What is planned after v1.0.0, and where it is described. None of it is
-implemented, and the order can change.
+What is planned after v1.0.0, and where it is described. v1.0.0 has none of it, and the
+order can change.
 
 | Proposal | In one line |
 | --- | --- |
@@ -13,6 +13,13 @@ implemented, and the order can change.
 | [v1.6.0](v1.6.0/README.md) | Calls that seal and open single values for use outside the database |
 | [v1.7.0](v1.7.0/README.md) | PostgreSQL, and then MySQL, as the storage behind the daemon |
 | [v1.8.0](v1.8.0/README.md) | A separate build that does all cryptography in a FIPS-validated module |
+
+Smaller things without a proposal of their own:
+
+- an option of `plungctl` to choose ChaCha20-Poly1305 for a column
+- room for more than 64 keys in a database
+- a clearer message of `plungctl` if a `CHECK` constraint refuses an encrypted value
+- `--version` in the help of `plungctl`
 
 What v1.0 leaves open on purpose is in
 [decision 16](v1/decisions.md#16-accepted-risks-of-v1) and in the [security review](security-review.md).

@@ -10,11 +10,10 @@ def test_pytest_runs():
 
 
 def test_project_version_is_declared():
-    # The Python SDK will bind to this version in Phase 4; for now assert
-    # the Phase 0 version string exists in the C header it will wrap.
+    # The release gate compares the tag with this string.
     from pathlib import Path
 
     header = Path(__file__).resolve().parents[2] / "include" / "plung" / "plung_version.h"
     assert header.is_file()
     text = header.read_text(encoding="utf-8")
-    assert '#define PLUNG_VERSION_STRING "1.0.0-dev"' in text
+    assert '#define PLUNG_VERSION_STRING "1.0.0"' in text

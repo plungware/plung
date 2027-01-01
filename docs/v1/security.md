@@ -78,7 +78,7 @@ All crypto goes through **OpenSSL EVP only**, pinned 3.x static, behind a swappa
 | Backend | Status | Notes |
 | --- | --- | --- |
 | AES-256-GCM | **Default** | Random nonce per value; standard AEAD. |
-| ChaCha20-Poly1305 | Supported | Alternative AEAD where AES hardware is unavailable or preferred. |
+| ChaCha20-Poly1305 | Implemented | The daemon reads and writes it if the policy names it. `plungctl` v1 has no option to choose it. |
 | AES-256-SIV | **Experimental, opt-in** | Deterministic encryption for equality search; see §4.3. |
 
 ### 4.1 AES-256-GCM (default)
@@ -253,11 +253,11 @@ The following memory-hygiene controls are part of I8:
 
 - **Fail-closed everywhere.** On a missing master key, an ambiguous mapping, a tampered policy, or failed AEAD verification, the daemon refuses rather than degrading to plaintext.
 - **Keys never in logs.** Neither the daemon log nor the audit log contains key material or plaintext values.
-- **Loopback only.** The daemon binds `127.0.0.1` / `::1`; combined with the 256-bit token, remote exposure is nil in v1.
+- **Loopback only.** The daemon binds `127.0.0.1` / `::1`; combined with the 256-bit token, plung cannot be reached from other machines.
 - **Concurrency safety.** Policy and keyring are read through RCU snapshots, so a change is atomic for readers (see [architecture.md](architecture.md) §3.4).
 
 ## 10. Related Documents
 
 - [decisions.md](decisions.md): rationale for each control.
 - [wire-spec.md](wire-spec.md): frame and error details, including the rule that error `msg` never contains plaintext values or SQL.
-- [release-clearance.md](release-clearance.md): the gates that verify these controls before v1 ships.
+- [release-clearance.md](release-clearance.md): the gates that verify these controls before a v1 release.

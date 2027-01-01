@@ -2,17 +2,19 @@
 
 ## Status
 
-plung is not ready for real data. The daemon, its tool `plungctl` and the Python
-SDK work, but nothing has been released.
+v1.0.0 is the first release. It has the daemon, its tool `plungctl` and the Python SDK.
+This is what each phase has built; the [backlog](backlog.md) says what may come next.
 
 - **Phase 0 (foundation)**: build system, CI, coding standards and test
   harness, and the pipeline for the API documentation and the container image,
-  which publishes only stable releases from v1.0.0 on.
+  which publishes stable releases only.
 - **Phase 1 (wire protocol)**: loopback listener, version negotiation,
   authentication with rate limiting, and error frames.
 - **Phase 2 (crypto and keys)**: AES-256-GCM, ChaCha20-Poly1305 and the
   experimental deterministic mode (AES-256-SIV) through OpenSSL, type
   serialization, the key file loader, and the keyring with rotation and export.
+  `plungctl` uses AES-256-GCM for the mode `random` and has no option for
+  ChaCha20-Poly1305.
 - **Phase 3 (policy and transform)**: the daemon keeps its data in an SQLite
   database, verifies the signed policy at the start, runs the statements of its
   clients on worker threads, encrypts parameters and decrypts results of
@@ -29,8 +31,7 @@ SDK work, but nothing has been released.
   load and isolation, and a [security review](security-review.md).
 - **Phase 7 (release)**: archives for Linux and Windows, [services](services.md),
   an [example with containers](container.md#example-with-an-application), the
-  [withdrawal of a release](rollback.md) and the checks before one. The
-  [roadmap](v1/roadmap/phase-7-release.md) says what is open.
+  [withdrawal of a release](rollback.md) and the checks before one.
 
 ## Running the daemon
 
@@ -233,7 +234,8 @@ The last two refuse to run unless `PLUNG_THROWAWAY_MACHINE=1` is set.
 Only a maintainer does this. The pipeline publishes as soon as the tag is there, and
 nothing that it has published is replaced later.
 
-1. In one change, set the version, and correct every sentence that is only true before
+1. In one change, set the version, also in the commands of the documentation, and
+   correct every sentence that is only true before
    the release: in the documentation, the changelog and `docs/releases/`. CI refuses
    the change while a known one is left.
 2. Run everything for that commit on `main`, also what otherwise runs at night:

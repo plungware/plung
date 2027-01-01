@@ -22,7 +22,7 @@ echo server test over loopback TCP proves that the skeleton works.
   negotiation, auth handshake, error frame, limits (max frame 1 MiB), and
   reserved frame types for Phase 3 (PARAM, ROWS, DONE, stmt management) so the
   SDK can be written against a frozen document.
-- [ ] Lock the 12 error codes and their default flag semantics; include at
+- [x] Lock the 12 error codes and their default flag semantics; include at
   least `RATE_LIMITED`, `VERSION_MISMATCH`, `POLICY_MAP_UNAVAILABLE`,
   `NOT_SEARCHABLE`, `AUDIT_OVERFLOW`, `DB_ERROR` with the remaining ones
   defined in the same table.
@@ -100,7 +100,7 @@ echo server test over loopback TCP proves that the skeleton works.
 - [x] libFuzzer harness for the frame parser, written in this phase and not
   deferred to Phase 6: `tests/fuzz/fuzz_frame_parser` linked against `src/core`
   framing, dictionary seeded from the wire spec, corpus committed.
-- [ ] Fuzz CI job: a short libFuzzer run per commit (Linux, ASan+UBSan) so
+- [x] Fuzz CI job: a short libFuzzer run per commit (Linux, ASan+UBSan) so
   the harness gates every PR; long runs and the other two targets come in
   Phase 6.
 
@@ -162,8 +162,8 @@ built as follows.
   payload and exit criterion 2 with `frame_len` = 1 MiB + 1.
 - **Error codes.** The codes of [wire-spec §9.1](../wire-spec.md) are used: ten in this
   phase, and two that later phases added.
-  `AUDIT_OVERFLOW`, named in the task above, is not among them and has no wire
-  code, which is why that task stays open.
+  `AUDIT_OVERFLOW`, named in the task above, is not among them: it is an event
+  of the audit log ([security §7](../security.md)) and has no wire code.
 - **Violations without a code of their own** (malformed length, unknown type or
   a repeated handshake after authentication) are answered with `INTERNAL` plus
   `FATAL_CONN`.

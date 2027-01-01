@@ -17,7 +17,7 @@ sanitizers, and `clang-tidy`.
 ```sh
 cmake --preset debug          # or: release / sanitize-asan-ubsan (Linux)
 cmake --build build/debug
-ctest --test-dir build/debug --output-on-failure
+ctest --test-dir build/debug --build-config Debug --output-on-failure
 ```
 
 Format your changes before committing:

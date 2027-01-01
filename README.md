@@ -3,11 +3,11 @@
 ## Description
 
 plung is open-source security middleware that sits between your application
-and your database. It provides transparent bidirectional field-level
-encryption: every sensitive value is encrypted before it reaches storage and
-decrypted automatically on read. A single daemon process owns all crypto and
-policy. The per-language SDKs are small drop-in database drivers that do no
-crypto.
+and its SQLite database. It provides transparent bidirectional field-level
+encryption: the values of the columns that you choose are encrypted before they
+reach storage and decrypted automatically on read. A single daemon process on the
+same machine owns all crypto and policy. The application uses a small SDK in place of
+its database driver. The SDK does no crypto, and there is one for Python.
 
 It follows three principles:
 
@@ -22,17 +22,35 @@ It follows three principles:
    compile-time hardening flags, sanitizers, and fuzzing are release gates.
 
 The core is Apache-2.0 licensed and the SDKs are MIT, so everything that
-protects your data can be read, audited, and forked.
+protects your data can be read, checked, and forked.
 
-**plung is in development and not ready for real data.** To try it, follow the
-[installation guide](docs/installation.md). What works so far is in
-[docs/development.md](docs/development.md#status).
+Before you trust plung with real data, read
+[what it does not protect against](docs/releases/v1.0.0.md#what-it-does-not-protect-against).
+Nobody independent has reviewed plung. Deterministic encryption is experimental.
 
 ## Quickstart
 
-Build plung, protect two columns of a new database, and use it from Python. This
-needs about 15 minutes, most of it for building OpenSSL. The
-[installation guide](docs/installation.md) explains every step.
+The quickest way needs no build:
+
+- **Programs for Linux and Windows** on x86-64 are files of every
+  [release](https://github.com/plungware/plung/releases). The installation guide shows
+  how to [download and check](docs/installation.md#use-a-release) them, and how to go on.
+- **The container image** is `ghcr.io/plungware/plung:1.0.0`. The
+  [container guide](docs/container.md) shows how to check and use it.
+
+This runs the daemon together with a demo application in Docker Compose:
+
+```sh
+git clone --branch v1.0.0 https://github.com/plungware/plung
+cd plung/packaging/container
+export PLUNG_IMAGE=ghcr.io/plungware/plung:1.0.0
+docker compose run --rm protect
+docker compose up
+```
+
+The rest of this section builds plung from source, protects two columns of a new
+database, and uses it from Python. This needs about 15 minutes, most of it for building
+OpenSSL. The [installation guide](docs/installation.md) explains every step.
 
 ### Linux
 
@@ -154,9 +172,9 @@ instead of answering wrongly. In `data.db` neither value can be read.
 
 ## Changelog
 
-### Unreleased (v1.0.0)
+### v1.0.0
 
-There is no release yet. Added so far:
+The first release:
 
 - Daemon that listens on loopback only, with token authentication, rate
   limiting and version negotiation.
@@ -172,9 +190,9 @@ There is no release yet. Added so far:
   or missing entries are found, and it contains no values.
 - Setup of a database with `plung --init`, and a checked backup before every
   [upgrade](docs/upgrade.md).
-- AES-256-GCM, ChaCha20-Poly1305 and experimental deterministic encryption with
-  AES-256-SIV, which allows searching for equal values.
-- Keyring with key rotation and export.
+- AES-256-GCM, and experimental deterministic encryption with AES-256-SIV, which
+  allows searching for equal values.
+- A key of its own for each protected column, which can be changed.
 - [Python SDK](docs/python.md): a PEP 249 driver without dependencies, a dialect
   for SQLAlchemy, which also serves FastAPI, and a backend for Django.
 - plung as a [service](docs/services.md): a unit for systemd, and a start by
@@ -184,8 +202,8 @@ There is no release yet. Added so far:
 - Keys do not stay on the stack after OpenSSL has used them, and the daemon
   ignores the OpenSSL configuration of the machine.
 - Builds for Linux and Windows, with sanitizer and fuzzing runs in CI.
-- Release pipeline for the documentation, the container image, and archives with
-  checksums and a proof of where they were built. A bad release can be
+- Release pipeline for the documentation, the container image, the Python package
+  and archives, with checksums and a proof of where they were built. A bad release can be
   [withdrawn](docs/rollback.md).
 - Rules for [versions and compatibility](docs/versioning.md).
 - Design proposals for v1.1 to v1.8.
@@ -193,6 +211,5 @@ There is no release yet. Added so far:
 ## GitHub page
 
 - Repository: <https://github.com/plungware/plung>
-- Documentation site: <https://plungware.github.io/plung/>. It goes online with
-  the v1.0.0 release; until then, read the
-  [documentation in the repository](docs/v1/README.md).
+- Documentation site: <https://plungware.github.io/plung/>, always for
+  the newest release

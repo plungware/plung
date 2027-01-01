@@ -54,17 +54,17 @@ reproducible Windows + Linux baseline with statically linked OpenSSL 3.x.
 
 ### CI skeleton (`.github/workflows/ci.yml`)
 
-- [ ] Matrix job on Windows (MSVC) and Linux (gcc + clang) that configures,
+- [x] Matrix job on Windows (MSVC) and Linux (gcc + clang) that configures,
   builds, and runs `ctest` on every push/PR; vcpkg binary cache restored per
   job.
-- [ ] Format job: `clang-format --dry-run -Werror` over `src/`, `include/`,
+- [x] Format job: `clang-format --dry-run -Werror` over `src/`, `include/`,
   `tests/`.
-- [ ] Tidy job: `clang-tidy` on `src/` with the committed `.clang-tidy` config.
-- [ ] Sanitizer job: ASan + UBSan build (`PLUNG_SANITIZE=address,undefined`)
+- [x] Tidy job: `clang-tidy` on `src/` with the committed `.clang-tidy` config.
+- [x] Sanitizer job: ASan + UBSan build (`PLUNG_SANITIZE=address,undefined`)
   runs `ctest` on every push/PR (Linux). Zero findings required to merge.
-- [ ] Nightly valgrind job: full test run under valgrind memcheck on a
+- [x] Nightly valgrind job: full test run under valgrind memcheck on a
   daily schedule; failures filed as blocking issues.
-- [ ] Artifacts: upload test logs on failure; badge-ready green `main`.
+- [x] Artifacts: upload test logs on failure; badge-ready green `main`.
 
 ### Coding standards & governance (`docs/`, repo root)
 
@@ -91,9 +91,11 @@ reproducible Windows + Linux baseline with statically linked OpenSSL 3.x.
 
 - [x] `.clang-format` (based on a mainstream style, 100-col limit) applied to
   the scaffold so `main` starts format-clean.
-- [ ] `.clang-tidy` (the `bugprone-*` and `cert-*` check sets plus
+- [x] `.clang-tidy` (the `bugprone-*` and `cert-*` check sets plus
   concurrency checks, no false-positive-heavy sets) with a suppression list
   kept empty by default.
+  *One check is off: it asks for the functions of C11 Annex K, such as `memcpy_s`, which
+  glibc does not have.*
 
 ### Test harness (`tests/`)
 
@@ -103,7 +105,7 @@ reproducible Windows + Linux baseline with statically linked OpenSSL 3.x.
   uses pytest for `sdk/python`.
 - [x] Thin wrapper header `tests/harness/plung_test.h` so the framework can be
   swapped without touching test bodies (mitigates harness lock-in).
-- [ ] One smoke unit test per OS job proving the harness executes and reports
+- [x] One smoke unit test per OS job proving the harness executes and reports
   through `ctest`.
 
 ## Deliverables / artifacts

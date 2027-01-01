@@ -30,9 +30,11 @@ builds.
 
 ## Linux
 
-The programs of the archive are the ones of the image. In a clone at the tag:
+The programs of the archive are the ones of the image:
 
 ```sh
+git clone --branch v1.0.0 https://github.com/plungware/plung
+cd plung
 docker build --platform linux/amd64 --no-cache --tag plung:again .
 container=$(docker create plung:again)
 mkdir again

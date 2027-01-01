@@ -34,7 +34,7 @@ under [Resolved ambiguities](#resolved-ambiguities).
   behavior, architecture matches the reactor/worker design, integration doc
   matches `sdk/python` as built.
   *Compared with the code, and the sentences that differed are corrected.*
-- [ ] Update what the documentation says about the time before the release, in
+- [x] Update what the documentation says about the time before the release, in
   the same change that sets the version to `1.0.0`: the
   [installation guide](../../installation.md) (status, download of the
   binaries, example output, SDK), the start page of the documentation site
@@ -76,11 +76,11 @@ under [Resolved ambiguities](#resolved-ambiguities).
 - [x] Token & key setup docs: generate 256-bit token file, generate the
   32-byte master key (base64), set `0600` / Windows DACL, location defaults,
   rotation pointer to `plungctl rotate`.
-- [ ] systemd unit example (hardening directives: `NoNewPrivileges`,
+- [x] systemd unit example (hardening directives: `NoNewPrivileges`,
   `ProtectSystem`, `ReadOnlyPaths` for token/key) + Windows service notes
   (service wrapper / `sc.exe` instructions, DACL on the secret files).
-  *[Written](../../services.md), and the systemd part was run on a clean system. The
-  Windows part has to pass in CI first.*
+  *[Services](../../services.md). CI runs the commands of the page for both on a clean
+  system for every change.*
 - [x] Container example with secret-file mounts: token and master key
   mounted read-only as secrets (**never** baked into the image, **never** passed
   as env vars); loopback-only port exposure documented; compose/k8s snippet.
@@ -113,10 +113,9 @@ under [Resolved ambiguities](#resolved-ambiguities).
 
 ### Announcement readiness
 
-- [ ] Release notes for v1.0.0 (features, limits, experimental DET caveat,
+- [x] Release notes for v1.0.0 (features, limits, experimental DET caveat,
   security contact).
-  *[Draft](../../releases/v1.0.0.md). The gate refuses it until the draft note is
-  gone.*
+  *[Release notes](../../releases/v1.0.0.md).*
 - [x] `SECURITY.md` disclosure policy live; versioning policy stated
   (semver from v1.0.0).
   *[Security policy](../../../SECURITY.md), with private reporting switched on, and
@@ -128,8 +127,9 @@ under [Resolved ambiguities](#resolved-ambiguities).
 
 ### v1.1 backlog seeding
 
-- [ ] Seed the v1.1 backlog (issue tracker + `docs/` backlog note).
-  *The [note](../../backlog.md) is there, the issues are not.*
+- [x] Seed the v1.1 backlog (issue tracker + `docs/` backlog note).
+  *[Backlog](../../backlog.md), and an [issue](https://github.com/plungware/plung/issues)
+  for each proposal.*
   - rotation re-encrypt tool (beyond decrypt-old/add-new + `--check/--retire`)
   - TLS transport (beyond loopback + token file)
   - DET promotion from experimental to supported (or documented sunset)

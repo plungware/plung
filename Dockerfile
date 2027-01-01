@@ -39,7 +39,7 @@ FROM gcr.io/distroless/base-nossl-debian13@sha256:a6d287ece9070d33e24682f426e24c
 ARG VERSION=dev
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="plung" \
-      org.opencontainers.image.description="Field-level-encryption middleware daemon and plungctl. Read the Status section of docs/development.md before use: it says what is implemented." \
+      org.opencontainers.image.description="Field-level-encryption middleware daemon and plungctl." \
       org.opencontainers.image.source="https://github.com/plungware/plung" \
       org.opencontainers.image.documentation="https://github.com/plungware/plung/blob/main/docs/container.md" \
       org.opencontainers.image.licenses="Apache-2.0" \

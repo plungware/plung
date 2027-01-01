@@ -60,7 +60,7 @@ def generated_name(relative: str, fragment: str) -> str:
 
 
 def rewrite(target: str, source: Path) -> str:
-    path, _, fragment = target.partition("#")
+    path, mark, fragment = target.partition("#")
     if not path or path in GENERATED or re.match(r"[a-z]+:", target):
         return target
     resolved = (source.parent / path).resolve()
@@ -70,7 +70,7 @@ def rewrite(target: str, source: Path) -> str:
     if resolved.is_file() and relative.endswith(".md") and relative.startswith(PAGES):
         return generated_name(relative, fragment) if fragment else target
     kind = "tree" if resolved.is_dir() else "blob"
-    return f"{REPO_URL}/{kind}/{os.environ.get('PLUNG_DOCS_REF', 'main')}/{relative}"
+    return f"{REPO_URL}/{kind}/{os.environ.get('PLUNG_DOCS_REF', 'main')}/{relative}{mark}{fragment}"
 
 
 def convert(source: Path) -> str:

@@ -11,9 +11,9 @@ Windows and Linux. This closes clearance gates 3, 4, 5, 6 and re-confirms
 
 ## Status
 
-Implemented. The golden results of Windows and Linux are identical in
-[the run for 2d4a8bb](https://github.com/plungware/plung/actions/runs/53181995059).
-Still open is the nightly valgrind job on GitHub. How things that were left open have been
+Done. Every check passed on GitHub in
+[the complete run for 354fa68](https://github.com/plungware/plung/actions/runs/53218744664),
+also valgrind, the long fuzzing runs and the comparison of Windows with Linux. How things that were left open have been
 settled is under [Resolved ambiguities](#resolved-ambiguities).
 
 ## Entry criteria
@@ -80,7 +80,7 @@ settled is under [Resolved ambiguities](#resolved-ambiguities).
   required to merge.
 - [x] ThreadSanitizer concurrency suite: reactor/worker/policy/keyring
   paths run under TSan; clean required.
-- [ ] Nightly valgrind job green on the full suite.
+- [x] Nightly valgrind job green on the full suite.
 - [x] `clang-tidy` `bugprone-*` + `cert-*` clean on `src/`.
 
 ### `tests/perf/` — isolation & load
@@ -105,7 +105,7 @@ settled is under [Resolved ambiguities](#resolved-ambiguities).
   `docs/v1/decisions.md`.
   *The result is the [security review](../../security-review.md); the accepted risks are
   [decision 16](../decisions.md#16-accepted-risks-of-v1).*
-- [ ] Memory-safety checklist added to the security review pass
+- [x] Memory-safety checklist added to the security review pass
   (invariant I8): safe-C subset conformance spot-check, hardening flags
   present on both compilers, ASan/UBSan/TSan jobs green, all three fuzz
   targets green incl. no-input-in-messages, clang-tidy bugprone+cert clean,

@@ -1,24 +1,23 @@
 # plung documentation {#mainpage}
 
 plung is open-source security middleware that sits between an application and
-its database and encrypts selected columns before they reach storage. One
+its SQLite database and encrypts selected columns before they reach storage. One
 daemon owns all keys, crypto and policy; the language SDKs only frame messages.
 
-**plung is in development and not ready for real data.** The
-[status](../development.md#status) says what works so far. A header or document
-listed here is not by itself a statement that the feature behind it is finished.
-The [README](../../README.md) has the changelog.
+These pages belong to the version that stands next to the name at the top. The
+[README](../../README.md) has the changelog. Before you trust plung with real data, read
+[which risks are known](../v1/decisions.md#16-accepted-risks-of-v1).
 
 ## Install and run
 
 For people who want to run plung.
 
-- [Installation guide](../installation.md): build plung, set it up and start it
-  on Linux or Windows.
+- [Installation guide](../installation.md): download or build plung, set it up and
+  start it on Linux or Windows.
 - [Running plung as a service](../services.md): with systemd, or as a Windows
   service.
-- [Container image](../container.md): build and run the image, its limits, and an
-  example with an application.
+- [Container image](../container.md): get and run the image, its limits, and examples
+  with an application.
 - [Upgrading and going back](../upgrade.md): what happens to the database, and
   how to restore a backup.
 - [Withdrawn releases](../rollback.md): pin a version, and what happens if a release is
@@ -39,7 +38,7 @@ For people who connect an application to plung.
 For people who change plung, review it or write an SDK for it.
 
 - [Development guide](../development.md): status, build options, tests and
-  repository layout.
+  repository layout, and how a release is made.
 - [Architecture](../v1/architecture.md): how the pieces fit together.
 - [Decisions](../v1/decisions.md): why it is built this way.
 - [Security model](../v1/security.md): threat model and cryptographic details.
@@ -59,8 +58,8 @@ use an SDK that speaks the wire protocol.
 
 ### Proposals for later releases
 
-These describe planned work, and none of it is implemented. The
-[backlog](../backlog.md) has one line about each.
+These describe planned work that v1.0.0 does not have. The [backlog](../backlog.md) has
+one line about each.
 
 - [v1.1.0](../v1.1.0/README.md): key rotation with re-encryption.
 - [v1.2.0](../v1.2.0/README.md): Unix domain sockets, named pipes and TLS.

@@ -10,7 +10,7 @@ back.
 | --- | --- |
 | the image | `ghcr.io/plungware/plung@sha256:...`, the digest of a release |
 | an archive | the file with the version in its name, and its checksum |
-| the Python SDK | `plung==1.2.3` in the requirements, with `--require-hashes` |
+| the Python SDK | the file `plung-1.2.3-py3-none-any.whl`, and its checksum |
 
 The image tag `1.2.3` stays at its release as well, but `1.2`, `1` and `latest` move:
 forward with a new release, and back if it is withdrawn. This prints the digest
@@ -69,8 +69,7 @@ tags, the release that GitHub shows as the latest, and the documentation site.
    the site again, without any further step. Leave the line in the list: it is about
    `v1.2.3` forever.
 
-The Python SDK on the release page has no shared tag. If it is on PyPI, yank the
-version there.
+The Python SDK is a file on the release page only. It has no shared tag that could move.
 
 ## What the workflow accepts
 

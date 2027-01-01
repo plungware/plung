@@ -8,7 +8,7 @@
 static void test_version_string(void) {
   PT_CHECK(plung_version() != NULL);
   PT_CHECK_STR_EQ(PLUNG_VERSION_STRING, plung_version());
-  PT_CHECK_STR_EQ("1.0.0-dev", plung_version());
+  PT_CHECK_STR_EQ("1.0.0", plung_version());
 }
 
 static void test_version_constants(void) {

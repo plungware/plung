@@ -31,7 +31,7 @@ For a new reader:
 3. **wire-spec.md**: the exact bytes on the wire.
 4. **security.md**: the threat model and cryptographic details.
 5. **integration.md**: how to embed the SDK in an application.
-6. **release-clearance.md**: what must pass before v1 ships.
+6. **release-clearance.md**: what must pass before a v1 release.
 
 ## Terminology
 

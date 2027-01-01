@@ -4,9 +4,10 @@ This page installs plung so that it starts with the machine: with systemd on
 Linux, and as a Windows service. Use the
 [installation guide](installation.md) first if you have never started plung.
 
-You need `plung` and `plungctl`, built or from an archive of a release, and
-administrator rights. Both installations give the daemon an account of its own,
-because every program that runs as the same user can read its keys.
+You need `plung` and `plungctl`, built or from the archive of a
+[release](installation.md#use-a-release), and administrator rights. Both installations
+give the daemon an account of its own, because every program that runs as the same user
+can read its keys.
 
 | | Linux | Windows |
 | --- | --- | --- |
@@ -25,9 +26,9 @@ which the account of the service can read, too.
 
 ## systemd
 
-The unit is [plung.service](../packaging/systemd/plung.service), which is also in
-the Linux archive of a release. Run this in a directory with `plung`, `plungctl` and
-`plung.service`:
+The unit is [plung.service](../packaging/systemd/plung.service). The Linux archive of a
+release has it next to the two programs. Run the commands in a directory with `plung`,
+`plungctl` and `plung.service`, which is the unpacked archive.
 
 ### Install with systemd
 
