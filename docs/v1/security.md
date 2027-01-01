@@ -39,7 +39,7 @@ These are the security invariants of v1. Violating any of them is a defect.
 | # | Invariant | Meaning |
 | --- | --- | --- |
 | I1 | **AEAD-authenticated ciphertext** | Every encrypted value is produced and verified by an AEAD construction. Tampering is detected on decryption, never silently accepted. |
-| I2 | **AAD = `table.column`** | The column name is bound as associated data, so a ciphertext copied from one column/table to another fails authentication. |
+| I2 | **AAD = `table.column`** | The column name is bound as associated data, so a ciphertext copied from one column/table to another fails authentication. The row is not bound ([decisions.md](decisions.md) §16). |
 | I3 | **Keys stay in plung's own processes** | Only the daemon and `plungctl` load the master key and unwrap DEKs, and neither passes one on. The SDK performs no crypto (see [decisions.md](decisions.md) §2). |
 | I4 | **Deterministic mode is explicit opt-in** | DET encryption is never the default; it must be requested by policy and is experimental (§4.3). |
 | I5 | **Fail-closed mapping** | An ambiguous column map on a policy table produces an explicit error, never a guessed plaintext write (see [decisions.md](decisions.md) §3). |
@@ -136,8 +136,8 @@ Deterministic mode is **explicit opt-in** (I4) and **experimental**. It is enabl
 | Permissions | Linux: `0600` file, `0755` directory (`/etc/plung/`). Windows: `%ProgramData%\plung\` DACL = service + Administrators + SYSTEM. |
 | Open flags | `O_NOFOLLOW`: never follow a symlink when reading the key file. |
 | Load | Loaded once at daemon start; not re-read per request. `plungctl` loads it for each command that needs it, under the same rules. |
-| Memory | `mlock` the key material to prevent swap-out. |
-| Teardown | Explicit zeroing of key buffers on shutdown. |
+| Memory | `mlock` the master key while it is loaded, and the KEK, the policy-auth key and the token as long as the daemon runs, to prevent swap-out. If the system refuses, the daemon warns and goes on. Core dumps are off. |
+| Teardown | The master key is zeroed as soon as the other keys are derived from it, and those on shutdown. |
 | Missing key | **Fail closed**: the daemon refuses to start (see [decisions.md](decisions.md) §10). |
 
 Secrets live in files with restrictive permissions, **never in environment variables**.
@@ -205,7 +205,7 @@ The **pointless (memory security)** principle requires the daemon's C core to be
 ### 8.1 Safe-C subset
 
 - **Bounded functions only**: `snprintf`, explicit-length `memcpy`, `strlcpy`-style copies. `strcpy`, `sprintf`, `strcat`, `gets`, `alloca`, and VLAs are forbidden.
-- **Checked size arithmetic** before every allocation (overflow-checked `malloc` wrappers); parser recursion depth caps on every parser path.
+- **Checked size arithmetic** before every allocation (overflow-checked `malloc` wrappers); a depth cap for every parser with nesting. In v1 that is only the SQL parser, which uses a stack of fixed size instead of recursion.
 - **No unchecked format strings** (`-Wformat-security`); format strings are literals.
 
 ### 8.2 Compile-time hardening
@@ -244,7 +244,7 @@ CI also runs `clang-tidy` with `bugprone-*` and `cert-*` checks and the clang st
 The following memory-hygiene controls are part of I8:
 
 - zeroization of key material (`explicit_bzero` / `SecureZeroMemory`, §5.1);
-- `mlock` of the master key (§5.1);
+- `mlock` of the master key, the KEK, the policy-auth key and the token, and no core dumps (§5.1);
 - the **1 MiB frame cap** as a hard allocation bound;
 - keys never held in unbounded heap buffers;
 - bounded per-connection ring buffers.

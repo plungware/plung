@@ -30,7 +30,7 @@ plung is a single-binary daemon that sits between an application and its databas
  │        │             (vtable)            AES-256-GCM / ChaCha20       │
  │        │                                      │                       │
  │        │                                      ▼                       │
- │        │                               keyring (DEK cache, RCU)        │
+ │        │                               keyring (wrapped DEKs, RCU)     │
  │        │                                      │                       │
  │        ▼                                      ▼                       │
  │   MPSC audit queue ──► hash-chained audit log   SQLite (embedded, WAL)│
@@ -61,10 +61,9 @@ plung/
 │   ├── transform/    minimal C SQL parser, column-map resolution, statement analysis
 │   ├── policy/       policy engine, RCU snapshots, signed policy rows, fail-closed rules
 │   ├── crypto/       facade vtable + backends
-│   │   ├── aes_gcm.c         AES-256-GCM (default)
-│   │   ├── chacha.c          ChaCha20-Poly1305
-│   │   └── det_siv.c         AES-256-SIV (experimental, opt-in)
-│   ├── keyring/      DEK cache, unwrapping, rotation inventory, RCU swap
+│   │   ├── openssl_backend.c  AES-256-GCM (default), ChaCha20-Poly1305
+│   │   └── det_siv_backend.c  AES-256-SIV (experimental, opt-in)
+│   ├── keyring/      key sources, wrapped DEKs, unwrapping for each operation
 │   ├── db/           SQLite embed, WAL, single-writer queue, schema migration
 │   ├── ctl/          plungctl command implementations (policy/rotate/audit/inspect/doctor)
 │   └── transport/    loopback listener, token auth, frame codec, connection state
@@ -72,8 +71,11 @@ plung/
 │   └── python/       first SDK: PEP 249 driver, framing client, conformance runner
 ├── tests/
 │   ├── conformance/  golden vectors shared by every SDK
-│   ├── fuzz/         frame and error-message fuzzers
-│   └── integration/  end-to-end daemon tests
+│   ├── fuzz/         fuzz targets: frames, SQL, policy, audit log
+│   ├── integration/  end-to-end daemon tests
+│   ├── perf/         isolation and load of the daemon
+│   ├── python/       tests of the programs and of the Python SDK
+│   └── unit/         tests of single modules
 └── docs/v1/          this documentation
 ```
 
@@ -83,7 +85,7 @@ plung/
 | `src/transform` | Minimal C SQL parser; resolves statement → column map | Fallback path when SDK does not declare a map |
 | `src/policy` | Policy evaluation, RCU snapshots, signed rows | Fail-closed on any ambiguity |
 | `src/crypto` | Facade vtable over OpenSSL EVP backends | Backends swappable (future PKCS#11) |
-| `src/keyring` | DEK unwrap/cache, rotation inventory | Reads keyring through RCU snapshots |
+| `src/keyring` | Key sources, wrapping and unwrapping of DEKs | A DEK is unwrapped for one operation and wiped after it, never cached. The keyring is read through RCU snapshots |
 | `src/db` | Embedded SQLite, WAL, single-writer queue | One writer, many readers |
 | `src/ctl` | `plungctl` subcommands | A process of its own that opens the database itself. Commands that change the policy or keys, or restore them, need the daemon to be stopped |
 | `src/transport` | Listener, token auth, frame codec | Loopback only in v1 |
@@ -105,7 +107,7 @@ plung's concurrency model follows one rule: crypto and policy are cheap and lock
                  └───────────────┬─────────────────────────────┘
                                  │  bounded dispatch
                  ┌───────────────▼─────────────────────────────┐
-                 │  bounded worker pool (N threads, queue cap)  │
+                 │  bounded worker pool (N threads)             │
                  │  - policy lookup   (RCU snapshot, no lock)   │
                  │  - encrypt / decrypt (crypto facade)        │
                  │  - keyring unwrap  (RCU snapshot)            │
@@ -122,7 +124,7 @@ plung's concurrency model follows one rule: crypto and policy are cheap and lock
 ### 3.1 Poll reactor + bounded workers
 
 - A single-threaded poll reactor owns the listener and all connection sockets. It accepts connections, parses frames, and dispatches work. It never blocks on crypto or database I/O.
-- Work is handed to a bounded worker pool. The queue has a fixed capacity. When it is full, new work is admitted only after room exists, which back-pressures clients instead of growing memory without limit.
+- Work is handed to a bounded worker pool. The queue needs no limit of its own: each connection has at most one request in it, and there are at most 64 connections. Further requests of a connection wait in its socket, and further clients wait until a connection is free. This back-pressures clients instead of growing memory without limit. A request that waits longer than 30 seconds for a worker or the writer is answered with `DB_ERROR`, which may be retried.
 - Every thread puts its audit events into one MPSC queue, which fixes their order. The writer thread appends them to the log in that order, between statements and in transactions of their own (see [security.md](security.md) §7). The reactor does not append, because a commit can block.
 
 ### 3.2 WAL per worker
@@ -153,8 +155,8 @@ A query that is slow (large scan, expensive predicate) must not stall other conn
 
 - Slow work runs on the bounded workers, never on the reactor.
 - Because SQLite readers use WAL snapshots, a long read does not block the writer or other readers.
-- The bounded queue plus per-connection flow control means that one client streaming a huge result cannot consume unbounded memory. ROWS are chunked (see [wire-spec.md](wire-spec.md) §6).
-- A worker blocked on a slow statement occupies only one worker slot, and the pool is sized so that the remaining workers continue to serve other connections. When the queue is full, admission back-pressure applies as described in §3.1.
+- One request per connection plus per-connection flow control means that one client streaming a huge result cannot consume unbounded memory. ROWS are chunked (see [wire-spec.md](wire-spec.md) §6).
+- A worker blocked on a slow statement occupies only one worker slot, and the pool is sized so that the remaining workers continue to serve other connections. When all workers are busy, requests wait as described in §3.1.
 
 ## 4. Data-Flow Walkthroughs
 

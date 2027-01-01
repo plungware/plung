@@ -21,6 +21,7 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 | 13 | [Typed wire values](#13-typed-wire-values) | Tagged type system with fixed, unambiguous encodings (UTC µs, unscaled decimal) |
 | 14 | [Memory-safety hardening standard](#14-memory-safety-hardening-standard-principle-pointless) | Safe-C subset + toolchain hardening + sanitizer/fuzz gates for the whole core |
 | 15 | [AES-256-SIV for deterministic encryption](#15-aes-256-siv-for-deterministic-encryption) | RFC 5297 replaces DET-GCM-256; supersedes the construction in 12 |
+| 16 | [Accepted risks of v1](#16-accepted-risks-of-v1) | Ten risks found or confirmed by the security review that v1 ships with |
 
 ---
 
@@ -274,7 +275,7 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 **Safe-C subset (mandatory for all of `src/`).**
 - **Bounded functions only**: `snprintf`, explicit-length `memcpy`, `strlcpy`-style copies. `strcpy`, `sprintf`, `strcat`, `gets`, `alloca`, and VLAs are **forbidden**.
 - **Checked size arithmetic**: overflow-checked `malloc` wrappers before every allocation; no implicit size wraps.
-- **Parser recursion depth caps** on every recursive path (frame parser, SQL fallback parser, policy loader).
+- **Parser recursion depth caps** on every recursive path. In v1 only the SQL fallback parser has nesting, and it uses a stack of fixed size instead of recursion.
 - **No unchecked format strings**: `-Wformat-security` is on, and format strings are literals.
 
 **Compile-time hardening.**
@@ -289,12 +290,12 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 - **Zero sanitizer findings required to merge.**
 
 **Fuzzing.**
-- libFuzzer (or AFL++) harnesses for the frame parser, the SQL fallback parser, and the policy loader.
+- libFuzzer (or AFL++) harnesses for the frame parser, the SQL fallback parser, the policy loader, and the audit log.
 - Fuzz harnesses land with each parser (Phase 1 onward) and are not deferred. CI does continuous short fuzz runs, plus nightly long runs.
 - The no-input-in-messages rule (no error/log message may contain input bytes) is asserted as part of fuzzing (see [release-clearance.md](release-clearance.md) gate 6).
 
 **Memory hygiene elevated to invariant** (see [security.md](security.md) §8).
-- `explicit_bzero` / `SecureZeroMemory` zeroization of key material; `mlock` of the master key.
+- `explicit_bzero` / `SecureZeroMemory` zeroization of key material; `mlock` of the master key, the KEK, the policy-auth key and the token; no core dumps.
 - The **1 MiB frame cap** is a hard allocation bound, keys never live in unbounded heap buffers, and per-connection ring buffers are bounded.
 
 **Rationale.**
@@ -326,6 +327,34 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 - *Keep DET-GCM-256 with one DEK per column enforced.* This fixes nonce reuse across columns, but not the short nonce or the missing review.
 - *Ship both.* Two deterministic formats would have to be tested and supported forever, for no user benefit.
 - *AES-256-GCM-SIV with a fixed nonce.* It is designed for random nonces that may occasionally repeat. AES-SIV is defined for use without a nonce.
+
+---
+
+## 16. Accepted risks of v1
+
+Accepted on 2027-01-02.
+
+**Decision.** v1 ships with the risks below. The [security review](../security-review.md#risks-examined) says for each what protects today and what does not.
+
+- **16.1 Logins can be blocked.** Loopback clients cannot be told apart, so the limit for failed logins applies to all of them. A local program can keep others from logging in, or occupy all 64 connections. Clients that are logged in go on, but one that is idle for 30 seconds has to log in again.
+- **16.2 Clients cannot verify the daemon.** A local program that takes the port while the daemon is down receives the token. TLS is deferred (decision 4).
+- **16.3 An older database is accepted.** The signature proves that policy and keys belong together, not that they are the newest.
+- **16.4 A ciphertext is bound to its column, not to its row.** Whoever can write to the database file can move values between rows of a column, put back older ones or set `NULL`.
+- **16.5 The audit chain has no key.** Whoever can write to the database file can compute it anew or cut it off, and a crash can lose the last events. A hash noted elsewhere reveals a new chain or a cut.
+- **16.6 Old plaintext remains in copies.** plung overwrites it in the database and empties the WAL. Backups, snapshots and replaced SSD blocks are out of its reach.
+- **16.7 Values per key are not counted.** With random 96-bit nonces a key should encrypt at most 2^32 values. Operators have to add a key before that.
+- **16.8 Permissions of directories are not checked**, only those of the key files. Whoever can write to the directory can stop the daemon, but not read the keys.
+- **16.9 Short-lived secrets are in ordinary memory.** DEKs and plaintext in use are wiped but not locked, and the copies that SQLite makes are not wiped.
+- **16.10 One client can use up the memory of SQLite.** The limit of 1 GiB is for the whole process, so statements of others can fail with `DB_ERROR` meanwhile.
+
+**Rationale.**
+- All but 16.7 need a program on the same machine, or access to the files, the memory or copies of them. 16.7 concerns only columns with billions of values.
+- Closing the main ones needs TLS (16.2), a new storage format (16.4), or a trusted place outside the database (16.3, 16.5).
+- An operator can limit most of them. The [installation guide](../installation.md) has the steps.
+
+**Rejected alternatives.**
+- *Delay v1 until they are closed.* The protection of data at rest, which is the purpose of v1, does not depend on them.
+- *Leave them out of the documents.* An operator has to know what is not protected.
 
 ---
 

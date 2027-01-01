@@ -11,11 +11,9 @@ Windows and Linux. This closes clearance gates 3, 4, 5, 6 and re-confirms
 
 ## Status
 
-Implemented. Still open are what only a run on GitHub can show, which is the nightly
-valgrind job and the comparison of Windows with Linux, and the decision about the
-risks that the [security review](../../security-review.md) proposes to accept. How
-things that were left open have been settled is under
-[Resolved ambiguities](#resolved-ambiguities).
+Implemented. Still open is what only a run on GitHub can show: the nightly valgrind
+job and the comparison of Windows with Linux. How things that were left open have been
+settled is under [Resolved ambiguities](#resolved-ambiguities).
 
 ## Entry criteria
 
@@ -97,14 +95,15 @@ things that were left open have been settled is under
 
 ### `docs/` + security review
 
-- [ ] Security review pass against every invariant listed in
+- [x] Security review pass against every invariant listed in
   `docs/v1/security.md` (loopback+token, constant-time auth, no crypto in
   SDKs, fail-closed mapping, no value logging, DET experimental gating,
   key-file hardening, error-message hygiene, single-writer/RCU claims,
   memory-hardened core I8). Each invariant gets a verdict + linking test;
   findings filed as issues and fixed or explicitly accepted in
   `docs/v1/decisions.md`.
-  *The result is the [security review](../../security-review.md).*
+  *The result is the [security review](../../security-review.md); the accepted risks are
+  [decision 16](../decisions.md#16-accepted-risks-of-v1).*
 - [ ] Memory-safety checklist added to the security review pass
   (invariant I8): safe-C subset conformance spot-check, hardening flags
   present on both compilers, ASan/UBSan/TSan jobs green, all three fuzz

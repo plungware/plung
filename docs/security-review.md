@@ -12,9 +12,9 @@ How to read it:
 - **Holds**: kept by the code and checked by the named test.
 - **Argued**: follows from reading the code, but no test would notice if it changed.
   [One section](#argued-not-tested) collects these places.
-- **Accepted**: a risk that stays. This is a proposal until
-  [decisions.md](v1/decisions.md) has it. [Risks examined](#risks-examined) says what protects
-  today and what does not.
+- **Accepted**: a risk that stays, recorded in
+  [decision 16](v1/decisions.md#16-accepted-risks-of-v1).
+  [Risks examined](#risks-examined) says what protects today and what does not.
 
 Tests are named as CTest knows them, then the function: `unit.test_header`:
 `test_aad`. Tests of `sdk/python` are in `tests/python/sdk`.
@@ -295,6 +295,10 @@ the same rights. This is the boundary of the security model.
 
 - Constant time of everything but the token comparison, and of the token comparison
   outside valgrind. The test covers the code that GCC or Clang generates, not MSVC.
+- What is left in the registers of the processor after a key was used. Nothing wipes
+  them. The programs resolve all symbols at the start, so the loader never saves
+  registers to memory later (`python.hardening`: `test_executables`); the libraries of
+  the sanitizers do, so `python.keys` makes them resolve theirs at the start, too.
 - What the operating system does with locked memory: the tests see that pages are
   locked, not that they never reach a disk.
 - The properties of the executable in the container image. The image is built with the
