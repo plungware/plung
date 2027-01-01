@@ -195,6 +195,8 @@ ALL = [*STORE, "--token-file", "x", "--port", "0"]
     ["--init", *STORE[:2]],
     ["--init", *ALL],
     ["--init", *STORE, "--bind", "127.0.0.1"],
+    ["--init", *STORE, "--service-log", "x"],
+    [*ALL, "--service-log"],
     ["--version", "extra"],
 ])
 def test_bad_options(args):
@@ -203,6 +205,26 @@ def test_bad_options(args):
     assert result.stdout == ""
     assert "usage:" in result.stderr
     assert "SECRET" not in result.stderr
+
+
+def test_service_only_by_windows(setup, tmp_path):
+    """Nobody else can start it as a service, and other systems have no such option."""
+    log = tmp_path / "service.log"
+    result = run(*setup.args(), "--service-log", log)
+    assert (result.returncode, result.stdout) == (1 if WINDOWS else 2, "")
+    assert ("only for a start by Windows" if WINDOWS else "unknown option") in result.stderr
+    assert not log.exists()
+
+
+def test_ignores_the_configuration_of_openssl(setup, tmp_path, monkeypatch):
+    """It could replace algorithms and load a library into the daemon."""
+    config = tmp_path / "openssl.cnf"
+    library = (tmp_path / "missing.so").as_posix()
+    config.write_text("openssl_conf = all\n[all]\nproviders = list\n[list]\nother = other\n"
+                      f"[other]\nmodule = {library}\nactivate = 1\n")
+    monkeypatch.setenv("OPENSSL_CONF", str(config))
+    with Daemon(setup) as daemon:
+        assert daemon.stop()[0] == 0
 
 
 GOOD = base64.b64encode(bytes(range(32)))

@@ -22,9 +22,11 @@ function(plung_set_target_flags target)
       /GS            # stack buffer overrun protection (stated explicitly per #14)
       /guard:cf      # Control Flow Guard — compile side
       /experimental:c11atomics # <stdatomic.h> in C11 mode is behind this switch
+      /Brepro        # no time of the build in the files (docs/reproducible-builds.md)
     )
     target_link_options(${target} PRIVATE
       /guard:cf      # Control Flow Guard — link side
+      /Brepro
     )
   else()
     target_compile_options(${target} PRIVATE
@@ -32,9 +34,14 @@ function(plung_set_target_flags target)
       -Wextra
       -Werror
       -Wformat-security            # no unchecked format strings (#14)
+      -Wvla                        # no arrays of variable length (#14)
       -fstack-protector-strong
       -fstack-clash-protection
+      # Every library here ends up in an executable. Stated, because only some
+      # distributions make this the default of their compiler.
+      -fPIE
     )
+    target_link_options(${target} PRIVATE -pie)
     # _FORTIFY_SOURCE only in optimized builds (it needs optimization to do
     # anything), and -U first so a distro hardening default can't turn into a
     # redefinition warning under -Werror.

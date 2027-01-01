@@ -148,11 +148,12 @@ def test_every_source_file_is_protected():
         if "cl.exe" in " ".join(sample):
             wanted = {"/W4", "/WX", "/sdl", "/GS", "/guard:cf"}
         else:
-            wanted = {"-Wall", "-Wextra", "-Werror", "-Wformat-security",
+            wanted = {"-Wall", "-Wextra", "-Werror", "-Wformat-security", "-Wvla", "-fPIE",
                       "-fstack-protector-strong", "-fstack-clash-protection"}
             if OPTIMIZED:
                 wanted.add("-D_FORTIFY_SOURCE=2")
-        unwanted = {"-w", "-fno-stack-protector", "/GS-", "/guard:cf-", "/sdl-"}
+        unwanted = {"-w", "-fno-stack-protector", "/GS-", "/guard:cf-", "/sdl-",
+                    "-Wno-vla", "-fno-pie", "-fno-PIE"}
         for path in known.keys() & set(sources()):
             assert wanted <= set(known[path]), path.name
             assert not unwanted & set(known[path]), path.name

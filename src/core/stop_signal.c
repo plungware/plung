@@ -15,6 +15,8 @@
  * from the separate thread that delivers console events. */
 static atomic_int g_stop_requested;
 
+void plung_stop_signal_request(void) { atomic_store(&g_stop_requested, 1); }
+
 int plung_stop_signal_requested(void) { return atomic_load(&g_stop_requested); }
 
 #ifdef _WIN32
@@ -25,6 +27,9 @@ int plung_stop_signal_requested(void) { return atomic_load(&g_stop_requested); }
 static HANDLE g_finished; /* lives until the process ends */
 
 static BOOL WINAPI on_console_event(DWORD event) {
+  if (event == CTRL_LOGOFF_EVENT) {
+    return TRUE; /* only a service gets it, and for any user who logs off */
+  }
   atomic_store(&g_stop_requested, 1);
   if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) {
     /* Returning ends the process, so let main() finish its cleanup first. */

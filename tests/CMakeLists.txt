@@ -41,6 +41,7 @@ else()
   set(_plung_daemon plung_test_daemon)
   add_executable(plung_test_daemon
     "${PROJECT_SOURCE_DIR}/src/core/daemon_main.c"
+    "${PROJECT_SOURCE_DIR}/src/core/service_win.c"
     "${PROJECT_SOURCE_DIR}/src/core/stop_signal.c"
     harness/test_backends.c
     harness/toy_crypto.c)

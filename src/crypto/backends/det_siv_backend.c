@@ -93,6 +93,7 @@ int plung_openssl_siv_seal(const plung_siv_key_t *key, plung_aead_t *aead, plung
        (size_t)len == pt.len && EVP_EncryptFinal_ex(ctx, rest, &len) == 1 && len == 0 &&
        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, (int)PLUNG_TAG_LEN, aead->tag) == 1;
   EVP_CIPHER_CTX_free(ctx);
+  plung_stack_wipe();
   if (!ok) {
     plung_memzero(ct, pt.len);
     plung_memzero(aead->tag, sizeof(aead->tag));
@@ -128,6 +129,7 @@ int plung_openssl_siv_open(const plung_siv_key_t *key, const plung_aead_t *aead,
              : PLUNG_ERR_AUTH;
   }
   EVP_CIPHER_CTX_free(ctx);
+  plung_stack_wipe();
   if (rc != PLUNG_OK) {
     plung_memzero(pt, ct.len);
   }

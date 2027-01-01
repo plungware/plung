@@ -14,6 +14,7 @@
 #include <plung/plung_status.h>
 
 #include <openssl/core_names.h>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include <openssl/params.h>
@@ -122,6 +123,7 @@ static int openssl_seal(const plung_crypto_key_t *key, plung_aead_t *aead, plung
     rc = PLUNG_ERR_IO;
   } else {
     rc = aead_seal(cipher, key, aead, pt, ct);
+    plung_stack_wipe();
   }
   if (rc != PLUNG_OK) {
     plung_memzero(aead->nonce, sizeof(aead->nonce));
@@ -132,8 +134,14 @@ static int openssl_seal(const plung_crypto_key_t *key, plung_aead_t *aead, plung
 static int openssl_open(const plung_crypto_key_t *key, const plung_aead_t *aead, plung_bytes_t ct,
                         uint8_t *pt) {
   const EVP_CIPHER *cipher = cipher_for(aead->algo);
+  int rc;
 
-  return (cipher != NULL) ? aead_open(cipher, key, aead, ct, pt) : PLUNG_ERR_UNSUPPORTED;
+  if (cipher == NULL) {
+    return PLUNG_ERR_UNSUPPORTED;
+  }
+  rc = aead_open(cipher, key, aead, ct, pt);
+  plung_stack_wipe();
+  return rc;
 }
 
 /* ------------------------------------------------------------------ */
@@ -178,6 +186,7 @@ int plung_openssl_hkdf(const plung_hkdf_t *hkdf, uint8_t *out, size_t out_len) {
   }
   EVP_KDF_CTX_free(ctx);
   EVP_KDF_free(kdf);
+  plung_stack_wipe();
   if (rc != PLUNG_OK) {
     plung_memzero(out, out_len);
   }
@@ -187,10 +196,11 @@ int plung_openssl_hkdf(const plung_hkdf_t *hkdf, uint8_t *out, size_t out_len) {
 static int openssl_hmac(const uint8_t *key, size_t key_len, plung_bytes_t msg,
                         uint8_t out[PLUNG_HMAC_LEN]) {
   size_t written = 0U;
+  int ok = EVP_Q_mac(NULL, "HMAC", NULL, "SHA256", NULL, key, key_len, msg.ptr, msg.len, out,
+                     PLUNG_HMAC_LEN, &written) != NULL;
 
-  if (EVP_Q_mac(NULL, "HMAC", NULL, "SHA256", NULL, key, key_len, msg.ptr, msg.len, out,
-                PLUNG_HMAC_LEN, &written) == NULL ||
-      written != PLUNG_HMAC_LEN) {
+  plung_stack_wipe();
+  if (!ok || written != PLUNG_HMAC_LEN) {
     plung_memzero(out, PLUNG_HMAC_LEN);
     return PLUNG_ERR_STATE;
   }
@@ -221,7 +231,13 @@ static const plung_crypto_backend_t openssl_backend = {
 };
 
 int plung_crypto_register_default_backends(void) {
-  int rc = plung_crypto_register_backend(&openssl_backend);
+  int rc;
 
+  /* Otherwise OpenSSL reads the openssl.cnf of the machine, which can change the
+   * algorithms and load a library into the process that holds the keys. */
+  if (OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, NULL) != 1) {
+    return PLUNG_ERR_STATE;
+  }
+  rc = plung_crypto_register_backend(&openssl_backend);
   return (rc == PLUNG_OK) ? plung_det_backend_register() : rc;
 }

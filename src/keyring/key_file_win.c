@@ -36,7 +36,28 @@ typedef struct trusted {
   sid_buf_t system;
   sid_buf_t admins;
   sid_buf_t owner_rights; /* "whoever owns the file"; valid in the DACL only */
+  sid_buf_t service;      /* NT SERVICE\plung; valid in the DACL only */
 } trusted_t;
+
+/* The account of a service that is called "plung" (sc.exe showsid plung), which
+ * only an administrator can create. Administrators run plungctl on the files of
+ * that service. Windows derives the numbers from the name. */
+static const DWORD service_sid[] = {
+    SECURITY_SERVICE_ID_BASE_RID, 4003145614U, 3144128469U, 3096614958U, 3605932240U, 4085213954U};
+
+static int make_service_sid(sid_buf_t *out) {
+  static const SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+  const BYTE count = (BYTE)(sizeof(service_sid) / sizeof(service_sid[0]));
+  BYTE i;
+
+  if (!InitializeSid(&out->sid, (PSID_IDENTIFIER_AUTHORITY)&nt, count)) {
+    return 0;
+  }
+  for (i = 0U; i < count; i++) {
+    *GetSidSubAuthority(&out->sid, i) = service_sid[i];
+  }
+  return 1;
+}
 
 static int well_known(WELL_KNOWN_SID_TYPE type, sid_buf_t *out) {
   DWORD len = (DWORD)sizeof(*out);
@@ -55,7 +76,8 @@ static int load_trusted(trusted_t *out) {
   (void)CloseHandle(token);
   return ok && well_known(WinLocalSystemSid, &out->system) &&
          well_known(WinBuiltinAdministratorsSid, &out->admins) &&
-         well_known(WinCreatorOwnerRightsSid, &out->owner_rights);
+         well_known(WinCreatorOwnerRightsSid, &out->owner_rights) &&
+         make_service_sid(&out->service);
 }
 
 static int may_own(const trusted_t *trusted, PSID sid) {
@@ -66,7 +88,8 @@ static int may_own(const trusted_t *trusted, PSID sid) {
 
 static int may_access(const trusted_t *trusted, PSID sid) {
   return may_own(trusted, sid) ||
-         (IsValidSid(sid) && EqualSid(sid, (PSID)&trusted->owner_rights.sid));
+         (IsValidSid(sid) && (EqualSid(sid, (PSID)&trusted->owner_rights.sid) ||
+                              EqualSid(sid, (PSID)&trusted->service.sid)));
 }
 
 static int dacl_is_private(PACL dacl, const trusted_t *trusted) {

@@ -7,6 +7,7 @@
 #include <plung/plung_mem.h>
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef _WIN32
 #include <windows.h> /* SecureZeroMemory */
@@ -33,4 +34,15 @@ void plung_memzero(void *p, size_t len) {
     }
   }
 #endif
+}
+
+/* More than any function of OpenSSL uses that plung calls with a key. */
+#define STACK_WIPE_LEN 8192U
+
+/* Not in the file of its callers, so that the compiler cannot make it a part of
+ * them: the array has to lie where the functions called before had theirs. */
+void plung_stack_wipe(void) {
+  uint8_t below[STACK_WIPE_LEN];
+
+  plung_memzero(below, sizeof(below));
 }

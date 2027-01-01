@@ -201,6 +201,8 @@ static void test_real_acls(void) {
       "D:P(A;;FA;;;OW)",
       "D:P(A;;FA;;;*)(A;;FA;;;SY)(A;;FA;;;BA)",
       "D:P(D;;0x2;;;WD)(A;;FA;;;*)(A;;FA;;;SY)", /* a denial only takes away */
+      /* the service plung, next to the administrator who runs plungctl */
+      "D:P(A;;FA;;;*)(A;;FR;;;S-1-5-80-4003145614-3144128469-3096614958-3605932240-4085213954)",
   };
   /* Groups anybody can be in, and accounts that are none of ours. Each may
    * only read, next to an entry that keeps the file readable for the test. */
@@ -226,6 +228,8 @@ static void test_real_acls(void) {
       "S-1-5-113",           /* local account */
       "S-1-5-21-1-2-3-1001", /* some user */
       "S-1-15-2-2",          /* restricted application packages */
+      /* another service */
+      "S-1-5-80-4003145614-3144128469-3096614958-3605932240-4085213953",
   };
   char sddl[256];
   size_t i;
@@ -260,7 +264,14 @@ static void check_descriptor(int expected, const char *pattern) {
  * owner rule is tested on descriptors alone. */
 static void test_owner(void) {
   static const char *const strangers[] = {
-      "WD", "BU", "AU", "LS", "NS", "OW", "S-1-5-21-1-2-3-1001"};
+      "WD",
+      "BU",
+      "AU",
+      "LS",
+      "NS",
+      "OW",
+      "S-1-5-21-1-2-3-1001",
+      "S-1-5-80-4003145614-3144128469-3096614958-3605932240-4085213954"};
   char sddl[256];
   size_t i;
 

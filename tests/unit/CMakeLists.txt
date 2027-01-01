@@ -27,6 +27,14 @@ foreach(_plung_test IN ITEMS test_error_frame test_wire test_frame test_ring tes
 endforeach()
 target_link_libraries(test_auth PRIVATE plung_test_support)
 
+if(WIN32)
+  plung_add_unit_test(test_service_win)
+  target_sources(test_service_win PRIVATE
+    "${PROJECT_SOURCE_DIR}/src/core/service_win.c"
+    "${PROJECT_SOURCE_DIR}/src/core/stop_signal.c")
+  target_include_directories(test_service_win PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+endif()
+
 # Links whatever backend this build has, so it covers both the fail-closed
 # build and the one with OpenSSL.
 plung_add_unit_test(test_backends)

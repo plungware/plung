@@ -19,6 +19,9 @@
 #include <plung/plung_store.h>
 #include <plung/plung_version.h>
 
+#ifdef _WIN32
+#include "service_win.h"
+#endif
 #include "stop_signal.h"
 
 #include <stddef.h>
@@ -33,6 +36,7 @@ typedef struct daemon_options {
   const char *token_file;
   const char *master_key_file;
   const char *database;
+  const char *service_log; /* not NULL: run as a Windows service */
   plung_loopback_t family;
   uint16_t port;
   int port_set;
@@ -79,6 +83,9 @@ static void print_usage(FILE *stream) {
               "  --bind ADDRESS          loopback address to listen on (default 127.0.0.1)\n"
               "  --init                  add plung's tables to the database, which is created if\n"
               "                          it does not exist, and stop\n"
+#ifdef _WIN32
+              "  --service-log PATH      run as a Windows service and append all messages to PATH\n"
+#endif
               "\n"
               "Both files hold the base64 encoding of exactly 32 bytes and nothing else, and are\n"
               "readable by the owner only.\n",
@@ -134,6 +141,10 @@ static int parse_option(char *const *args, daemon_options_t *opts) {
     opts->master_key_file = value;
   } else if (strcmp(name, "--database") == 0) {
     opts->database = value;
+#ifdef _WIN32
+  } else if (strcmp(name, "--service-log") == 0) {
+    opts->service_log = value;
+#endif
   } else if (strcmp(name, "--port") == 0) {
     if (parse_port(value, &opts->port) != 0) {
       (void)fputs("plung: --port must be a number from 0 to 65535\n", stderr);
@@ -174,7 +185,8 @@ static int parse_options(int argc, char **argv, daemon_options_t *opts) {
     return -1;
   }
   if (opts->init) {
-    if (opts->token_file != NULL || opts->port_set || opts->family_set) {
+    if (opts->token_file != NULL || opts->port_set || opts->family_set ||
+        opts->service_log != NULL) {
       (void)fputs("plung: --init only takes --database and --master-key-file\n", stderr);
       return -1;
     }
@@ -336,6 +348,11 @@ static int run(const daemon_options_t *opts, plung_reactor_t *reactor) {
       fflush(stdout) != 0) {
     rc = -1;
   }
+#ifdef _WIN32
+  if (rc == 0) {
+    plung_service_ready();
+  }
+#endif
   while (rc == 0 && !plung_stop_signal_requested()) {
     rc = plung_reactor_run_once(reactor, STOP_POLL_MS);
   }
@@ -388,6 +405,27 @@ static int serve(const daemon_options_t *opts) {
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
 
+/* Everything after the options. Returns 0 or -1. */
+static int run_daemon(const void *arg) {
+  const daemon_options_t *opts = (const daemon_options_t *)arg;
+  int rc;
+
+  plung_forbid_core_dumps();
+  if (plung_crypto_register_default_backends() != PLUNG_OK) {
+    return refuse("this build has no cryptography (it was built without OpenSSL)");
+  }
+  if (plung_stop_signal_install() != 0 || plung_io_init() != 0) {
+    (void)fputs("plung: cannot initialize signals or sockets\n", stderr);
+    plung_crypto_fini();
+    return -1;
+  }
+  rc = opts->init ? with_master_key(opts, set_up_store, NULL) : serve(opts);
+  plung_io_cleanup();
+  plung_crypto_fini();
+  plung_stop_signal_finished();
+  return rc;
+}
+
 int main(int argc, char **argv) {
   daemon_options_t opts;
   int rc;
@@ -403,19 +441,11 @@ int main(int argc, char **argv) {
     print_usage(stderr);
     return 2;
   }
-  plung_forbid_core_dumps();
-  if (plung_crypto_register_default_backends() != PLUNG_OK) {
-    (void)refuse("this build has no cryptography (it was built without OpenSSL)");
-    return 1;
+#ifdef _WIN32
+  if (opts.service_log != NULL) {
+    return (plung_service_run(opts.service_log, run_daemon, &opts) == 0) ? 0 : 1;
   }
-  if (plung_stop_signal_install() != 0 || plung_io_init() != 0) {
-    (void)fputs("plung: cannot initialize signals or sockets\n", stderr);
-    plung_crypto_fini();
-    return 1;
-  }
-  rc = opts.init ? with_master_key(&opts, set_up_store, NULL) : serve(&opts);
-  plung_io_cleanup();
-  plung_crypto_fini();
-  plung_stop_signal_finished();
+#endif
+  rc = run_daemon(&opts);
   return (rc == 0) ? 0 : 1;
 }

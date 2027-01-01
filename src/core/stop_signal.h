@@ -9,6 +9,9 @@
 /* Install the handlers. Returns 0 or -1. Call once, before serving. */
 int plung_stop_signal_install(void);
 
+/* The same as a signal. May be called from any thread. */
+void plung_stop_signal_request(void);
+
 /* 1 once a stop was requested. */
 int plung_stop_signal_requested(void);
 

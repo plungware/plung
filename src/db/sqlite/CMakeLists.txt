@@ -29,6 +29,10 @@ if(EXISTS "${_plung_sqlite_dir}/sqlite3.c" AND EXISTS "${_plung_sqlite_dir}/sqli
   if(NOT WIN32)
     target_link_libraries(plung_sqlite PUBLIC m)
   endif()
+  if(NOT MSVC)
+    # The executables that it is linked into are position independent.
+    target_compile_options(plung_sqlite PRIVATE -fPIE)
+  endif()
   if(PLUNG_TSAN OR PLUNG_SANITIZE)
     # Optimized, because SQLite marks the few functions that read shared memory
     # without a lock on purpose (no_sanitize_thread), but not the memcpy() calls

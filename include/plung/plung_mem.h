@@ -25,6 +25,13 @@ extern "C" {
 void plung_memzero(void *p, size_t len);
 
 /**
+ * Zero the unused stack below the caller, for 8 KiB. To be called after a
+ * function of OpenSSL that got a key: its assembly code may keep copies of keys in
+ * its stack frames and not wipe them, as ChaCha20-Poly1305 does on Linux.
+ */
+void plung_stack_wipe(void);
+
+/**
  * Zeroed memory for long-lived keys, in pages of its own. They are locked, so
  * they are not written to the swap file, and on Linux they are left out of core
  * dumps. Locking is best effort, see plung_secret_all_locked(). Returns NULL if
