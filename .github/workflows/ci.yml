@@ -273,7 +273,9 @@ jobs:
   # Build + test with the pinned static OpenSSL from vcpkg (decisions.md #6):
   # the only jobs that run the real crypto, so they repeat the sanitizers.
   # The openssl_is_static test checks the binary with ldd/dumpbin. The weekly
-  # run uses no cache, so a broken cold build cannot stay hidden.
+  # run uses no cache, so a broken cold build cannot stay hidden. Neither does a
+  # release tag. The Windows job also makes the archive of a release from the
+  # programs that it has tested; the one for Linux comes out of the image.
   # ---------------------------------------------------------------------------
   openssl:
     name: openssl (${{ matrix.preset }})
@@ -308,7 +310,7 @@ jobs:
       - uses: ./.github/actions/setup-vcpkg
         with:
           triplet: ${{ matrix.triplet }}
-          use-cache: ${{ github.event_name != 'schedule' }}
+          use-cache: ${{ github.event_name != 'schedule' && github.ref_type != 'tag' }}
       - name: Limit ASLR entropy
         # For TSan, see the tsan job.
         if: matrix.preset == 'openssl-tsan'
@@ -329,6 +331,31 @@ jobs:
           if-no-files-found: error
       - name: Show the linked libraries
         run: ctest --test-dir build/${{ matrix.preset }} --build-config Release -R openssl_is_static --no-tests=error -V
+      - name: Pack and check the archive for Windows
+        if: matrix.preset == 'openssl-windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          build=build/openssl-windows
+          python .github/scripts/release_files.py pack --platform windows-x64 --out release \
+            --plung "${build}/src/core/Release/plung.exe" \
+            --plungctl "${build}/src/ctl/Release/plungctl.exe" \
+            --openssl-license "${build}/vcpkg_installed/x64-windows-static/share/openssl/copyright"
+          python .github/scripts/release_files.py check release/plung-*-windows-x64.zip
+      - name: Install the archive as a service, as docs/services.md says
+        if: matrix.preset == 'openssl-windows'
+        shell: pwsh
+        env:
+          PLUNG_THROWAWAY_MACHINE: '1'
+        run: ./.github/scripts/test-windows-service.ps1 (Get-Item release/plung-*-windows-x64.zip).FullName
+      - name: Upload the archive for Windows
+        if: matrix.preset == 'openssl-windows' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: release/*
+          if-no-files-found: error
+          retention-days: 5
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -384,11 +411,11 @@ jobs:
       - name: Lint
         run: |
           ruff check sdk/python tests/python/sdk
-          ruff check --config tests/python/sdk/ruff.toml tests/conformance tests/perf
+          ruff check --config tests/python/sdk/ruff.toml tests/conformance tests/perf .github/scripts packaging
       - name: Check formatting
         run: |
           ruff format --check sdk/python tests/python/sdk
-          ruff format --check --config tests/python/sdk/ruff.toml tests/conformance tests/perf
+          ruff format --check --config tests/python/sdk/ruff.toml tests/conformance tests/perf .github/scripts packaging
       - name: Check types
         # The package has code that only one of the systems runs.
         working-directory: sdk/python
@@ -434,12 +461,21 @@ jobs:
           PLUNG_REQUIRE_ALL: '1'
           PLUNG_SDK_INSTALLED: '1'
         run: ctest --test-dir build/release --build-config Release -R '^python\.(conformance|sdk)' --no-tests=error --output-on-failure
+      - name: Upload the package for a release
+        if: matrix.os == 'ubuntu-latest' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-python
+          path: build/release/sdk/python/dist/*
+          if-no-files-found: error
+          retention-days: 5
 
   # ---------------------------------------------------------------------------
-  # Release gate script: which tags may publish, and which image tags move.
+  # Scripts that decide what a tag may publish, what is published already, and
+  # what a rollback moves.
   # ---------------------------------------------------------------------------
   release-gate-test:
-    name: release gate script
+    name: release scripts
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
@@ -450,7 +486,13 @@ jobs:
         run: shellcheck .github/scripts/*.sh
       - name: Test the release gate
         run: bash .github/scripts/test-release-gate.sh
-      - name: Check the documentation of a release
+      - name: Test publishing
+        run: bash .github/scripts/test-publishing.sh
+      - name: Test the rollback
+        run: bash .github/scripts/test-rollback.sh
+      - name: Check the list of withdrawn releases
+        run: bash .github/scripts/release-gate.sh check-withdrawn HEAD
+      - name: Check the documentation and the notes of a release
         # The gate checks this again, but only once the tag exists. Here it
         # fails the change that gives the source the version of a release.
         run: |
@@ -460,6 +502,7 @@ jobs:
           test -n "${version}"
           if bash "${gate}" is-stable "v${version}"; then
             bash "${gate}" check-docs HEAD
+            bash "${gate}" check-notes "v${version}" HEAD
           else
             echo "${version} is not the version of a release; nothing to check."
           fi

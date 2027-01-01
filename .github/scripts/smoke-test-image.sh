@@ -52,6 +52,14 @@ done
 if grep -iE 'token|master_key|\.key$|\.env$' <<<"${files}"; then
   fail "the image contains a file that looks like a secret"
 fi
+# The same in every layer, also by content: a file that a later layer deletes is
+# still in the image.
+layers="$(mktemp -d)"
+docker save "${image}" >"${layers}/image.tar"
+# The shell opens the script, so that no path has to be translated on Windows.
+(cd "${layers}" && python3 - image.tar) <"${root}/.github/scripts/find_secrets.py" ||
+  fail "there is a secret in a layer"
+rm -r "${layers}"
 
 # The secrets are in one volume, read-only for the daemon, and the database is
 # in another. Volumes, because nothing can be copied into a read-only container.

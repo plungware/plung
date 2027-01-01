@@ -1,0 +1,71 @@
+# A unit for systemd. docs/services.md says how to install it.
+#
+# It expects the programs in /usr/local/bin, the secrets in /etc/plung and the
+# database in /var/lib/plung, all set up for the user "plung".
+
+[Unit]
+Description=plung, field-level encryption for SQLite
+Documentation=https://github.com/plungware/plung/blob/main/docs/services.md
+After=network.target
+
+[Service]
+Type=exec
+User=plung
+Group=plung
+ExecStart=/usr/local/bin/plung --database /var/lib/plung/plung.db --master-key-file /etc/plung/master_key --token-file /etc/plung/token --port 7000
+Restart=on-failure
+RestartSec=5
+# It rolls back open transactions and writes the last events of the audit log.
+TimeoutStopSec=60
+
+# Files: everything is read-only but the directory of the database. Backups
+# before an upgrade are put there as well.
+StateDirectory=plung
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ReadOnlyPaths=/etc/plung
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+# Keys: three pages of memory are locked, and nothing is written in a crash.
+LimitMEMLOCK=1M
+LimitCORE=0
+
+# Network: loopback only, which plung itself does not offer to change either.
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+# Rights: none. A port below 1024 would need AmbientCapabilities and
+# CapabilityBoundingSet=CAP_NET_BIND_SERVICE, and no PrivateUsers.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateUsers=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+
+# Kernel: what the daemon has no use for.
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProcSubset=pid
+DevicePolicy=closed
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

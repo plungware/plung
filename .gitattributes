@@ -24,6 +24,8 @@ Doxyfile text eol=lf
 *.sh text eol=lf
 LICENSE text eol=lf
 NOTICE text eol=lf
+packaging/** text eol=lf
+.github/withdrawn-releases text eol=lf
 
 # Fuzz inputs are binary; their names carry no extension.
 tests/fuzz/corpus/** -text

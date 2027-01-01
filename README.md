@@ -28,6 +28,130 @@ protects your data can be read, audited, and forked.
 [installation guide](docs/installation.md). What works so far is in
 [docs/development.md](docs/development.md#status).
 
+## Quickstart
+
+Build plung, protect two columns of a new database, and use it from Python. This
+needs about 15 minutes, most of it for building OpenSSL. The
+[installation guide](docs/installation.md) explains every step.
+
+### Linux
+
+You need Python 3.11 or newer and the build tools, on Debian or Ubuntu:
+
+```sh
+sudo apt-get install ca-certificates cmake curl g++ gcc git libc6-dev \
+  linux-libc-dev make ninja-build perl pkgconf python3 tar unzip zip
+```
+
+Build:
+
+```sh
+git clone https://github.com/plungware/plung
+cd plung
+export VCPKG_ROOT=$PWD/build/vcpkg
+git init "$VCPKG_ROOT"
+git -C "$VCPKG_ROOT" fetch --depth 1 https://github.com/microsoft/vcpkg \
+  "$(sed -n 's/.*"builtin-baseline": "\(.*\)".*/\1/p' vcpkg.json)"
+git -C "$VCPKG_ROOT" checkout FETCH_HEAD
+"$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+cmake --preset openssl-linux
+cmake --build build/openssl-linux --target plung plungctl
+```
+
+Make the token and the master key, set up a database, and choose what to protect:
+
+```sh
+mkdir -m 700 build/demo
+ln -s "$PWD"/build/openssl-linux/src/{core/plung,ctl/plungctl} build/demo/
+cd build/demo
+(umask 077
+ head -c 32 /dev/urandom | base64 | tr -d '\n' > token
+ head -c 32 /dev/urandom | base64 | tr -d '\n' > master_key)
+./plung --init --database data.db --master-key-file master_key
+python3 -c "import sqlite3; sqlite3.connect('data.db').execute(
+  'CREATE TABLE people(id INTEGER PRIMARY KEY, email TEXT, ssn TEXT, city TEXT)')"
+./plungctl policy set people.email random --database data.db --master-key-file master_key
+./plungctl policy set people.ssn deterministic --database data.db --master-key-file master_key
+```
+
+Start the daemon. It keeps running until you press Ctrl+C:
+
+```sh
+./plung --database data.db --master-key-file master_key --token-file token --port 7000
+```
+
+Run the Python demo in a second terminal, in the directory `plung/build/demo`:
+
+```sh
+export PYTHONPATH=../../sdk/python/src PLUNG_PORT=7000 PLUNG_TOKEN_FILE=token
+python3 ../../sdk/python/examples/quickstart.py
+```
+
+### Windows
+
+You need Python 3.11 or newer, Git, and Visual Studio 2022 or newer with the workload
+"Desktop development with C++". Run everything in the **Developer PowerShell** of
+Visual Studio. Build:
+
+```powershell
+git clone https://github.com/plungware/plung
+cd plung
+$env:VCPKG_ROOT = "$PWD\build\vcpkg"
+git init $env:VCPKG_ROOT
+git -C $env:VCPKG_ROOT fetch --depth 1 https://github.com/microsoft/vcpkg `
+  (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+git -C $env:VCPKG_ROOT checkout FETCH_HEAD
+& "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+cmake --preset openssl-windows
+cmake --build build/openssl-windows --config Release --target plung plungctl
+```
+
+Make the token and the master key, set up a database, and choose what to protect:
+
+```powershell
+New-Item -ItemType Directory build\demo
+Copy-Item build\openssl-windows\src\*\Release\plung*.exe build\demo
+cd build\demo
+foreach ($name in "token", "master_key") {
+  New-Item -ItemType File $name
+  icacls $name /inheritance:r /grant:r "*S-1-3-4:F"
+  $bytes = New-Object byte[] 32
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  [IO.File]::WriteAllText("$PWD\$name", [Convert]::ToBase64String($bytes))
+}
+.\plung.exe --init --database data.db --master-key-file master_key
+python -c "import sqlite3; sqlite3.connect('data.db').execute(
+  'CREATE TABLE people(id INTEGER PRIMARY KEY, email TEXT, ssn TEXT, city TEXT)')"
+.\plungctl.exe policy set people.email random --database data.db --master-key-file master_key
+.\plungctl.exe policy set people.ssn deterministic --database data.db --master-key-file master_key
+```
+
+Start the daemon. It keeps running until you press Ctrl+C:
+
+```powershell
+.\plung.exe --database data.db --master-key-file master_key --token-file token --port 7000
+```
+
+Run the Python demo in a second PowerShell, in the directory `plung\build\demo`:
+
+```powershell
+$env:PYTHONPATH = "..\..\sdk\python\src"
+$env:PLUNG_PORT = "7000"
+$env:PLUNG_TOKEN_FILE = "token"
+python ..\..\sdk\python\examples\quickstart.py
+```
+
+### What you see
+
+```text
+ada@example.org Turin
+NOT_SEARCHABLE
+```
+
+The demo stores a person and finds it again by the `ssn`, which is encrypted in a way that
+can be searched. Then it searches by `email`, which nobody can, and the daemon refuses
+instead of answering wrongly. In `data.db` neither value can be read.
+
 ## Changelog
 
 ### Unreleased (v1.0.0)
@@ -53,8 +177,17 @@ There is no release yet. Added so far:
 - Keyring with key rotation and export.
 - [Python SDK](docs/python.md): a PEP 249 driver without dependencies, a dialect
   for SQLAlchemy, which also serves FastAPI, and a backend for Django.
+- plung as a [service](docs/services.md): a unit for systemd, and a start by
+  Windows itself, under an account that only the service has.
+- Container image, with [examples](docs/container.md#example-with-an-application)
+  for Docker Compose and Kubernetes.
+- Keys do not stay on the stack after OpenSSL has used them, and the daemon
+  ignores the OpenSSL configuration of the machine.
 - Builds for Linux and Windows, with sanitizer and fuzzing runs in CI.
-- Release pipeline for the API documentation and the container image.
+- Release pipeline for the documentation, the container image, and archives with
+  checksums and a proof of where they were built. A bad release can be
+  [withdrawn](docs/rollback.md).
+- Rules for [versions and compatibility](docs/versioning.md).
 - Design proposals for v1.1 to v1.8.
 
 ## GitHub page

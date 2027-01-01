@@ -11,6 +11,8 @@ lists what works. Use this guide to try plung, not to protect anything.
 | run plung on Linux | [Build on Linux](#build-on-linux), then [Set up and start on Linux](#set-up-and-start-on-linux) |
 | run plung on Windows | [Build on Windows](#build-on-windows), then [Set up and start on Windows](#set-up-and-start-on-windows) |
 | run plung in a container | [Container image](container.md) |
+| start plung with the machine | [Running plung as a service](services.md) |
+| use a release instead of a build | [Use a release](#use-a-release) |
 
 ## Build on Linux
 
@@ -77,6 +79,34 @@ cmake --build build/openssl-windows --config Release --target plung plungctl
 
 The first build takes several minutes because it includes OpenSSL.
 
+## Use a release
+
+There is no release to download yet. Every release will have these files on its
+[GitHub page](https://github.com/plungware/plung/releases):
+
+| File | Contents |
+| --- | --- |
+| `plung-VERSION-linux-x64.tar.gz` | `plung` and `plungctl` for Linux on x86-64 with glibc 2.34 or newer, for example Debian 12, Ubuntu 22.04 or RHEL 9 |
+| `plung-VERSION-windows-x64.zip` | `plung.exe` and `plungctl.exe` for 64-bit Windows 10, Windows Server 2016 or newer |
+| `plung-VERSION-py3-none-any.whl`, `plung-VERSION.tar.gz` | the [Python SDK](python.md) |
+| `plung-VERSION-docs.tar.gz` | this documentation as web pages |
+| `SHA256SUMS` | the checksums of all files |
+
+OpenSSL and SQLite are inside the programs, so there is nothing else to install.
+Before you unpack a file, check that the pipeline of this repository has built it
+from the tag of the release. The [GitHub CLI](https://cli.github.com) does that:
+
+```sh
+gh attestation verify plung-VERSION-linux-x64.tar.gz --repo plungware/plung \
+  --signer-workflow plungware/plung/.github/workflows/pipeline.yml \
+  --source-ref refs/tags/vVERSION
+```
+
+`sha256sum --check --ignore-missing SHA256SUMS` only finds a damaged download:
+whoever can replace a file can replace the checksums as well. On Windows, compare
+with `Get-FileHash`. The programs carry no Windows signature, so Windows may warn
+you when you start them.
+
 ## What the daemon needs
 
 Three files, which belong to the user that runs the daemon:
@@ -87,11 +117,30 @@ Three files, which belong to the user that runs the daemon:
 | master key file | the same format; all other keys are derived from it or wrapped by it |
 | database | SQLite; set up once with `--init` |
 
-plung refuses a token or master key file that other users can read. The next
-two sections create all three files.
+plung refuses a token or master key file that other users can read: on Linux the
+mode has to be `0600`, and on Windows nobody but the user, the system and
+administrators may be in the access list. The next two sections create all three
+files.
 
-**Keep a copy of the master key in a safe place.** Without it nothing in the
-protected columns can be read again, by anyone.
+**Keep a copy of the master key in a safe place**, and not next to the copies of
+the database. Without it nothing in the protected columns can be read again, by
+anyone. With it and a copy of the database, everything can.
+
+There are no default locations, so that a wrong path cannot go unnoticed: every
+path is an option. These are the ones this documentation uses:
+
+| | To try plung | Service on Linux | Service on Windows | Container |
+| --- | --- | --- | --- | --- |
+| secrets | `~/plung-data` | `/etc/plung` | `$env:ProgramData\plung` | `/run/plung` |
+| database | `~/plung-data` | `/var/lib/plung` | `$env:ProgramData\plung\data` | `/var/lib/plung` |
+
+An application under another account gets a token file of its own, with the same
+content and the same rules. Never give it the master key. Put neither into an
+environment variable, a command line or a repository.
+
+To replace the token, write a new one, restart the daemon and give the copies to
+the applications. The keys of the columns are replaced with `plungctl`, see
+[Change the keys](#change-the-keys).
 
 `--init` creates the database, or adds plung's own tables to an existing SQLite
 database and leaves everything else in it alone. It is the only way to do this:
@@ -339,8 +388,12 @@ column uses the experimental deterministic mode.
 
 ## Next steps
 
+- [Running plung as a service](services.md): with systemd or as a Windows
+  service, under an account of its own.
 - [Upgrading and going back](upgrade.md): what happens to the database when you
   install another version.
+- [Withdrawn releases](rollback.md): how to pin a version, and what happens if a
+  release turns out to be bad.
 - [What clients can do](development.md#what-clients-can-do): supported
   statements and limits.
 - [Python SDK](python.md): connect an application.

@@ -1,0 +1,6 @@
+# Releases that have been withdrawn, one per line: the tag, a space, the reason.
+#
+#   v1.2.3 loses the last row of a result
+#
+# The release pipeline publishes nothing for a tag in this list, also when it is
+# run again. Only the list on main counts. docs/rollback.md says how to use it.

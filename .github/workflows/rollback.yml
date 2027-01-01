@@ -1,0 +1,240 @@
+# Takes a release back: the shared image tags, the release that GitHub calls the
+# latest and the documentation site move to an older release. docs/rollback.md
+# says when and how to use it.
+#
+# It builds nothing. It only points at what the pipeline has published before,
+# and only if that is a release that passed the gate, which its provenance
+# proves. The release to withdraw has to be in .github/withdrawn-releases on
+# main first; the pipeline reads the same list and does not bring it back.
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      withdrawn:
+        description: The release that is taken back, for example v1.2.3
+        required: true
+        type: string
+      target:
+        description: The release that takes its place, for example v1.2.2
+        required: true
+        type: string
+      dry-run:
+        description: Only show what would be changed
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: rollback
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# The inputs are text from outside: no step has them in its script, and
+# rollback.sh accepts nothing but vMAJOR.MINOR.PATCH.
+env:
+  IMAGE: ghcr.io/plungware/plung
+  WITHDRAWN: ${{ inputs.withdrawn }}
+  TARGET: ${{ inputs.target }}
+
+jobs:
+  plan:
+    name: plan
+    if: github.ref == 'refs/heads/main' && github.repository == 'plungware/plung'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+      actions: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      tags: ${{ steps.plan.outputs.tags }}
+      latest: ${{ steps.plan.outputs.latest }}
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        run: |
+          set -euo pipefail
+          bash .github/scripts/release-gate.sh fetch
+          plan="$(bash .github/scripts/rollback.sh plan "${WITHDRAWN}" "${TARGET}")"
+          {
+            echo "plan<<END_OF_PLAN"
+            echo "${plan}"
+            echo "END_OF_PLAN"
+            echo "${plan}"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin <<< "${GH_TOKEN}"
+      - name: Check the image of the older release
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          set -euo pipefail
+          digest="$(bash .github/scripts/image-digest.sh "${IMAGE}:${TARGET#v}")"
+          if [[ -z "${digest}" ]]; then
+            echo "::error::There is no image of ${TARGET}."
+            exit 1
+          fi
+          bash .github/scripts/verify-provenance.sh "oci://${IMAGE}@${digest}" "${TARGET}" "${COMMIT}"
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io
+      - name: Get the documentation site of the older release
+        if: steps.plan.outputs.latest == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          set -euo pipefail
+          file="plung-${TARGET#v}-docs.tar.gz"
+          gh release download "${TARGET}" --repo "${GITHUB_REPOSITORY}" --pattern "${file}" --dir "${RUNNER_TEMP}"
+          bash .github/scripts/verify-provenance.sh "${RUNNER_TEMP}/${file}" "${TARGET}" "${COMMIT}"
+          mkdir site
+          tar -C site --no-same-owner -xzf "${RUNNER_TEMP}/${file}"
+          test -f site/index.html
+      - name: Hand the site over
+        if: steps.plan.outputs.latest == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - name: Show the plan
+        env:
+          TAGS: ${{ steps.plan.outputs.tags }}
+          LATEST: ${{ steps.plan.outputs.latest }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### From ${WITHDRAWN} back to ${TARGET}"
+            echo
+            echo "- Image tags that move: ${TAGS}"
+            echo "- To the image: ${DIGEST}"
+            echo "- Latest release and documentation site move: ${LATEST}"
+            echo "- Only a dry run: ${DRY_RUN}"
+          } | tee -a "${GITHUB_STEP_SUMMARY}"
+      - name: Check that somebody has to approve it
+        # GitHub creates an environment that does not exist, without any rule.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          reviewers="$(gh api "repos/${GITHUB_REPOSITORY}/environments/rollback" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')" || reviewers=0
+          if ! [[ "${reviewers}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The environment 'rollback' has no required reviewers, see docs/rollback.md."
+            exit 1
+          fi
+
+  approve:
+    name: approve
+    needs: [ plan ]
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: rollback
+    steps:
+      - name: Approved
+        run: echo "Approved for ${WITHDRAWN} to ${TARGET}."
+
+  # Each of the next jobs has the lock of the job in pipeline.yml that changes the
+  # same thing, and then plans again: a new release may have appeared meanwhile.
+  move-image:
+    name: move the image tags
+    needs: [ plan, approve ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-image
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan again
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: bash .github/scripts/rollback.sh same "${WITHDRAWN}" "${TARGET}" "${PLAN}"
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin <<< "${GH_TOKEN}"
+      - name: Move the tags
+        env:
+          TAGS: ${{ needs.plan.outputs.tags }}
+          DIGEST: ${{ needs.plan.outputs.digest }}
+        run: |
+          set -euo pipefail
+          read -r -a names <<< "${TAGS}"
+          bash .github/scripts/move-image-tags.sh "${IMAGE}" "${DIGEST}" "${names[@]}"
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io
+
+  move-release:
+    name: move the latest release
+    needs: [ plan, approve ]
+    if: needs.plan.outputs.latest == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-files
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan again
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: bash .github/scripts/rollback.sh same "${WITHDRAWN}" "${TARGET}" "${PLAN}"
+      - name: Mark the older release as the latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${TARGET}" --repo "${GITHUB_REPOSITORY}" --latest
+
+  move-docs:
+    name: move the documentation site
+    needs: [ plan, approve ]
+    if: needs.plan.outputs.latest == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: publish-docs
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan again
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: bash .github/scripts/rollback.sh same "${WITHDRAWN}" "${TARGET}" "${PLAN}"
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

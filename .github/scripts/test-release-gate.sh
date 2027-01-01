@@ -2,6 +2,7 @@
 # Tests for release-gate.sh. Needs only bash, coreutils and git.
 set -euo pipefail
 
+root="$(cd "$(dirname "$0")/../.." && pwd)"
 gate="$(cd "$(dirname "$0")" && pwd)/release-gate.sh"
 failures=0
 checks=0
@@ -92,6 +93,9 @@ commit_version() {
 }
 cd "${work}"
 git init -q -b main
+mkdir .github
+echo '# none' >.github/withdrawn-releases
+git add .github
 commit_version 1.0.0-dev
 git tag v1.0.0-rc.1
 dev="$(git rev-parse HEAD)"
@@ -159,6 +163,182 @@ cd "${work}/clone"
 expect 0 "fetch" bash "${gate}" fetch
 expect 1 "tag moved upstream" bash "${gate}" check-repo v1.0.0 "${release}"
 expect_tags v1.0.0 "$(bash "${gate}" repo-tags | paste -sd' ')" "1.0.0"
+
+# Withdrawn releases. The list on main counts, also for an older commit.
+cd "${work}"
+git checkout -q -f main
+git update-ref -d refs/tags/v9.0.0
+git tag -f v1.0.0 "${release}" >/dev/null
+set_list() { # set_list TEXT
+  printf '%b' "$1" >.github/withdrawn-releases
+  git add .github
+  git commit -q --allow-empty -m list
+  git update-ref refs/remotes/origin/main HEAD
+}
+latest="$(git rev-parse 'v1.0.2^{commit}')"
+set_list '# reasons\n\n'
+expect 1 "release that is not withdrawn" bash "${gate}" is-withdrawn v1.0.2
+expect 0 "release before it is withdrawn" bash "${gate}" check-repo v1.0.2 "${latest}"
+expect_tags v1.0.0 "$(bash "${gate}" repo-tags | paste -sd' ')" "1.0.0"
+set_list '# reasons\nv1.0.2 loses rows\n'
+expect 0 "list with an entry" bash "${gate}" check-withdrawn HEAD
+expect 0 "withdrawn release" bash "${gate}" is-withdrawn v1.0.2
+expect 1 "its neighbour is not withdrawn" bash "${gate}" is-withdrawn v1.0.0
+expect 1 "nothing is published for a withdrawn release" bash "${gate}" check-repo v1.0.2 "${latest}"
+# Without it v1.0.0 is the newest again, and the next release still is newer.
+expect_tags v1.0.0 "$(bash "${gate}" repo-tags | paste -sd' ')" "1.0.0 1.0 1 latest"
+expect_tags v1.0.3 "$(bash "${gate}" repo-tags | paste -sd' ')" "1.0.3 1.0 1 latest"
+# A list that cannot be read stops everything, instead of counting as empty.
+for list in 'v1.0.2\n' 'v1.0.2 \n' 'v1.0.2\tloses rows\n' '1.0.2 loses rows\n' ' v1.0.2 loses rows\n' \
+  'v1.0 loses rows\n' 'v1.0.2-rc.1 loses rows\n' 'v1.0.2  loses rows\n' 'v1.0.2, loses rows\n' \
+  'v1.0.0 works\nloses rows\n'; do
+  set_list "${list}"
+  expect 1 "malformed list '${list}'" bash "${gate}" check-withdrawn HEAD
+  expect 1 "release with the malformed list '${list}'" bash "${gate}" check-repo v1.0.0 "${release}"
+done
+git rm -q .github/withdrawn-releases
+git commit -q -m 'no list'
+git update-ref refs/remotes/origin/main HEAD
+expect 1 "no list" bash "${gate}" check-withdrawn HEAD
+expect 1 "release without a list" bash "${gate}" check-repo v1.0.0 "${release}"
+expect 0 "the list of this repository can be read" bash -c "
+  mkdir -p .github && cp '${root}/.github/withdrawn-releases' .github/ && git add .github &&
+  git commit -q -m list && bash '${gate}' check-withdrawn HEAD"
+
+# The clearance record. Every test starts from a complete one and changes it.
+git checkout -q -b cleared
+commit_version 1.0.0
+candidate="$(git rev-parse HEAD)"
+run='https://github.com/plungware/plung/actions/runs/1'
+mkdir -p docs/v1
+record() {
+  echo '# Release clearance'
+  echo
+  echo '```text'
+  echo 'clearance record'
+  echo 'release: v1.0.0'
+  echo "candidate: ${candidate}"
+  for i in 1 2 3 4 5 6; do echo "gate ${i}: green | some-body | 2026-01-0${i} | ${run}"; done
+  echo 'signed: owner | 2026-01-07'
+  echo 'end of record'
+  echo '```'
+}
+# expect_clearance STATUS DESCRIPTION [SED EXPRESSION]: in the commit after the
+# candidate, which changes nothing else.
+expect_clearance() {
+  git reset -q --hard "${candidate}"
+  mkdir -p docs/v1
+  record | sed -E "${3:-}" >docs/v1/release-clearance.md
+  git add docs
+  git commit -q -m "$2"
+  expect "$1" "clearance: $2" bash "${gate}" check-clearance v1.0.0 HEAD
+}
+expect_clearance 0 "complete"
+expect 1 "clearance of another release" bash "${gate}" check-clearance v1.0.1 HEAD
+expect 1 "clearance of an unknown commit" bash "${gate}" check-clearance v1.0.0 0123456789
+expect 1 "clearance of a pre-release" bash "${gate}" check-clearance v1.0.0-rc.1 HEAD
+expect 1 "no clearance document" bash "${gate}" check-clearance v1.0.0 "${candidate}"
+expect_clearance 0 "two pieces of evidence" "s|^(gate 3: .*)|\\1 ${run}#summary|"
+expect_clearance 0 "signed today" "s|^(signed: owner .).*|\\1 $(date -u +%F)|"
+expect_clearance 0 "signed on the day of the last gate" 's/^(signed: .*)07$/\106/'
+for i in 1 2 3 4 5 6; do
+  expect_clearance 1 "gate ${i} open" "s/^(gate ${i}:) green/\\1 open/"
+  expect_clearance 1 "gate ${i} missing" "/^gate ${i}:/d"
+done
+expect_clearance 1 "gate twice instead of the next" 's/^gate 5:/gate 4:/'
+expect_clearance 1 "gate waived" 's/^(gate 2:) green/\1 waived/'
+expect_clearance 1 "gate green with a remark" 's/^(gate 2:) green/\1 green (mostly)/'
+expect_clearance 1 "gate without a name" 's/^(gate 2: green \|) some-body/\1 /'
+expect_clearance 1 "gate with a placeholder as the name" 's/^(gate 2: green \|) some-body/\1 <name>/'
+expect_clearance 1 "gate without a date" 's/^(gate 2: .*)2026-01-02/\1/'
+expect_clearance 1 "gate with an impossible date" 's/^(gate 2: .*)2026-01-02/\12025-02-30/'
+expect_clearance 1 "gate with a date in words" 's/^(gate 2: .*)2026-01-02/\1today/'
+expect_clearance 1 "gate in the future" 's/^(gate 2: .*)2026-01-02/\12999-01-01/'
+expect_clearance 1 "gate without evidence" 's/^(gate 2: .* \|) https.*/\1 /'
+expect_clearance 1 "gate with evidence in words" 's/^(gate 2: .* \|) https.*/\1 the nightly run/'
+expect_clearance 1 "gate with evidence elsewhere" 's/^(gate 2: .*)plungware.plung/\1example\/plung/'
+expect_clearance 1 "gate with a remark after the evidence" 's/^(gate 2: .*)/\1 (one failure)/'
+expect_clearance 1 "no signature" '/^signed:/d'
+expect_clearance 1 "empty signature" 's/^(signed:).*/\1/'
+expect_clearance 1 "open signature" 's/^(signed:).*/\1 open/'
+expect_clearance 1 "signature without a date" 's/^(signed: owner).*/\1/'
+expect_clearance 1 "signature without a name" 's/^(signed:) owner/\1 /'
+# At a fixed time, which a program in place of "date" gives. The day begins first at
+# 14 hours ahead of UTC.
+mkdir "${work}/clock"
+cat >"${work}/clock/date" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == +%s ]]; then cat "${work}/clock/now"; else exec "$(command -v date)" "\$@"; fi
+EOF
+chmod +x "${work}/clock/date"
+expect_signature() { # expect_signature STATUS DATE TIME
+  date -d "$3" +%s >"${work}/clock/now"
+  PATH="${work}/clock:${PATH}" \
+    expect_clearance "$1" "signature of $2 at $3" "s/^(signed: owner .).*/\\1 $2/"
+}
+expect_signature 0 2026-06-01 2026-06-01T12:00Z
+expect_signature 0 2026-06-02 2026-06-01T21:24Z
+expect_signature 0 2026-06-02 2026-06-01T10:00Z
+expect_signature 1 2026-06-02 2026-06-01T09:59Z
+expect_signature 1 2026-06-03 2026-06-01T21:24Z
+expect_signature 1 2027-06-01 2026-06-01T12:00Z
+expect_signature 1 9999-12-31 2026-06-01T12:00Z
+expect_clearance 1 "signature before the last gate" 's/^(signed: .*)07$/\105/'
+expect_clearance 1 "no candidate" '/^candidate:/d'
+expect_clearance 1 "open candidate" 's/^(candidate:).*/\1 open/'
+expect_clearance 1 "short candidate" 's/^(candidate: .{12}).*/\1/'
+expect_clearance 1 "unknown candidate" 's/^(candidate:).*/\1 0123456789012345678901234567890123456789/'
+expect_clearance 1 "no release" '/^release:/d'
+expect_clearance 1 "no first line" '/^clearance record$/d'
+expect_clearance 1 "no last line" '/^end of record$/d'
+expect_clearance 1 "a line more" 's/^(signed: .*)/gate 7: open\n\1/'
+expect_clearance 1 "a line after the signature" 's/^(signed: .*)/\1\nexcept: gate 2/'
+expect_clearance 1 "an exception in the record" 's/^(gate 6: .*)/\1\nexcept: valgrind/'
+expect_clearance 1 "signature above the gates" '/^signed:/d; s/^(candidate: .*)/\1\nsigned: owner | 2026-01-07/'
+expect_clearance 1 "two records" 's/^end of record$/end of record\nclearance record/'
+
+# What was cleared is what is released.
+expect_clearance 0 "complete again"
+cleared="$(git rev-parse HEAD)"
+commit_version 1.0.0
+expect 0 "a commit without changes" bash "${gate}" check-clearance v1.0.0 HEAD
+echo 'int late;' >late.c
+git add late.c
+git commit -q -m late
+expect 1 "a change after the clearance" bash "${gate}" check-clearance v1.0.0 HEAD
+git checkout -q -b other "${release}"
+record >docs-record
+mkdir -p docs/v1
+mv docs-record docs/v1/release-clearance.md
+git add docs
+git commit -q -m other
+expect 1 "candidate on another branch" bash "${gate}" check-clearance v1.0.0 HEAD
+git checkout -q "${cleared}"
+
+# The checklist as it is now must never pass.
+clearance="$(cat "${root}/docs/v1/release-clearance.md")"
+if ! grep -qE '^signed: [^ ]+ \| ' <<<"${clearance}"; then
+  git reset -q --hard "${candidate}"
+  mkdir -p docs/v1
+  printf '%s\n' "${clearance}" >docs/v1/release-clearance.md
+  git add docs
+  git commit -q -m unsigned
+  expect 1 "the unsigned checklist of this repository" bash "${gate}" check-clearance v1.0.0 HEAD
+fi
+
+# Release notes.
+expect 1 "no release notes" bash "${gate}" check-notes v1.0.0 HEAD
+mkdir -p docs/releases
+expect_notes() { # expect_notes STATUS DESCRIPTION TEXT
+  printf '%b' "$3" >docs/releases/v1.0.0.md
+  git add docs
+  git commit -q --allow-empty -m "$2"
+  expect "$1" "$2" bash "${gate}" check-notes v1.0.0 HEAD
+}
+expect_notes 1 "empty release notes" ''
+expect_notes 1 "draft of the release notes" '# plung v1.0.0\n\n> **Draft.** Not released.\n'
+expect_notes 0 "release notes" '# plung v1.0.0\n\nThe first release.\n'
+expect 1 "release notes of another release" bash "${gate}" check-notes v1.0.1 HEAD
 
 echo "release-gate: ${checks} checks, ${failures} failure(s)"
 [[ "${failures}" -eq 0 ]]

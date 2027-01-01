@@ -21,19 +21,25 @@ file system. It checks the reported versions, the user, and that the image
 contains no shell and nothing that looks like a secret. It also checks that the
 daemon refuses to start without a token file, a master key file or a database
 that was set up, and that with all three it listens and stops cleanly on
-`docker stop`. Then `plungctl` has to find nothing wrong with the database. CI
-runs the same script on every push and pull request.
+`docker stop`. Then `plungctl` has to find nothing wrong with the database.
+
+CI runs the same script on every push and pull request. It also plants files with
+the names of secrets in the source tree and checks that none reaches the build
+(`.github/scripts/check-build-context.sh`), and it runs the
+[example](#example-with-an-application).
 
 ## What is inside
 
 - `/usr/bin/plung` (the entry point) and `/usr/bin/plungctl`: Release builds,
-  statically linked, position independent.
+  position independent. OpenSSL and SQLite are linked into them; the only library
+  that they load is the glibc of the image. The Linux archive of a release has the
+  same two files.
 - `/usr/share/doc/plung/`: `LICENSE` and `NOTICE`, and next to it the license
   of OpenSSL.
 - `/var/lib/plung/`: an empty directory for the database. A new named volume
   mounted there belongs to the user of the image.
-- The base is distroless `static`, pinned by digest: CA certificates and time
-  zone data, but no shell and no package manager.
+- The base is distroless `base-nossl`, pinned by digest: glibc, CA certificates
+  and time zone data, but no shell, no package manager and no OpenSSL.
 - The process runs as uid and gid 65532, never as root.
 
 The build uses an allow-list ([.dockerignore](../.dockerignore)), so files that
@@ -79,6 +85,50 @@ docker run --rm "${options[@]}" --entrypoint /usr/bin/plungctl plung:local \
 plung warns at the start if it could not lock the master key in memory. Allow
 it with `--ulimit memlock=65536` if the host's limit is lower.
 
+## Example with an application
+
+[compose.yaml](../packaging/container/compose.yaml) runs plung together with an
+application, here the demo of the Python SDK:
+
+```sh
+cd packaging/container
+export PLUNG_IMAGE=plung:local
+docker compose run --rm protect
+docker compose up
+```
+
+`protect` is the setup, and runs once: it creates the two secrets in volumes of
+their own, sets up the database, creates a table and protects one of its columns. It
+fails if there is a database already. `docker compose --profile setup down --volumes`
+removes everything again, **with the keys**.
+
+- The master key and the token are files that are mounted read-only. They are in no
+  image, environment variable or configuration, so `docker inspect` does not show
+  them.
+- Only plung gets the master key. The application gets the token and nothing else.
+- The application waits until plung is healthy, which `plungctl doctor` decides.
+
+### Kubernetes
+
+The containers of a pod share the loopback interface, so plung and the application
+go into one pod. [kubernetes-init.yaml](../packaging/container/kubernetes-init.yaml)
+sets the database up, and [kubernetes.yaml](../packaging/container/kubernetes.yaml)
+runs the two. Put your image and your application into them, then:
+
+```sh
+kubectl create secret generic plung-master-key --from-file=master_key
+kubectl create secret generic plung-token --from-file=token
+kubectl apply -f packaging/container/kubernetes-init.yaml
+kubectl wait --for=condition=complete job/plung-init
+kubectl apply -f packaging/container/kubernetes.yaml
+```
+
+The two files are made as in the
+[installation guide](installation.md#set-up-and-start-on-linux). Kubernetes gives the
+files of a secret to root, which plung does not accept. So another container copies
+them into memory first, with the right owner and mode. Kubernetes keeps its secrets
+unencrypted unless the cluster is configured otherwise; look at that first.
+
 ## Networking
 
 plung listens on loopback only, and there is no option to change that
@@ -101,8 +151,10 @@ The [pipeline](../.github/workflows/pipeline.yml) publishes to
 `vMAJOR.MINOR.PATCH` with `MAJOR` 1 or higher, on `main`, whose version matches
 the source, after all checks have passed for that commit. It is refused while
 the documentation has sentences left that were only true before the first
-release. Pre-releases, `v0.x` tags and ordinary pushes publish nothing. The
-same rule applies to the documentation site.
+release, without finished release notes, and without the complete and signed
+record in the [release clearance](v1/release-clearance.md) of that commit.
+Pre-releases, `v0.x` tags and ordinary pushes publish nothing. The same rules apply
+to the documentation site and the files on the release page.
 
 | Image tag | Points to |
 | --- | --- |
@@ -111,9 +163,20 @@ same rule applies to the documentation site.
 | `1` | the newest `1.x` release |
 | `latest` | the newest release |
 
-A patch release for an older line does not move the tags of a newer one. Each
-published image has a build provenance attestation:
+A patch release for an older line does not move the tags of a newer one. An image
+that was published is never replaced: if the pipeline runs again for its tag, it
+keeps the one that is there. If that one has no valid provenance, because the
+first run was interrupted, the pipeline stops, and a maintainer has to delete it
+before the next run.
+
+A release that turns out to be bad is [withdrawn](rollback.md), and the shared tags
+move back. Use the tag of a version, or better its digest, where you need to know what
+runs.
+
+Each published image has a build provenance attestation:
 
 ```sh
-gh attestation verify oci://ghcr.io/plungware/plung:<version> --repo plungware/plung
+gh attestation verify oci://ghcr.io/plungware/plung:<version> --repo plungware/plung \
+  --signer-workflow plungware/plung/.github/workflows/pipeline.yml \
+  --source-ref refs/tags/v<version>
 ```

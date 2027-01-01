@@ -27,11 +27,16 @@ SDK work, but nothing has been released.
 - **Phase 6 (hardening and conformance)**: a suite that compares every byte
   between the SDK and the daemon on Linux and Windows, fuzzing on both, tests of
   load and isolation, and a [security review](security-review.md).
+- **Phase 7 (release)**: archives for Linux and Windows, [services](services.md),
+  an [example with containers](container.md#example-with-an-application), the
+  [withdrawal of a release](rollback.md) and the checks before one. The
+  [roadmap](v1/roadmap/phase-7-release.md) says what is open.
 
 ## Running the daemon
 
 The [installation guide](installation.md) creates the secrets and the database
 and starts the daemon, on Linux and Windows. It also describes `plungctl`.
+[Running plung as a service](services.md) is about systemd and Windows services.
 
 ### What clients can do
 
@@ -161,9 +166,9 @@ checks that CI runs besides:
 
 ```sh
 ruff check sdk/python tests/python/sdk
-ruff check --config tests/python/sdk/ruff.toml tests/conformance tests/perf
+ruff check --config tests/python/sdk/ruff.toml tests/conformance tests/perf .github/scripts packaging
 ruff format --check sdk/python tests/python/sdk
-ruff format --check --config tests/python/sdk/ruff.toml tests/conformance tests/perf
+ruff format --check --config tests/python/sdk/ruff.toml tests/conformance tests/perf .github/scripts packaging
 cd sdk/python && mypy --platform linux && mypy --platform win32
 ```
 
@@ -187,6 +192,60 @@ Any undocumented public item, malformed comment or broken link is an error.
 ### Container image
 
 See [container.md](container.md).
+
+### Archives of a release
+
+[release_files.py](../.github/scripts/release_files.py) packs the two programs with
+the licenses and checks the result: that exactly the expected files are in it, and
+that the programs report the right version and need no library but those of every
+system. CI does this for every change, with the programs that it has tested.
+[Reproducible builds](reproducible-builds.md) has the commands.
+
+### Scripts of the release pipeline
+
+The decisions are in scripts in [.github/scripts](../.github/scripts), so that they
+can be tested without releasing anything:
+
+| Script | Decides | Tests |
+| --- | --- | --- |
+| `release-gate.sh` | whether a tag may publish, and which image tags it gets | `test-release-gate.sh` |
+| `publish-files.sh`, `move-image-tags.sh`, `image-digest.sh`, `verify-provenance.sh` | what is published already, and that it is never replaced | `test-publishing.sh` |
+| `rollback.sh` | what moves back when a release is withdrawn | `test-rollback.sh` |
+
+The tests need Bash, Git and the GNU tools, and run on Linux and in Git Bash. They
+use no network: programs such as `gh` are replaced by small ones that give prepared
+answers.
+
+These run what the documentation says, each on something that may be thrown away:
+
+| Script | Runs |
+| --- | --- |
+| `smoke-test-image.sh IMAGE` | the image, without network and rights, and looks for secrets in all its layers |
+| `check-build-context.sh` | a build with files planted that have the names of secrets |
+| `test-compose.sh IMAGE` | the [example with an application](container.md#example-with-an-application) |
+| `test-systemd.sh ARCHIVE` | [services.md](services.md#systemd) on Linux; changes the machine |
+| `test-windows-service.ps1 ARCHIVE` | [services.md](services.md#windows-service) on Windows; changes the machine |
+
+The last two refuse to run unless `PLUNG_THROWAWAY_MACHINE=1` is set.
+
+### Making a release
+
+Only a maintainer does this. The pipeline publishes as soon as the tag is there, and
+nothing that it has published is replaced later.
+
+1. In one change, set the version, and correct every sentence that is only true before
+   the release: in the documentation, the changelog and `docs/releases/`. CI refuses
+   the change while a known one is left.
+2. Run everything for that commit on `main`, also the nightly jobs. Fill in the
+   [release clearance](v1/release-clearance.md) for it, with links to the runs, and sign.
+   Only this file may change between the commit that was checked and the tag.
+3. Make the signed tag `vMAJOR.MINOR.PATCH` on `main` and push it. The pipeline runs
+   all checks again, then the [gate](container.md#when-images-are-published), and
+   publishes the documentation, the image and the files.
+4. Check the release as its users do: [verify the files](installation.md#use-a-release)
+   and the image, and follow the quickstart.
+
+If it turns out to be bad: [Withdrawn releases](rollback.md).
 
 ### Security review
 
@@ -237,4 +296,6 @@ what to do when one fails.
 | `include/plung` | Public headers |
 | `sdk/python` | Python SDK: PEP 249 driver, SQLAlchemy dialect, Django backend (Phase 4) |
 | `tests` | CTest unit/integration, conformance, fuzz, perf |
+| `packaging` | systemd unit, examples for Docker Compose and Kubernetes, text in the archives |
+| `.github` | Workflows and their scripts, list of withdrawn releases |
 | `docs/v1` | Normative v1 documentation and roadmap |

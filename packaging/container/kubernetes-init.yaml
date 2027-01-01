@@ -1,0 +1,75 @@
+# Sets up the database for kubernetes.yaml, once. Before it, with files that were
+# made like the ones in docs/installation.md:
+#
+#   kubectl create secret generic plung-master-key --from-file=master_key
+#   kubectl create secret generic plung-token --from-file=token
+#
+# A second run changes nothing and fails.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: plung-data
+spec:
+  accessModes: [ ReadWriteOnce ]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: plung-init
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The files of a Kubernetes secret belong to root and are readable for a
+        # group, which plung refuses. So plung gets copies of its own, in memory.
+        - name: secrets
+          # busybox:stable-musl
+          image: busybox@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213
+          command:
+            - sh
+            - -euc
+            - |
+              umask 077
+              cat /secrets/master-key/master_key > /run/plung/master-key/master_key
+          securityContext: &restrictions
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ ALL ]
+          volumeMounts:
+            - { name: master-key-secret, mountPath: /secrets/master-key, readOnly: true }
+            - { name: master-key, mountPath: /run/plung/master-key }
+      containers:
+        - name: init
+          image: plung:local # the image to run, best with its digest
+          args:
+            - --init
+            - --database
+            - /var/lib/plung/plung.db
+            - --master-key-file
+            - /run/plung/master-key/master_key
+          securityContext: *restrictions
+          volumeMounts:
+            - { name: master-key, mountPath: /run/plung/master-key, readOnly: true }
+            - { name: data, mountPath: /var/lib/plung }
+      volumes:
+        - name: master-key-secret
+          secret: { secretName: plung-master-key, defaultMode: 0440 }
+        - name: master-key
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: data
+          persistentVolumeClaim: { claimName: plung-data }

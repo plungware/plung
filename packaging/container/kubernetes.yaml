@@ -1,0 +1,93 @@
+# plung in one pod with an application, for Kubernetes. docs/container.md
+# explains it. kubernetes-init.yaml sets up the database, once and before this.
+#
+# The containers of a pod share the loopback interface, and plung listens on
+# nothing else. So there is no Service for it, and no other pod can reach it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: plung-example
+spec:
+  replicas: 1 # a database belongs to one daemon
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: plung-example
+  template:
+    metadata:
+      labels:
+        app: plung-example
+    spec:
+      automountServiceAccountToken: false
+      shareProcessNamespace: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The files of a Kubernetes secret belong to root and are readable for a
+        # group, which plung refuses. So plung gets copies of its own, in memory.
+        - name: secrets
+          # busybox:stable-musl
+          image: busybox@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213
+          command:
+            - sh
+            - -euc
+            - |
+              umask 077
+              cat /secrets/master-key/master_key > /run/plung/master-key/master_key
+              cat /secrets/token/token > /run/plung/token/token
+          securityContext: &restrictions
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ ALL ]
+          volumeMounts:
+            - { name: master-key-secret, mountPath: /secrets/master-key, readOnly: true }
+            - { name: token-secret, mountPath: /secrets/token, readOnly: true }
+            - { name: master-key, mountPath: /run/plung/master-key }
+            - { name: token, mountPath: /run/plung/token }
+      containers:
+        - name: plung
+          image: plung:local # the image to run, best with its digest
+          args:
+            - --database
+            - /var/lib/plung/plung.db
+            - --master-key-file
+            - /run/plung/master-key/master_key
+            - --token-file
+            - /run/plung/token/token
+            - --port
+            - "7000"
+          securityContext: *restrictions
+          volumeMounts:
+            - { name: master-key, mountPath: /run/plung/master-key, readOnly: true }
+            - { name: token, mountPath: /run/plung/token, readOnly: true }
+            - { name: data, mountPath: /var/lib/plung }
+        # Put your application here. It gets the token, but not the master key.
+        - name: app
+          # python:3.13-slim
+          image: python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+          command: [ sleep, infinity ]
+          env:
+            - { name: PLUNG_PORT, value: "7000" }
+            - { name: PLUNG_TOKEN_FILE, value: /run/plung/token/token }
+          securityContext: *restrictions
+          volumeMounts:
+            - { name: token, mountPath: /run/plung/token, readOnly: true }
+      volumes:
+        - name: master-key-secret
+          secret: { secretName: plung-master-key, defaultMode: 0440 }
+        - name: token-secret
+          secret: { secretName: plung-token, defaultMode: 0440 }
+        - name: master-key
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: token
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: data
+          persistentVolumeClaim: { claimName: plung-data }

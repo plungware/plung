@@ -1,14 +1,20 @@
 # Image with plung and plungctl. See docs/container.md for how it is built,
 # published and limited. No secret belongs in here: the token and the master
 # key are read-only file mounts at run time (docs/v1/decisions.md #10).
+#
+# The Linux archive of a release holds the same two files: the pipeline takes
+# them out of the image that it has tested.
 
-# debian:trixie-slim
-FROM debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS build
+# debian:bookworm-slim. Not the newest Debian on purpose: a program runs with the
+# glibc it was linked with and with every newer one.
+FROM debian@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates cmake curl g++ gcc git libc6-dev linux-libc-dev make ninja-build perl \
       pkgconf tar unzip zip \
  && rm -rf /var/lib/apt/lists/*
+# OpenSSL writes the time of its build into the library. Any fixed time will do.
+ENV SOURCE_DATE_EPOCH=0
 WORKDIR /src
 # vcpkg at the baseline pinned in vcpkg.json; it builds OpenSSL from source.
 # Before the other files, so that a change of them does not repeat this.
@@ -22,16 +28,14 @@ RUN baseline="$(sed -n 's/.*"builtin-baseline": "\([0-9a-f]\{40\}\)".*/\1/p' vcp
  && "${VCPKG_ROOT}/bootstrap-vcpkg.sh" -disableMetrics \
  && "${VCPKG_ROOT}/vcpkg" install --triplet x64-linux --x-install-root=/build/vcpkg_installed
 COPY . .
-RUN cmake --preset openssl-linux -G Ninja -B /build \
-      -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-      -DCMAKE_EXE_LINKER_FLAGS=-static-pie \
-      -DPLUNG_BUILD_TESTS=OFF \
+RUN cmake --preset openssl-linux -G Ninja -B /build -DPLUNG_BUILD_TESTS=OFF \
  && cmake --build /build --target plung plungctl \
  && strip /build/src/core/plung /build/src/ctl/plungctl \
  && install -d -m 0700 /data
 
-# gcr.io/distroless/static-debian13:nonroot (no shell, no package manager, uid 65532)
-FROM gcr.io/distroless/static-debian13@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+# gcr.io/distroless/base-nossl-debian13:nonroot (glibc, no shell, no package
+# manager, no OpenSSL, uid 65532)
+FROM gcr.io/distroless/base-nossl-debian13@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b
 ARG VERSION=dev
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="plung" \

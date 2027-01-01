@@ -15,9 +15,15 @@ For people who want to run plung.
 
 - [Installation guide](../installation.md): build plung, set it up and start it
   on Linux or Windows.
-- [Container image](../container.md): build and run the image, and its limits.
+- [Running plung as a service](../services.md): with systemd, or as a Windows
+  service.
+- [Container image](../container.md): build and run the image, its limits, and an
+  example with an application.
 - [Upgrading and going back](../upgrade.md): what happens to the database, and
   how to restore a backup.
+- [Withdrawn releases](../rollback.md): pin a version, and what happens if a release is
+  bad.
+- [Versions and compatibility](../versioning.md): what stays the same between versions.
 
 ## Use an SDK
 
@@ -39,6 +45,7 @@ For people who change plung, review it or write an SDK for it.
 - [Security model](../v1/security.md): threat model and cryptographic details.
 - [Security review](../security-review.md): what keeps each promise of the
   security model, what tests it, and which risks stay.
+- [Reproducible builds](../reproducible-builds.md): how to build the same bytes again.
 - [Wire specification](../v1/wire-spec.md): the exact bytes on the wire.
 - [SDK integration model](../v1/integration.md): how an SDK has to be built.
 - [All v1 documents](../v1/README.md) and the [roadmap](../v1/roadmap/README.md).
@@ -52,7 +59,8 @@ use an SDK that speaks the wire protocol.
 
 ### Proposals for later releases
 
-These describe planned work. None of it is implemented.
+These describe planned work, and none of it is implemented. The
+[backlog](../backlog.md) has one line about each.
 
 - [v1.1.0](../v1.1.0/README.md): key rotation with re-encryption.
 - [v1.2.0](../v1.2.0/README.md): Unix domain sockets, named pipes and TLS.

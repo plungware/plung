@@ -1,0 +1,123 @@
+# plung with an application, for Docker Compose. docs/container.md explains it:
+#
+#   export PLUNG_IMAGE=plung:local
+#   docker compose run --rm protect      once: secrets, database, policy
+#   docker compose up                    the daemon and the application
+#
+# The token and the master key are files in volumes of their own, mounted
+# read-only. They are not in the image, not in an environment variable and not in
+# this file. Only plung gets the master key; the application gets the token.
+name: plung-example
+
+x-restrictions: &restrictions
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ ALL ]
+  security_opt: [ "no-new-privileges:true" ]
+
+x-plung: &plung
+  <<: *restrictions
+  image: ${PLUNG_IMAGE:?set PLUNG_IMAGE to the image to run}
+  volumes:
+    - master-key:/run/plung/master-key:ro
+    - token:/run/plung/token:ro
+    - data:/var/lib/plung
+
+# python:3.13-slim
+x-python-image: &python-image python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+
+services:
+  plung:
+    <<: *plung
+    command: >-
+      --database /var/lib/plung/plung.db --master-key-file /run/plung/master-key/master_key
+      --token-file /run/plung/token/token --port 7000
+    restart: unless-stopped
+    stop_grace_period: 1m
+    ulimits:
+      memlock: 1048576 # the keys do not reach the swap space
+      core: 0
+    # A complete check with a login. Often only until the daemon listens.
+    healthcheck:
+      test: [ CMD, /usr/bin/plungctl, doctor, --database, /var/lib/plung/plung.db,
+              --master-key-file, /run/plung/master-key/master_key,
+              --token-file, /run/plung/token/token, --port, "7000" ]
+      start_period: 1m
+      start_interval: 1s
+      interval: 24h
+
+  # Put your application here. plung listens on loopback only, so the application
+  # has to share its network. Ports of the application are published by the
+  # service "plung", to which the network belongs.
+  app:
+    <<: *restrictions
+    image: *python-image
+    network_mode: service:plung
+    depends_on:
+      plung:
+        condition: service_healthy
+    environment:
+      PLUNG_PORT: "7000"
+      PLUNG_TOKEN_FILE: /run/plung/token/token
+      PYTHONPATH: /sdk
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: [ python, /examples/quickstart.py ]
+    volumes:
+      - token:/run/plung/token:ro
+      - ../../sdk/python/src:/sdk:ro
+      - ../../sdk/python/examples:/examples:ro
+
+  # The setup, one step after the other. It stops if there is a database already.
+  secrets:
+    image: *python-image
+    profiles: [ setup ]
+    network_mode: none
+    read_only: true
+    cap_drop: [ ALL ]
+    cap_add: [ CHOWN ] # the volumes are new and belong to root
+    security_opt: [ "no-new-privileges:true" ]
+    command: [ python, /setup.py, secrets ]
+    volumes:
+      - master-key:/run/plung/master-key
+      - token:/run/plung/token
+      - ./setup.py:/setup.py:ro
+
+  init:
+    <<: *plung
+    profiles: [ setup ]
+    network_mode: none
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    command: >-
+      --init --database /var/lib/plung/plung.db --master-key-file /run/plung/master-key/master_key
+
+  table:
+    <<: *restrictions
+    image: *python-image
+    profiles: [ setup ]
+    network_mode: none
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    command: [ python, /setup.py, table ]
+    volumes:
+      - data:/var/lib/plung
+      - ./setup.py:/setup.py:ro
+
+  protect:
+    <<: *plung
+    profiles: [ setup ]
+    network_mode: none
+    depends_on:
+      table:
+        condition: service_completed_successfully
+    entrypoint: /usr/bin/plungctl
+    command: >-
+      policy set people.email random
+      --database /var/lib/plung/plung.db --master-key-file /run/plung/master-key/master_key
+
+volumes:
+  master-key:
+  token:
+  data:
