@@ -17,6 +17,8 @@ uint8_t plung_err_default_flags(plung_err_code_t code) {
   case PLUNG_ERR_DECRYPT_FAILED:
   case PLUNG_ERR_NOT_SEARCHABLE:
   case PLUNG_ERR_INTERNAL:
+  case PLUNG_ERR_CONSTRAINT_FAILED:
+  case PLUNG_ERR_TXN_ROLLED_BACK:
     return 0U;
   }
   return PLUNG_ERR_FLAG_FATAL_CONN; /* not a spec code: fail closed */
@@ -44,6 +46,10 @@ const char *plung_err_name(plung_err_code_t code) {
     return "NOT_SEARCHABLE";
   case PLUNG_ERR_INTERNAL:
     return "INTERNAL";
+  case PLUNG_ERR_CONSTRAINT_FAILED:
+    return "CONSTRAINT_FAILED";
+  case PLUNG_ERR_TXN_ROLLED_BACK:
+    return "TXN_ROLLED_BACK";
   }
   return "UNKNOWN";
 }

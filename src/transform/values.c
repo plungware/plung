@@ -19,6 +19,7 @@
 #include <plung/plung_serialize.h>
 #include <plung/plung_statement.h>
 #include <plung/plung_status.h>
+#include <plung/plung_wire.h>
 
 #include "statement_impl.h"
 
@@ -267,6 +268,62 @@ static int append_value(const plung_value_t *value, plung_buf_t *out) {
 
   out->len += rest.len;
   return rc;
+}
+
+/* Statement id, number of parameters, number of columns. */
+#define DESCRIBE_HEAD 8U
+/* Tag and length before a name. */
+#define NAME_HEAD 5U
+
+static int append_names(const plung_stmt_t *stmt, plung_buf_t *out) {
+  uint32_t i;
+  int rc = PLUNG_OK;
+
+  for (i = 0U; rc == PLUNG_OK && i < stmt->column_count; i++) {
+    const char *name = sqlite3_column_name(stmt->native, (int)i);
+    plung_value_t value;
+
+    if (name == NULL) {
+      return PLUNG_ERR_NOMEM;
+    }
+    memset(&value, 0, sizeof(value));
+    value.tag = PLUNG_TAG_STRING;
+    value.as.blob.ptr = (const uint8_t *)name;
+    value.as.blob.len = (uint32_t)strlen(name);
+    rc = append_value(&value, out);
+  }
+  return rc;
+}
+
+int plung_stmt_describe(const plung_stmt_t *stmt, plung_buf_t *out, plung_fault_t *fault) {
+  size_t len = DESCRIBE_HEAD;
+  uint32_t i;
+  int rc;
+
+  for (i = 0U; i < stmt->column_count; i++) {
+    const char *name = sqlite3_column_name(stmt->native, (int)i);
+    len += NAME_HEAD + ((name != NULL) ? strlen(name) : 0U);
+  }
+  if (len > PLUNG_MAX_PAYLOAD) {
+    return plung_fault_set(fault, PLUNG_ERR_INTERNAL, "the column names are too long");
+  }
+  *out = plung_buf(plung_calloc(1U, len), len);
+  if (out->ptr == NULL) {
+    return plung_fault_sqlite(fault, SQLITE_NOMEM);
+  }
+  plung_wire_put_u16(out->ptr + 4, (uint16_t)stmt->param_count);
+  plung_wire_put_u16(out->ptr + 6, (uint16_t)stmt->column_count);
+  out->len = DESCRIBE_HEAD;
+  rc = append_names(stmt, out);
+  if (rc != PLUNG_OK) {
+    plung_memzero(out->ptr, out->len);
+    plung_free(out->ptr);
+    *out = plung_buf(NULL, 0U);
+    return (rc == PLUNG_ERR_ARG)
+               ? plung_fault_set(fault, PLUNG_ERR_INTERNAL, "a column name is not UTF-8")
+               : plung_fault_sqlite(fault, SQLITE_NOMEM);
+  }
+  return PLUNG_OK;
 }
 
 static int append_plain(sqlite3_stmt *stmt, int column, plung_buf_t *out, plung_fault_t *fault) {

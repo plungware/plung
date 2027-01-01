@@ -124,6 +124,10 @@ plung_stmt_class_t plung_stmt_class(const plung_stmt_t *stmt);
 uint16_t plung_stmt_param_count(const plung_stmt_t *stmt);
 /** Number of result columns; 0 for a statement that returns no rows. */
 uint32_t plung_stmt_column_count(const plung_stmt_t *stmt);
+/** Create the PREPARED payload that describes it, with the statement id left 0:
+ * parameters, result columns and their names. Free out->ptr with plung_free();
+ * names may contain text of the statement, so wipe it first. */
+int plung_stmt_describe(const plung_stmt_t *stmt, plung_buf_t *out, plung_fault_t *fault);
 
 /** Bind all parameters from their wire encoding, which has to stay valid until
  * plung_stmt_done(), and encrypt those of encrypted columns. */

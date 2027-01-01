@@ -52,6 +52,8 @@ typedef struct pt_result {
   uint8_t flags;      /* of the error */
   uint32_t stmt_id;   /* of the error or PREPARED */
   uint16_t params;    /* of PREPARED */
+  uint16_t columns;   /* of PREPARED */
+  char names[256];    /* of the columns, with a comma after each, as far as they fit */
   char text[256];     /* of the error, or the first value if it is a string */
   int64_t number;     /* the first value if it is an integer */
   uint64_t row_count; /* of DONE */

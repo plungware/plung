@@ -55,7 +55,7 @@ Limits, so that one client cannot block the others:
 | transaction without a statement | 5 s, then it is rolled back |
 | transaction in total | 30 s, then it is rolled back |
 | waiting for the writer or a worker | 30 s, then `DB_ERROR`, which may be retried |
-| one row, encoded | 64 KiB |
+| one row, encoded | 1 MiB |
 | rows returned by one INSERT, UPDATE or DELETE | 1 MiB |
 | prepared statements per connection | 256; the one used least recently goes first |
 

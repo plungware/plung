@@ -37,7 +37,7 @@ All six gates must be green. Each gate lists what to run and what proves it.
 
 ### Gate 4 — Error-code flags and message fuzzing
 
-- Confirm all 10 error codes are present and flags-driven (`FATAL_CONN` / `RETRYABLE` / per-statement) per [wire-spec.md](wire-spec.md) §9.1.
+- Confirm all 12 error codes are present and flags-driven (`FATAL_CONN` / `RETRYABLE` / per-statement) per [wire-spec.md](wire-spec.md) §9.1.
 - Run the fuzz test asserting that **no error `msg` contains input bytes**, meaning that no plaintext values and no SQL text leak into error messages.
 - **Proves:** the normative message rule in [wire-spec.md](wire-spec.md) §9 holds under fuzzing.
 
@@ -48,7 +48,8 @@ Run these conformance cases against **every** SDK being shipped:
 | Case | Asserts |
 | --- | --- |
 | Frame size | 1 MiB max enforced on send and receive. |
-| Chunking | `ROWS` split at 64 KiB or 64 rows, whichever first. |
+| Chunking | `ROWS` split at 64 KiB or 64 rows, whichever first; a larger row alone in its frame, up to 1 MiB. |
+| Result columns | Number and names from `PREPARED`, also for an empty result; `EXEC` refused after the columns changed. |
 | Statement cache | LRU 256/conn, `stmt_id uint32`, eviction invalidates. |
 | Version negotiation | Daemon min–max range; SDK picks highest common `major<<8\|minor`. |
 | Encoding | UTC-microsecond `datetime` and unscaled-integer `decimal` round-trip exactly. |

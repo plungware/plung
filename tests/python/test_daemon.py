@@ -85,12 +85,21 @@ class Client:
         assert kind == 3 and payload[:2] == bytes([1, 0]) and len(payload) == 6
 
     def prepare(self, sql, columns=()):
-        """Statement id and number of parameters, or an error."""
+        """Statement id and number of parameters, or an error. The names of the
+        result columns are in `names`."""
         text = sql.encode()
         payload = struct.pack(">I", len(text)) + text + struct.pack(">H", len(columns))
         self.send(4, payload + b"".join(map(encode, columns)))
         kind, payload = self.receive()
-        return struct.unpack(">IH", payload) if kind == 5 else self.error((kind, payload))
+        if kind != 5:
+            return self.error((kind, payload))
+        count, data = struct.unpack(">H", payload[6:8])[0], payload[8:]
+        self.names = []
+        while data:
+            name, data = decode(data)
+            self.names.append(name)
+        assert len(self.names) == count
+        return struct.unpack(">IH", payload[:6])
 
     def execute(self, sql, params=(), columns=()):
         """(rows, row count), or an error."""
@@ -103,7 +112,7 @@ class Client:
         while True:
             kind, payload = self.receive()
             if kind == 7:
-                rows += decode_rows(payload)
+                rows += decode_rows(payload, len(self.names))
             elif kind == 8:
                 return rows, struct.unpack(">Q", payload)[0]
             else:
@@ -136,15 +145,12 @@ def decode(data):
     return data[5:end].decode() if data[0] == 3 else data[5:end], data[end:]
 
 
-def decode_rows(payload):
-    """The frame does not say how many columns there are; all values are split
-    evenly over its rows."""
+def decode_rows(payload, width):
     count, data = struct.unpack(">H", payload[:2])[0], payload[2:]
     values = []
     while data:
         value, data = decode(data)
         values.append(value)
-    width = len(values) // count
     assert width * count == len(values)
     return [tuple(values[i:i + width]) for i in range(0, len(values), width)]
 
@@ -309,6 +315,12 @@ def test_protected_table(setup):
                                       [(1, "123-45-6789", "first")], 1)
             assert client.execute("SELECT * FROM users") == (
                 [(1, "123-45-6789", "first"), (2, "987-65-4321", None)], 2)
+            assert client.names == ["id", "ssn", "note"]
+            large = "first" * 100000  # above the chunk limit of 64 KiB
+            assert client.execute("UPDATE users SET note = ? WHERE id = 2", [large]) == ([], 1)
+            assert client.execute("SELECT note FROM users WHERE id = 2") == ([(large,)], 1)
+            assert client.execute("UPDATE users SET note = NULL WHERE id = 2") == ([], 1)
+            assert client.execute("INSERT INTO users(id) VALUES (1)")[0] == 0x000B
             assert client.execute("SELECT id FROM users WHERE note = ?", ["first"])[0] == 0x0009
             assert client.execute("SELECT upper(note) FROM users")[0] == 0x0007
             assert client.execute("SELECT * FROM plunged_policy")[0] == 0x000A

@@ -64,7 +64,7 @@ HELLO ──► AUTH ──► PREPARE ──► EXEC ──► ROWS* ──► 
 | --- | --- | --- | --- |
 | 1 | `HELLO` | C→S | Announce client protocol version range; daemon replies with its own range (§11). |
 | 2 | `AUTH` | C→S | Present the 256-bit token. Succeeds to `AUTH_OK`, else `ERR`. |
-| 3 | `PREPARE` | C→S | Send statement text + ordered column map; daemon returns `stmt_id` (§8). |
+| 3 | `PREPARE` | C→S | Send statement text + ordered column map; daemon answers with `PREPARED`: `stmt_id`, parameter count and result columns (§8). |
 | 4 | `EXEC` | C→S | Send bound parameters as tagged values (§5, §7). |
 | 5 | `ROWS` | S→C | Zero or more result chunks (§6). |
 | 6 | `DONE` | S→C | Statement complete; carries `row_count`. |
@@ -116,7 +116,9 @@ Encoding rules:
 ## 6. Result Chunking (`ROWS`)
 
 - A `ROWS` frame carries a header `row_count(uint16)` followed by that many rows, each a sequence of tagged values (one per result column, in the declared order).
-- **Chunking limit: 64 KiB or 64 rows, whichever is reached first.** The daemon splits results so no `ROWS` frame exceeds either bound.
+- The number of values in a row is the `column_count` of `PREPARED` (§8.1).
+- **Chunking limit: 64 KiB or 64 rows, whichever is reached first.** The 64 KiB include the frame header. The daemon splits results so no `ROWS` frame with more than one row exceeds either bound.
+- **Large rows:** a row that exceeds 64 KiB on its own travels alone, in a frame with `row_count` 1 and up to the maximum frame size (§2). A row that does not fit in such a frame fails the statement with `INTERNAL`; its columns can still be read one by one.
 - Result streams end with `DONE`.
 
 ## 7. `EXEC` Payload — Parameters and Column Map
@@ -155,6 +157,21 @@ The `PREPARE` payload contains:
 - `CLOSE` releases a handle explicitly; closing a connection releases all of its handles.
 - `EXEC` references the statement by `stmt_id`; an unknown/evicted `stmt_id` yields `INTERNAL` (per-statement).
 
+### 8.1 `PREPARED` payload
+
+```
+ stmt_id          : uint32
+ param_count      : uint16
+ column_count     : uint16
+ repeated column_count times:
+   name           : tagged string
+```
+
+- `column_count` is the number of values in every row of the result. It is 0 for a statement that returns no rows, such as an `INSERT` without `RETURNING`.
+- A name is the one given with `AS`, or else the name of the column in the database. For any other expression the database chooses the name, and clients must not rely on it. Names may repeat.
+- **The columns of a handle never change.** If the schema changed so that the statement would return other columns than `PREPARED` listed, `EXEC` fails with `INTERNAL` (per-statement) before the statement runs. An SDK that keeps handles must drop one whose `EXEC` ended with `INTERNAL` and prepare the statement again the next time.
+- Names may contain text of the statement and are subject to the same care in logs as the statement itself.
+
 ## 9. Error Frame
 
 `ERR` payload layout:
@@ -189,6 +206,8 @@ The `PREPARE` payload contains:
 | `0x0008` | `DECRYPT_FAILED` | per-statement | — |
 | `0x0009` | `NOT_SEARCHABLE` | per-statement | — |
 | `0x000A` | `INTERNAL` | per-statement | — |
+| `0x000B` | `CONSTRAINT_FAILED` | per-statement | — |
+| `0x000C` | `TXN_ROLLED_BACK` | per-statement | — |
 
 Class semantics:
 
@@ -196,12 +215,17 @@ Class semantics:
 - **Retryable** (`RETRYABLE` set): the same request may be retried after backoff; the connection stays open.
 - **Per-statement**: only the current statement fails; the connection remains usable.
 
+Two codes describe what happened to the data:
+
+- `CONSTRAINT_FAILED`: a constraint of the database refused the change, such as `UNIQUE`, `NOT NULL`, `CHECK` or a foreign key. The statement changed nothing and an open transaction stays open, unless the statement itself asked for something else with `OR FAIL` or `OR ROLLBACK`. It is also the answer to a `COMMIT` that a deferred constraint refuses.
+- `TXN_ROLLED_BACK`: the daemon or the database has rolled back the transaction of this connection, for example at its time limit. Every `EXEC` fails with this code until the client sends `ROLLBACK`, which succeeds, or `COMMIT`, which fails with this code once more. After either of them the connection has no open transaction.
+
 ## 10. Limits Summary
 
 | Limit | Value |
 | --- | --- |
 | Max frame size | 1 MiB |
-| `ROWS` chunk | 64 KiB or 64 rows, whichever first |
+| `ROWS` chunk | 64 KiB or 64 rows, whichever first; a single larger row up to the max frame size |
 | `DONE` payload | carries `row_count` (`uint64`) |
 | Prepared-statement cache | LRU, 256 per connection, `stmt_id uint32` |
 | Token | 256-bit, constant-time compare, rate-limited |
@@ -231,7 +255,7 @@ if no overlap  →  ERR VERSION_MISMATCH (FATAL_CONN)
 | `AUTH` | `token` (32 raw bytes) |
 | `AUTH_OK` | `server_version(u16)`, `conn_id(u32)` |
 | `PREPARE` | stmt text + column map (§7.1) |
-| `PREPARED` | `stmt_id(u32)`, `param_count(u16)` |
+| `PREPARED` | `stmt_id(u32)`, `param_count(u16)`, `column_count(u16)` + column names as tagged strings (§8.1) |
 | `EXEC` | `stmt_id(u32)` + tagged parameters in order (§5) |
 | `ROWS` | `row_count(u16)` + rows of tagged values (§6) |
 | `DONE` | `row_count(u64)` |

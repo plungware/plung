@@ -190,6 +190,35 @@ static void take_rows(const plung_frame_view_t *frame, pt_result_t *result) {
   result->rows += count;
 }
 
+static void take_prepared(const plung_frame_view_t *frame, pt_result_t *result) {
+  plung_bytes_t rest = plung_bytes(frame->payload + 8, frame->payload_len - 8U);
+  size_t len = 0U;
+  uint16_t i;
+
+  result->stmt_id = plung_wire_get_u32(frame->payload);
+  result->params = plung_wire_get_u16(frame->payload + 4);
+  result->columns = plung_wire_get_u16(frame->payload + 6);
+  for (i = 0U; i < result->columns; i++) {
+    plung_value_t name;
+    size_t used = 0U;
+
+    if (plung_deserialize_value(rest, &name, &used) != PLUNG_OK || name.tag != PLUNG_TAG_STRING) {
+      result->error = -1;
+      return;
+    }
+    if (name.as.blob.len + 2U <= sizeof(result->names) - len) {
+      memcpy(result->names + len, name.as.blob.ptr, name.as.blob.len);
+      len += name.as.blob.len;
+      result->names[len++] = ',';
+    }
+    rest.ptr += used;
+    rest.len -= used;
+  }
+  if (rest.len != 0U) {
+    result->error = -1;
+  }
+}
+
 static void take_error(const plung_frame_view_t *frame, pt_result_t *result) {
   plung_error_frame_t error;
 
@@ -218,9 +247,8 @@ void pt_receive(pt_client_t *client, pt_result_t *result) {
     }
     if (frame.type == (uint8_t)PLUNG_MSG_DONE && frame.payload_len == 8U) {
       result->row_count = plung_wire_get_u64(frame.payload);
-    } else if (frame.type == (uint8_t)PLUNG_MSG_PREPARED && frame.payload_len == 6U) {
-      result->stmt_id = plung_wire_get_u32(frame.payload);
-      result->params = plung_wire_get_u16(frame.payload + 4);
+    } else if (frame.type == (uint8_t)PLUNG_MSG_PREPARED && frame.payload_len >= 8U) {
+      take_prepared(&frame, result);
     } else {
       result->error = -1;
       if (frame.type == (uint8_t)PLUNG_MSG_ERR) {

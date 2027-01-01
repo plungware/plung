@@ -68,7 +68,7 @@ static void test_encode_rejects(void) {
 
   frame.code = 0U;
   PT_CHECK_EQ_INT(-1, plung_error_frame_encode(&frame, out, sizeof(out), &written));
-  frame.code = 11U;
+  frame.code = 13U;
   PT_CHECK_EQ_INT(-1, plung_error_frame_encode(&frame, out, sizeof(out), &written));
   frame = sample(1U);
   frame.flags = 0x04U; /* reserved bit */
@@ -111,7 +111,7 @@ static void test_decode_rejects(void) {
   bytes[2] = 0x80U; /* reserved flag */
   PT_CHECK_EQ_INT(-1, plung_error_frame_decode(bytes, 11U, &frame));
   bytes[2] = 1U;
-  bytes[1] = 0x0BU; /* unknown code */
+  bytes[1] = 0x0DU; /* unknown code */
   PT_CHECK_EQ_INT(-1, plung_error_frame_decode(bytes, 11U, &frame));
   bytes[1] = 1U;
   bytes[5] = 0xFFU; /* not UTF-8 */

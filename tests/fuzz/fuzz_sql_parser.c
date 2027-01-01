@@ -17,6 +17,7 @@
  *
  * The crypto backend is the toy of tests/harness, so results do not change.
  */
+#include <plung/plung_alloc.h>
 #include <plung/plung_bytes.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_db.h>
@@ -27,6 +28,7 @@
 #include <plung/plung_status.h>
 #include <plung/plung_store.h>
 #include <plung/plung_utf8.h>
+#include <plung/plung_wire.h>
 
 #include "fuzz_target.h"
 #include "test_db.h"
@@ -227,6 +229,19 @@ static void read_rows(plung_stmt_t *stmt, plung_step_t step, plung_fault_t *faul
   }
 }
 
+static void check_description(const plung_stmt_t *stmt) {
+  plung_fault_t fault = {.code = PLUNG_ERR_INTERNAL, .text = NULL};
+  plung_buf_t out;
+
+  if (plung_stmt_describe(stmt, &out, &fault) != PLUNG_OK) {
+    REQUIRE(fault.text != NULL);
+    return;
+  }
+  REQUIRE(out.len >= 8U && plung_wire_get_u16(out.ptr + 4) == plung_stmt_param_count(stmt) &&
+          plung_wire_get_u16(out.ptr + 6) == plung_stmt_column_count(stmt));
+  plung_free(out.ptr);
+}
+
 static void run(const plung_request_t *request) {
   plung_fault_t fault = {.code = PLUNG_ERR_INTERNAL, .text = ""};
   plung_step_t step = PLUNG_STEP_STALE;
@@ -241,6 +256,7 @@ static void run(const plung_request_t *request) {
       REQUIRE(fault.text != NULL);
       return;
     }
+    check_description(stmt);
     params.len = 0U;
     for (i = 0U; i < plung_stmt_param_count(stmt) && params.len < sizeof(params.bytes) / 2U; i++) {
       pt_add_value(&params, pt_text(MARKED));

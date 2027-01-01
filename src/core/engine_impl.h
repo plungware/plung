@@ -20,11 +20,14 @@
 
 /* ROWS frames that wait for the reactor before the producer has to. */
 #define OUTBOX_FRAMES 4U
+/* The same for their size; only a frame with one large row makes a difference. */
+#define OUTBOX_BYTES ((size_t)PLUNG_ROWS_MAX_CHUNK * OUTBOX_FRAMES)
 /* Rows a write returns are kept until it is committed, up to this size. */
 #define HELD_BYTES_MAX ((size_t)1024U * 1024U)
-/* Statement texts and maps kept for the handles of one client. */
+/* Statement texts, maps and column names kept for the handles of one client. */
 #define HANDLE_BYTES_MAX ((size_t)4U * 1024U * 1024U)
-/* A ROWS frame stays within the chunk limit with its header. */
+/* A ROWS frame stays within the chunk limit with its header, unless a single
+ * row is larger. */
 #define ROWS_PAYLOAD_MAX ((size_t)PLUNG_ROWS_MAX_CHUNK - PLUNG_FRAME_OVERHEAD)
 
 /* ---- session.c ---- */
@@ -51,6 +54,8 @@ typedef struct handle {
   uint64_t last_use;
   uint8_t *request; /* PREPARE payload */
   size_t request_len;
+  uint8_t *description; /* what PREPARED said, see plung_stmt_describe() */
+  size_t description_len;
 } handle_t;
 
 typedef enum txn_state {
@@ -87,8 +92,9 @@ void session_destroy(session_t *session);
 /* Wipe and free the request. */
 void session_drop_request(session_t *session);
 /* Turn the PREPARE request into a handle, evicting the least recently used
- * ones as needed. Returns its id. */
-uint32_t session_add_handle(session_t *session, plung_stmt_class_t kind);
+ * ones as needed. Takes over `description`. Returns its id. */
+uint32_t session_add_handle(session_t *session, plung_stmt_class_t kind,
+                            const plung_buf_t *description);
 /* NULL if the client closed it or it was evicted. */
 handle_t *session_find_handle(session_t *session, uint32_t id);
 void session_drop_handle(session_t *session, uint32_t id);

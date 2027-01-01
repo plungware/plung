@@ -63,7 +63,7 @@ Only randomized algorithms are allowed for contexts.
 
 - Request **and** answer must fit in 1 MiB. Ciphertext is larger than plaintext, so the
   daemon checks the size of the answer before it starts.
-- A missing right gives `PERMISSION_DENIED` (`0x000B`, per statement). It is checked first,
+- A missing right gives `PERMISSION_DENIED` (`0x000D`, per statement). It is checked first,
   so a client cannot find out which other contexts exist.
 - An undeclared context gives `POLICY_MAP_UNAVAILABLE`. A value that does not open gives
   `DECRYPT_FAILED`. The error does not say which value or why. The audit log records only

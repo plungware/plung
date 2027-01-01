@@ -241,7 +241,7 @@ Step by step:
 3. **Policy lookup.** The worker resolves each result column's policy from the RCU snapshot.
 4. **Read.** The worker reads through a WAL snapshot, which does not block the writer or other readers.
 5. **Decrypt.** For each cell whose column policy says decrypt, the worker checks the ciphertext magic, performs AEAD decryption, and **verifies the AAD matches `table.column`**. A mismatch or authentication failure is a per-statement error (see [wire-spec.md](wire-spec.md) §9), never a silent pass-through.
-6. **ROWS then DONE.** Results stream back as chunked `ROWS` frames (bounded by 64 KiB or 64 rows, whichever comes first), terminated by `DONE` carrying `row_count`.
+6. **ROWS then DONE.** Results stream back as chunked `ROWS` frames (bounded by 64 KiB or 64 rows, whichever comes first; a single larger row has a frame for itself), terminated by `DONE` carrying `row_count`.
 
 ### 4.3 Notes on both paths
 

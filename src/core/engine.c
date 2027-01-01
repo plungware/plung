@@ -70,6 +70,10 @@ typedef enum room {
   ROOM_TOO_SLOW
 } room_t;
 
+static int outbox_is_full(const session_t *session) {
+  return session->out.count >= OUTBOX_FRAMES || session->out.bytes >= OUTBOX_BYTES;
+}
+
 /* Wait for a place in the outbox. The writer waits as long as the transaction
  * may last, a worker as long as nobody else needs it. */
 static room_t wait_for_room(runner_t *runner) {
@@ -78,7 +82,7 @@ static room_t wait_for_room(runner_t *runner) {
   uint64_t began = plung_now_ms();
   room_t room = ROOM_YES;
 
-  while (room == ROOM_YES && session->out.count >= OUTBOX_FRAMES) {
+  while (room == ROOM_YES && outbox_is_full(session)) {
     uint64_t now = plung_now_ms();
 
     if (atomic_load(&session->closed) || atomic_load(&engine->stopping)) {

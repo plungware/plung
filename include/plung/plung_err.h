@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-/** Wire error codes (wire-spec §9.1). All 10 are locked. */
+/** Wire error codes (wire-spec §9.1). All 12 are locked. */
 typedef enum plung_err_code {
   PLUNG_ERR_AUTH_FAILED = 0x0001,            /**< token missing or wrong */
   PLUNG_ERR_VERSION_MISMATCH = 0x0002,       /**< no protocol version in common */
@@ -28,7 +28,9 @@ typedef enum plung_err_code {
   PLUNG_ERR_POLICY_MAP_UNAVAILABLE = 0x0007, /**< a result column has no policy mapping */
   PLUNG_ERR_DECRYPT_FAILED = 0x0008,         /**< stored ciphertext did not authenticate */
   PLUNG_ERR_NOT_SEARCHABLE = 0x0009,         /**< the column mode does not allow the search */
-  PLUNG_ERR_INTERNAL = 0x000A                /**< any other failure */
+  PLUNG_ERR_INTERNAL = 0x000A,               /**< any other failure */
+  PLUNG_ERR_CONSTRAINT_FAILED = 0x000B,      /**< a constraint of the database refused it */
+  PLUNG_ERR_TXN_ROLLED_BACK = 0x000C         /**< the open transaction is gone */
 } plung_err_code_t;
 
 /** Error-frame flag: the connection closes after this frame (wire-spec §9). */

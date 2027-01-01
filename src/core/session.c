@@ -85,7 +85,9 @@ static void drop(session_t *session, handle_t *handle) {
   }
   plung_memzero(handle->request, handle->request_len); /* SQL may contain literals */
   plung_free(handle->request);
-  session->handle_bytes -= handle->request_len;
+  plung_memzero(handle->description, handle->description_len);
+  plung_free(handle->description);
+  session->handle_bytes -= handle->request_len + handle->description_len;
   memset(handle, 0, sizeof(*handle));
 }
 
@@ -137,13 +139,14 @@ static uint32_t next_id(session_t *session) {
   return session->last_id;
 }
 
-uint32_t session_add_handle(session_t *session, plung_stmt_class_t kind) {
+uint32_t session_add_handle(session_t *session, plung_stmt_class_t kind,
+                            const plung_buf_t *description) {
+  size_t bytes = session->payload_len + description->len;
   uint32_t id = next_id(session);
   handle_t *unused = NULL;
   handle_t *oldest = find_oldest(session, &unused);
 
-  while (oldest != NULL &&
-         (unused == NULL || session->handle_bytes + session->payload_len > HANDLE_BYTES_MAX)) {
+  while (oldest != NULL && (unused == NULL || session->handle_bytes + bytes > HANDLE_BYTES_MAX)) {
     drop(session, oldest);
     oldest = find_oldest(session, &unused);
   }
@@ -153,7 +156,9 @@ uint32_t session_add_handle(session_t *session, plung_stmt_class_t kind) {
   unused->last_use = session->clock;
   unused->request = session->payload;
   unused->request_len = session->payload_len;
-  session->handle_bytes += session->payload_len;
+  unused->description = description->ptr;
+  unused->description_len = description->len;
+  session->handle_bytes += bytes;
   session->payload = NULL;
   session->payload_len = 0U;
   return id;

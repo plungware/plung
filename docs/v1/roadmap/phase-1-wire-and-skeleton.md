@@ -22,9 +22,9 @@ echo server test over loopback TCP proves that the skeleton works.
   negotiation, auth handshake, error frame, limits (max frame 1 MiB), and
   reserved frame types for Phase 3 (PARAM, ROWS, DONE, stmt management) so the
   SDK can be written against a frozen document.
-- [ ] Lock the 10 error codes and their default flag semantics; include at
+- [ ] Lock the 12 error codes and their default flag semantics; include at
   least `RATE_LIMITED`, `VERSION_MISMATCH`, `POLICY_MAP_UNAVAILABLE`,
-  `NOT_SEARCHABLE`, `AUDIT_OVERFLOW`, `DB_ERROR` with the remaining four
+  `NOT_SEARCHABLE`, `AUDIT_OVERFLOW`, `DB_ERROR` with the remaining ones
   defined in the same table.
 - [x] Document error flags: bit0 `FATAL_CONN`, bit1 `RETRYABLE`, all
   other bits reserved-zero; state the "operator-safe message" rule (never

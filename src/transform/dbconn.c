@@ -58,6 +58,8 @@ int plung_fault_sqlite(plung_fault_t *fault, int sqlite_rc) {
 
   if ((sqlite_rc & 0xFF) == SQLITE_INTERRUPT) {
     (void)plung_fault_set(fault, PLUNG_ERR_INTERNAL, "statement stopped at the time limit");
+  } else if ((sqlite_rc & 0xFF) == SQLITE_CONSTRAINT) {
+    (void)plung_fault_set(fault, PLUNG_ERR_CONSTRAINT_FAILED, "a constraint was violated (%d)");
   } else if (status == PLUNG_ERR_DB && (sqlite_rc & 0xFF) != SQLITE_CORRUPT &&
              (sqlite_rc & 0xFF) != SQLITE_NOTADB) {
     (void)plung_fault_set(fault, PLUNG_ERR_INTERNAL, "SQL error %d");

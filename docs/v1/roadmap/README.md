@@ -90,7 +90,7 @@ pass before v1 ships. Evidence is produced and verified as follows:
 | 1 | `rotate --check` + stale-key test | Phase 5: `src/ctl` (`rotate --check`, `rotate --retire`) | Phase 5 tests, re-run in Phase 6 |
 | 2 | Audit chain verify + ordering test | Phase 5: `src/core` (reactor-serial appends), `src/db/sqlite` (`plunged_audit` chain, head in `plunged_meta`) | Phase 5 tests, re-run in Phase 6 |
 | 3 | DET policy flag + 4 vectors | Phase 2: `src/crypto/backends` (AES-256-SIV, experimental flag); `src/policy` flag wiring in Phase 3 | Phase 6 conformance (4 DET vectors) |
-| 4 | 10 error codes + fuzz no-input-in-messages | Phase 1: `src/core` error frame/codes; Phase 5: no-value logging rule | Phase 6 fuzz (`tests/fuzz`) |
+| 4 | 12 error codes + fuzz no-input-in-messages | Phase 1: `src/core` error frame/codes; Phase 5: no-value logging rule | Phase 6 fuzz (`tests/fuzz`) |
 | 5 | frame / chunk / stmt-cache / version / UTC-decimal conformance vs every shipped SDK | Phase 1 (frame, version), Phase 3 (chunk, stmt cache), Phase 4 (UTC datetime, decimal in `sdk/python`) | Phase 6 golden suite vs `sdk/python` (the only shipped v1 SDK) |
 | 6 | ASan+UBSan + TSan clean, 3 fuzz targets green (incl. no-input-in-messages), clang-tidy bugprone+cert clean, valgrind nightly clean | Phase 0 (hardening flags, `.clang-tidy`, ASan/UBSan + valgrind CI jobs), Phase 1 (frame-parser fuzz harness), Phase 6 (all three fuzz targets, TSan suite, zero-findings sign-off) | Phase 6: `tests/fuzz`, sanitizer and tidy CI jobs |
 

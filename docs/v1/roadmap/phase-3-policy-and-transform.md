@@ -11,10 +11,9 @@ ROWS chunks.
 
 ## Status
 
-Implemented. Exit criterion 1 needs the CI run on GitHub; everything else was
-checked locally. How things that were left open have been settled is under
-[Resolved ambiguities](#resolved-ambiguities), and what the next phases build on
-under [Interfaces for Phases 4 and 5](#interfaces-for-phases-4-and-5).
+Implemented, and all exit criteria are met. How things that were left open have
+been settled is under [Resolved ambiguities](#resolved-ambiguities), and what the
+next phases build on under [Interfaces for Phases 4 and 5](#interfaces-for-phases-4-and-5).
 
 ## Entry criteria
 
@@ -272,14 +271,18 @@ Nothing in the [wire specification](../wire-spec.md) had to change.
   again. The statements of a client are kept as text together with their map and
   compiled per thread, so a new policy version makes them compile again.
 - **"QUERY/PARAM frames"** do not exist; `PREPARE` and `EXEC` are meant.
-- **One row above 64 KiB** does not fit in a `ROWS` frame and has no other way. The
-  statement fails with `INTERNAL` ("a row is larger than 64 KiB").
+- **One row above 64 KiB** travels alone in a frame of up to 1 MiB
+  ([wire-spec §6](../wire-spec.md)). A row above that fails with `INTERNAL`, and
+  its columns can be read one by one.
+- **Result columns.** `PREPARED` lists them. If the schema changes afterwards so that
+  `SELECT *` means something else, `EXEC` fails instead of returning values the
+  client would assign to the wrong columns.
 - **`DONE.row_count`** is the number of rows returned, or for a statement that
   returns none the number of rows changed. It is 0 after a schema change.
 - **Row ids of new rows** have no field in the protocol. `INSERT ... RETURNING id`
   gives them.
-- **Constraint errors** have no code of their own. They are `INTERNAL` with
-  SQLite's error number in the text ("SQL error 2067").
+- **Constraint errors** have a code of their own, `CONSTRAINT_FAILED`, and so has a
+  transaction that was rolled back, `TXN_ROLLED_BACK`.
 
 ### Transactions and limits
 

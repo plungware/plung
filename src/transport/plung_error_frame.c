@@ -13,7 +13,7 @@
 #include <string.h>
 
 static int code_known(uint16_t code) {
-  return code >= (uint16_t)PLUNG_ERR_AUTH_FAILED && code <= (uint16_t)PLUNG_ERR_INTERNAL;
+  return code >= (uint16_t)PLUNG_ERR_AUTH_FAILED && code <= (uint16_t)PLUNG_ERR_TXN_ROLLED_BACK;
 }
 
 static int flags_valid(uint8_t flags) { return (flags & PLUNG_ERR_FLAG_RESERVED_MASK) == 0U; }

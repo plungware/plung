@@ -684,7 +684,8 @@ static void test_without_rowid(void) {
   no_params();
   pt_add_value(&params, pt_text("key"));
   pt_add_value(&params, pt_text("other"));
-  check_run(-(int)PLUNG_ERR_INTERNAL, "INSERT INTO secrets VALUES (?, ?)", ""); /* unique */
+  check_run(-(int)PLUNG_ERR_CONSTRAINT_FAILED, "INSERT INTO secrets VALUES (?, ?)",
+            ""); /* unique */
   check_run(0, "REPLACE INTO secrets VALUES (?, ?)", "");
   PT_CHECK_EQ_INT(1, pt_db_int(DB, "SELECT count(*) FROM secrets"));
 }

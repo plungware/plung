@@ -301,16 +301,65 @@ static void test_chunks_by_size(void) {
                               params, 2U, &result));
   PT_CHECK_EQ_INT(1, result.frames);
   PT_CHECK_EQ_INT(CHUNK_MAX, result.frame_bytes[0]);
-  /* One byte more: the second row moves on, a single row does not fit. */
+  /* One byte more: the second row moves on. */
   params[0] = pt_int(largest - 104);
   PT_CHECK_EQ_INT(0, pt_query(&client, "SELECT zeroblob(?1) UNION ALL SELECT zeroblob(?2)", "",
                               params, 2U, &result));
   PT_CHECK_EQ_INT(2, result.frames);
   PT_CHECK_EQ_INT(2, result.row_count);
-  params[0] = pt_int(largest + 1);
-  (void)pt_query(&client, "SELECT zeroblob(?)", "", params, 1U, &result);
-  check_error(PLUNG_ERR_INTERNAL, "a row is larger than 64 KiB", &result);
-  PT_CHECK_EQ_INT(1, number_of(&client, "SELECT 1"));
+  pt_client_close(&client);
+  stop();
+}
+
+/* A row above the chunk limit travels alone, in a frame of up to 1 MiB. */
+static void test_large_rows(void) {
+  static const int limit = 65536 - 6 - 2 - 5;
+  /* version (1) + type (1) + row count (2) + tag (1) + length (4) */
+  static const int largest = 1024 * 1024 - 9;
+  static char note[100001];
+  pt_client_t client;
+  pt_result_t result;
+  plung_value_t param = pt_int(limit + 1);
+  uint32_t i;
+
+  setup();
+  start(NULL, 0U);
+  log_in(&client);
+  PT_CHECK_EQ_INT(0, pt_query(&client,
+                              "SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT zeroblob(?) "
+                              "UNION ALL SELECT 3 UNION ALL SELECT 4",
+                              "", &param, 1U, &result));
+  PT_CHECK_EQ_INT(5, result.row_count);
+  PT_CHECK_EQ_INT(5, result.rows);
+  PT_CHECK_EQ_INT(3, result.frames);
+  PT_CHECK_EQ_INT(2, result.frame_rows[0]);
+  PT_CHECK_EQ_INT(1, result.frame_rows[1]);
+  PT_CHECK_EQ_INT(CHUNK_MAX + 1U, result.frame_bytes[1]);
+  PT_CHECK_EQ_INT(2, result.frame_rows[2]);
+
+  param = pt_int(largest);
+  PT_CHECK_EQ_INT(0, pt_query(&client, "SELECT zeroblob(?)", "", &param, 1U, &result));
+  PT_CHECK_EQ_INT(1, result.rows);
+  PT_CHECK_EQ_INT(PLUNG_FRAME_MAX_WIRE, result.frame_bytes[0]);
+  param = pt_int(largest + 1);
+  (void)pt_query(&client, "SELECT zeroblob(?)", "", &param, 1U, &result);
+  check_error(PLUNG_ERR_INTERNAL, "a row is larger than 1 MiB", &result);
+
+  /* More of them than the outbox takes at once. */
+  PT_CHECK_EQ_INT(0, pt_run(&client, NUMBERS("20") "SELECT randomblob(900000) FROM n", &result));
+  PT_CHECK_EQ_INT(20, result.rows);
+  PT_CHECK_EQ_INT(20, result.frames);
+
+  /* Encrypted, and returned by a write. */
+  memset(note, 'n', sizeof(note) - 1U);
+  PT_CHECK_EQ_INT(0, insert_person(&client, "1", note));
+  for (i = 0U; i < 2U; i++) {
+    static const char *const texts[] = {"SELECT note FROM people",
+                                        "UPDATE people SET id = 7 RETURNING note"};
+    PT_CHECK_EQ_INT(0, pt_run(&client, texts[i], &result));
+    PT_CHECK_EQ_INT(1, result.frames);
+    PT_CHECK_EQ_INT(sizeof(note) - 1U + 6U + 2U + 5U, result.frame_bytes[0]);
+  }
   pt_client_close(&client);
   stop();
 }
@@ -338,6 +387,76 @@ static void test_returning(void) {
 }
 
 /* ---- handles ---- */
+
+static void check_columns(pt_client_t *client, const char *sql, uint16_t count, const char *names) {
+  pt_result_t result;
+
+  PT_CHECK(pt_prepare(client, sql, "", &result) != 0U);
+  PT_CHECK_EQ_INT(count, result.columns);
+  PT_CHECK_STR_EQ(names, result.names);
+}
+
+static void check_changed(pt_client_t *client, uint32_t id) {
+  pt_result_t result;
+
+  pt_exec(client, id, NULL, 0U, &result);
+  check_error(PLUNG_ERR_INTERNAL, "the columns have changed, prepare it again", &result);
+  PT_CHECK_EQ_INT(id, result.stmt_id);
+}
+
+/* PREPARED names the columns, and EXEC keeps to them. */
+static void test_columns(void) {
+  static char name[40001];
+  static char sql[sizeof(name) + 32U];
+  pt_client_t client;
+  pt_client_t other;
+  pt_result_t result;
+  uint32_t all;
+  uint32_t one;
+
+  setup();
+  start(NULL, 0U);
+  log_in(&client);
+  log_in(&other);
+  check_columns(&client, "SELECT * FROM people", 3U, "id,ssn,note,");
+  check_columns(&client, "SELECT p.ssn, note AS \"The Note\", 1+1 FROM people p", 3U,
+                "ssn,The Note,1+1,");
+  check_columns(&client, "SELECT a, a FROM plain WHERE a = ?", 2U, "a,a,");
+  check_columns(&client, "INSERT INTO plain(a) VALUES (1)", 0U, "");
+  check_columns(&client, "DELETE FROM people RETURNING *", 3U, "id,ssn,note,");
+  check_columns(&client, "BEGIN", 0U, "");
+
+  /* The schema changes between PREPARE and EXEC. */
+  (void)run_ok(&other, "INSERT INTO plain VALUES (1, 2)");
+  all = pt_prepare(&client, "SELECT * FROM plain", "", &result);
+  one = pt_prepare(&client, "SELECT a FROM plain", "", &result);
+  pt_exec(&client, all, NULL, 0U, &result);
+  PT_CHECK_EQ_INT(1, result.rows);
+  (void)run_ok(&other, "ALTER TABLE plain ADD COLUMN c");
+  check_changed(&client, all);
+  all = pt_prepare(&client, "SELECT * FROM plain", "", &result);
+  PT_CHECK_STR_EQ("a,b,c,", result.names);
+  (void)run_ok(&other, "ALTER TABLE plain RENAME COLUMN c TO d");
+  check_changed(&client, all);
+  all = pt_prepare(&client, "DELETE FROM plain RETURNING *", "", &result);
+  (void)run_ok(&other, "ALTER TABLE plain DROP COLUMN d");
+  check_changed(&client, all);
+  pt_exec(&client, one, NULL, 0U, &result);
+  PT_CHECK_EQ_INT(1, result.rows); /* nothing was deleted, and this one still works */
+
+  /* Names that do not fit into a frame: 30 of 40,000 bytes. */
+  memset(name, 'x', sizeof(name) - 1U);
+  (void)snprintf(sql, sizeof(sql), "CREATE TABLE wide(%s)", name);
+  (void)run_ok(&other, sql);
+  (void)pt_prepare(&client,
+                   "SELECT *,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,*,* FROM wide",
+                   "", &result);
+  check_error(PLUNG_ERR_INTERNAL, "the column names are too long", &result);
+  PT_CHECK_EQ_INT(1, number_of(&client, "SELECT 1"));
+  pt_client_close(&client);
+  pt_client_close(&other);
+  stop();
+}
 
 /* Exit criterion 5. */
 static void test_handles(void) {
@@ -422,7 +541,9 @@ static void test_transaction(void) {
   (void)pt_run(&client, "BEGIN", &result);
   check_error(PLUNG_ERR_INTERNAL, "a transaction is open already", &result);
   /* A failing statement does not end it. */
-  PT_CHECK_EQ_INT(PLUNG_ERR_INTERNAL, pt_run(&client, "INSERT INTO plain(a) VALUES (1)", &result));
+  (void)pt_run(&client, "INSERT INTO plain(a) VALUES (1)", &result);
+  check_error(PLUNG_ERR_CONSTRAINT_FAILED, "a constraint was violated (2067)", &result);
+  PT_CHECK_EQ_INT(0, result.flags);
   (void)run_ok(&client, "SAVEPOINT s");
   PT_CHECK_EQ_INT(1, run_ok(&client, "INSERT INTO plain(a) VALUES (2)"));
   (void)run_ok(&client, "ROLLBACK TO s");
@@ -442,12 +563,12 @@ static void test_transaction(void) {
   /* SQLite itself rolls back: the client has to notice. */
   (void)run_ok(&client, "BEGIN");
   (void)run_ok(&client, "DELETE FROM people");
-  PT_CHECK_EQ_INT(PLUNG_ERR_INTERNAL,
+  PT_CHECK_EQ_INT(PLUNG_ERR_CONSTRAINT_FAILED,
                   pt_run(&client, "INSERT OR ROLLBACK INTO plain(a) VALUES (1)", &result));
   (void)pt_run(&client, "SELECT 1", &result);
-  check_error(PLUNG_ERR_INTERNAL, "the transaction was rolled back", &result);
+  check_error(PLUNG_ERR_TXN_ROLLED_BACK, "the transaction was rolled back", &result);
   (void)pt_run(&client, "COMMIT", &result);
-  check_error(PLUNG_ERR_INTERNAL, "the transaction was rolled back", &result);
+  check_error(PLUNG_ERR_TXN_ROLLED_BACK, "the transaction was rolled back", &result);
   PT_CHECK_EQ_INT(1, number_of(&client, "SELECT count(*) FROM people"));
   pt_client_close(&client);
   pt_client_close(&other);
@@ -506,9 +627,9 @@ static void check_expiry(const plung_engine_limits_t *limits, int busy) {
   }
   PT_CHECK_EQ_INT(1, run_ok(&other, "INSERT INTO plain(a) VALUES (2)")); /* waits, then works */
   (void)pt_run(&client, "INSERT INTO plain(a) VALUES (3)", &result);
-  check_error(PLUNG_ERR_INTERNAL, "the transaction was rolled back", &result);
+  check_error(PLUNG_ERR_TXN_ROLLED_BACK, "the transaction was rolled back", &result);
   (void)pt_run(&client, "SELECT count(*) FROM plain", &result);
-  check_error(PLUNG_ERR_INTERNAL, "the transaction was rolled back", &result);
+  check_error(PLUNG_ERR_TXN_ROLLED_BACK, "the transaction was rolled back", &result);
   (void)run_ok(&client, "ROLLBACK");
   PT_CHECK_EQ_INT(1, number_of(&client, "SELECT count(*) FROM plain"));
   PT_CHECK_EQ_INT(1, run_ok(&client, "INSERT INTO plain(a) VALUES (3)"));
@@ -968,7 +1089,9 @@ int main(void) {
   PT_RUN(test_pipelined);
   PT_RUN(test_chunks_by_rows);
   PT_RUN(test_chunks_by_size);
+  PT_RUN(test_large_rows);
   PT_RUN(test_returning);
+  PT_RUN(test_columns);
   PT_RUN(test_handles);
   PT_RUN(test_transaction);
   PT_RUN(test_left_open);

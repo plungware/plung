@@ -26,12 +26,14 @@ static const spec_row_t spec[] = {
     {"DECRYPT_FAILED", PLUNG_ERR_DECRYPT_FAILED, 0x0008U, 0x00U},
     {"NOT_SEARCHABLE", PLUNG_ERR_NOT_SEARCHABLE, 0x0009U, 0x00U},
     {"INTERNAL", PLUNG_ERR_INTERNAL, 0x000AU, 0x00U},
+    {"CONSTRAINT_FAILED", PLUNG_ERR_CONSTRAINT_FAILED, 0x000BU, 0x00U},
+    {"TXN_ROLLED_BACK", PLUNG_ERR_TXN_ROLLED_BACK, 0x000CU, 0x00U},
 };
 
 static void test_table_matches_spec(void) {
   size_t i;
 
-  PT_CHECK_EQ_INT(10, sizeof(spec) / sizeof(spec[0]));
+  PT_CHECK_EQ_INT(12, sizeof(spec) / sizeof(spec[0]));
   for (i = 0U; i < sizeof(spec) / sizeof(spec[0]); i++) {
     PT_CHECK_EQ_INT(spec[i].number, spec[i].code);
     PT_CHECK_EQ_INT(spec[i].flags, plung_err_default_flags(spec[i].code));
@@ -49,8 +51,8 @@ static plung_err_code_t code_from(unsigned int number) {
 
 static void test_unknown_code_fails_closed(void) {
   PT_CHECK_EQ_INT(PLUNG_ERR_FLAG_FATAL_CONN, plung_err_default_flags(code_from(0U)));
-  PT_CHECK_EQ_INT(PLUNG_ERR_FLAG_FATAL_CONN, plung_err_default_flags(code_from(11U)));
-  PT_CHECK_STR_EQ("UNKNOWN", plung_err_name(code_from(11U)));
+  PT_CHECK_EQ_INT(PLUNG_ERR_FLAG_FATAL_CONN, plung_err_default_flags(code_from(13U)));
+  PT_CHECK_STR_EQ("UNKNOWN", plung_err_name(code_from(13U)));
 }
 
 int main(void) {

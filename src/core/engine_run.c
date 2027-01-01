@@ -5,6 +5,7 @@
  * policy version in the database with the snapshot in use, so a statement
  * never meets data that belongs to another policy.
  */
+#include <plung/plung_alloc.h>
 #include <plung/plung_bytes.h>
 #include <plung/plung_change.h>
 #include <plung/plung_crypto.h>
@@ -289,17 +290,10 @@ static int commit(const runner_t *runner, plung_fault_t *fault) {
 /* Rows                                                                */
 /* ------------------------------------------------------------------ */
 
-static int flush_rows(runner_t *runner, plung_fault_t *fault) {
-  frame_t *frame;
+/* Send or keep a ROWS frame with this payload. */
+static int send_rows(runner_t *runner, plung_bytes_t payload, plung_fault_t *fault) {
+  frame_t *frame = frame_create((uint8_t)PLUNG_MSG_ROWS, payload);
 
-  if (runner->rows_count == 0U) {
-    return PLUNG_OK;
-  }
-  plung_wire_put_u16(runner->rows, runner->rows_count);
-  frame = frame_create((uint8_t)PLUNG_MSG_ROWS, plung_bytes(runner->rows, runner->rows_len));
-  plung_memzero(runner->rows, runner->rows_len);
-  runner->rows_len = ROW_COUNT_LEN;
-  runner->rows_count = 0U;
   if (frame == NULL) {
     return fail(fault, PLUNG_ERR_INTERNAL, "out of memory");
   }
@@ -310,6 +304,43 @@ static int flush_rows(runner_t *runner, plung_fault_t *fault) {
   return (runner->held.bytes <= HELD_BYTES_MAX)
              ? PLUNG_OK
              : fail(fault, PLUNG_ERR_INTERNAL, "the write returns too many rows");
+}
+
+static int flush_rows(runner_t *runner, plung_fault_t *fault) {
+  int rc;
+
+  if (runner->rows_count == 0U) {
+    return PLUNG_OK;
+  }
+  plung_wire_put_u16(runner->rows, runner->rows_count);
+  rc = send_rows(runner, plung_bytes(runner->rows, runner->rows_len), fault);
+  plung_memzero(runner->rows, runner->rows_len);
+  runner->rows_len = ROW_COUNT_LEN;
+  runner->rows_count = 0U;
+  return rc;
+}
+
+/* A row above the chunk limit has a frame for itself, up to the largest frame
+ * there is. */
+static int add_large_row(runner_t *runner, plung_stmt_t *stmt, const plung_policy_t *policy,
+                         plung_fault_t *fault) {
+  plung_buf_t out = plung_buf(plung_malloc(PLUNG_MAX_PAYLOAD), PLUNG_MAX_PAYLOAD);
+  int rc;
+
+  if (out.ptr == NULL) {
+    return fail(fault, PLUNG_ERR_INTERNAL, "out of memory");
+  }
+  plung_wire_put_u16(out.ptr, 1U);
+  out.len = ROW_COUNT_LEN;
+  rc = plung_stmt_row(stmt, policy, &out, fault);
+  if (rc == PLUNG_OK) {
+    rc = send_rows(runner, plung_bytes(out.ptr, out.len), fault);
+  } else if (rc == PLUNG_ERR_RANGE) {
+    rc = fail(fault, PLUNG_ERR_INTERNAL, "a row is larger than 1 MiB");
+  }
+  plung_memzero(out.ptr, out.len);
+  plung_free(out.ptr);
+  return rc;
 }
 
 static int add_row(runner_t *runner, plung_stmt_t *stmt, const plung_policy_t *policy,
@@ -336,7 +367,7 @@ static int add_row(runner_t *runner, plung_stmt_t *stmt, const plung_policy_t *p
     runner->rows_len = out.len;
   }
   if (rc == PLUNG_ERR_RANGE) {
-    return fail(fault, PLUNG_ERR_INTERNAL, "a row is larger than 64 KiB");
+    return add_large_row(runner, stmt, policy, fault);
   }
   if (rc != PLUNG_OK) {
     return rc;
@@ -352,6 +383,7 @@ static int add_row(runner_t *runner, plung_stmt_t *stmt, const plung_policy_t *p
 typedef struct execution {
   const plung_policy_t *policy;
   plung_request_t request;
+  plung_bytes_t description; /* what the client was told about the statement */
   plung_bytes_t params;
   uint64_t row_count; /* rows returned, else rows changed */
 } execution_t;
@@ -377,6 +409,30 @@ static int fetch_rows(runner_t *runner, plung_stmt_t *stmt, execution_t *run, pl
   return flush_rows(runner, fault);
 }
 
+static void drop_description(plung_buf_t *description) {
+  if (description->ptr != NULL) {
+    plung_memzero(description->ptr, description->len);
+    plung_free(description->ptr);
+  }
+  *description = plung_buf(NULL, 0U);
+}
+
+/* The schema may have changed since PREPARE, and with it what `*` stands for.
+ * The client would take the values for those of other columns. */
+static int check_columns(const plung_stmt_t *stmt, plung_bytes_t told, plung_fault_t *fault) {
+  plung_buf_t now;
+  int same;
+  int rc = plung_stmt_describe(stmt, &now, fault);
+
+  if (rc != PLUNG_OK) {
+    return rc;
+  }
+  same = now.len == told.len && memcmp(now.ptr, told.ptr, now.len) == 0;
+  drop_description(&now);
+  return same ? PLUNG_OK
+              : fail(fault, PLUNG_ERR_INTERNAL, "the columns have changed, prepare it again");
+}
+
 /* Run a statement inside the open transaction. */
 static int execute(runner_t *runner, execution_t *run, plung_fault_t *fault) {
   sqlite3 *db = plung_dbconn_db(runner->conn);
@@ -396,7 +452,10 @@ static int execute(runner_t *runner, execution_t *run, plung_fault_t *fault) {
     if (rc != PLUNG_OK) {
       return rc;
     }
-    rc = plung_stmt_bind(stmt, run->policy, run->params, fault);
+    rc = check_columns(stmt, run->description, fault);
+    if (rc == PLUNG_OK) {
+      rc = plung_stmt_bind(stmt, run->policy, run->params, fault);
+    }
     if (rc != PLUNG_OK) {
       plung_stmt_done(stmt);
       return rc;
@@ -417,8 +476,9 @@ static int execute(runner_t *runner, execution_t *run, plung_fault_t *fault) {
 static int prepare(const runner_t *runner, const plung_policy_t *policy, frame_list_t *reply,
                    plung_fault_t *fault) {
   session_t *session = runner->session;
-  uint8_t payload[STMT_ID_LEN + 2U];
+  plung_buf_t description;
   plung_request_t request;
+  frame_t *frame;
   plung_stmt_t *stmt = NULL;
   plung_stmt_class_t kind;
   int rc;
@@ -434,12 +494,19 @@ static int prepare(const runner_t *runner, const plung_policy_t *policy, frame_l
     return rc;
   }
   kind = plung_stmt_class(stmt);
-  plung_wire_put_u16(payload + STMT_ID_LEN, plung_stmt_param_count(stmt));
+  rc = plung_stmt_describe(stmt, &description, fault);
   plung_stmt_done(stmt);
-  plung_wire_put_u32(payload, session_add_handle(session, kind));
-  return (add_reply(reply, PLUNG_MSG_PREPARED, plung_bytes(payload, sizeof(payload))) == 0)
-             ? PLUNG_OK
-             : fail(fault, PLUNG_ERR_INTERNAL, "out of memory");
+  if (rc != PLUNG_OK) {
+    return rc;
+  }
+  frame = frame_create((uint8_t)PLUNG_MSG_PREPARED, plung_bytes(description.ptr, description.len));
+  if (frame == NULL) {
+    drop_description(&description);
+    return fail(fault, PLUNG_ERR_INTERNAL, "out of memory");
+  }
+  plung_wire_put_u32(frame->payload, session_add_handle(session, kind, &description));
+  frame_append(reply, frame);
+  return PLUNG_OK;
 }
 
 /* ------------------------------------------------------------------ */
@@ -560,7 +627,7 @@ static int serve_after_loss(session_t *session, plung_stmt_class_t kind, plung_f
   }
   return (kind == PLUNG_STMT_ROLLBACK)
              ? PLUNG_OK
-             : fail(fault, PLUNG_ERR_INTERNAL, "the transaction was rolled back");
+             : fail(fault, PLUNG_ERR_TXN_ROLLED_BACK, "the transaction was rolled back");
 }
 
 static int is_txn_control(plung_stmt_class_t kind) {
@@ -613,6 +680,7 @@ static int serve(runner_t *runner, execution_t *run, frame_list_t *reply, plung_
       PLUNG_OK) {
     return fail(fault, PLUNG_ERR_INTERNAL, "malformed PREPARE");
   }
+  run->description = plung_bytes(handle->description, handle->description_len);
   run->params =
       plung_bytes(session->payload + STMT_ID_LEN, session->payload_len - (size_t)STMT_ID_LEN);
   return serve_exec(runner, handle->kind, run, reply, fault);
