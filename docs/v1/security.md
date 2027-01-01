@@ -16,7 +16,7 @@ The model implements the project's three principles: **CLASSIFIED**, **SECURE**,
 | --- | --- |
 | The signed policy marks columns as protected and sets the kind of protection. An SDK never makes this decision. | I4, §6, [decisions.md](decisions.md) §2 |
 | Except for `NULL`, protected values are stored only as ciphertext, including values stored before the column became protected. | I1, I6, [decisions.md](decisions.md) §7 |
-| No key leaves the daemon unwrapped. The database holds only wrapped DEKs. | I3, §5 |
+| No key leaves the daemon or `plungctl` unwrapped. The database holds only wrapped DEKs. | I3, §5 |
 | No log line, audit event or error message contains a protected value or a key. | §7.1, §9, [wire-spec.md](wire-spec.md) §9 |
 | Protected values leave the daemon in clear only in answers to an authenticated client. | [decisions.md](decisions.md) §4 |
 
@@ -29,7 +29,6 @@ The other two principles cover different questions. SECURE is about what the dae
 - Backups and snapshots made before a column became protected still hold its old plaintext.
 - An authenticated application receives plaintext, over loopback without TLS. plung does not control what the application does with it.
 - Anyone who has both the database and the master key file can decrypt everything.
-- `value_tag` is derived from the value and can be guessed for columns with few possible values. This is why it is off by default (§7.1).
 
 Classified describes the data, not the source code. plung is open source.
 
@@ -41,7 +40,7 @@ These are the security invariants of v1. Violating any of them is a defect.
 | --- | --- | --- |
 | I1 | **AEAD-authenticated ciphertext** | Every encrypted value is produced and verified by an AEAD construction. Tampering is detected on decryption, never silently accepted. |
 | I2 | **AAD = `table.column`** | The column name is bound as associated data, so a ciphertext copied from one column/table to another fails authentication. |
-| I3 | **Keys are daemon-only** | DEKs and the master key never leave the daemon process; the SDK performs no crypto (see [decisions.md](decisions.md) §2). |
+| I3 | **Keys stay in plung's own processes** | Only the daemon and `plungctl` load the master key and unwrap DEKs, and neither passes one on. The SDK performs no crypto (see [decisions.md](decisions.md) §2). |
 | I4 | **Deterministic mode is explicit opt-in** | DET encryption is never the default; it must be requested by policy and is experimental (§4.3). |
 | I5 | **Fail-closed mapping** | An ambiguous column map on a policy table produces an explicit error, never a guessed plaintext write (see [decisions.md](decisions.md) §3). |
 | I6 | **NULL is never encrypted** | `NULL` stays `NULL`; there is no ciphertext for absence. |
@@ -136,7 +135,7 @@ Deterministic mode is **explicit opt-in** (I4) and **experimental**. It is enabl
 | --- | --- |
 | Permissions | Linux: `0600` file, `0755` directory (`/etc/plung/`). Windows: `%ProgramData%\plung\` DACL = service + Administrators + SYSTEM. |
 | Open flags | `O_NOFOLLOW`: never follow a symlink when reading the key file. |
-| Load | Loaded once at daemon start; not re-read per request. |
+| Load | Loaded once at daemon start; not re-read per request. `plungctl` loads it for each command that needs it, under the same rules. |
 | Memory | `mlock` the key material to prevent swap-out. |
 | Teardown | Explicit zeroing of key buffers on shutdown. |
 | Missing key | **Fail closed**: the daemon refuses to start (see [decisions.md](decisions.md) §10). |
@@ -165,19 +164,22 @@ The audit log is one of plung's primary security controls.
 | Property | v1 behavior |
 | --- | --- |
 | Default | **Enabled by default.** |
-| Integrity | Hash-chained: each event commits `SHA256(prev ‖ event)`. Deletion/reordering is detectable. |
-| Ordering | Reactor-serial appends via an MPSC queue (capacity 10,000, drop-oldest). |
-| Caps | 100,000 rows / 64 MB. On overflow: `AUDIT_OVERFLOW` event, drop-oldest continues. |
-| Verification | `plungctl audit --verify` recomputes the chain. |
+| Integrity | Hash-chained: each event commits `SHA256(prev ‖ event)`. Damage, and entries that were changed, deleted or reordered, are found unless the chain was computed anew (see below). |
+| Ordering | One MPSC queue for all threads (capacity 10,000, drop-oldest) fixes the order, and the writer thread appends in that order. |
+| Caps | 100,000 rows / 64 MiB. On overflow: `AUDIT_OVERFLOW` event, drop-oldest continues. |
+| Verification | `plungctl audit --verify` recomputes the chain and prints the last hash. |
 | Content | **Never logs values or keys.** |
+
+**What the chain does not show:** the hash needs no key, so anyone who can write to the database file can also compute a new chain that verifies, or cut off its end. To detect that, note the last hash in another place from time to time: as long as its entry has not been dropped, the chain has to contain it. Events are written shortly after what they report, so a crash of the daemon can lose the last ones.
 
 ### 7.1 What is logged
 
 Each event records only metadata:
 
-`event`, `ts`, `conn_id`, `stmt_id`, `table.column`, `key_id`, `algo`, `ct_byte_len`.
+`event`, `ts`, `conn_id`, `stmt_id`, `table.column`, `key_id`, `algo`, `ct_byte_len`, `count`.
 
-- `value_tag` (`sha256(value)[:8]`) is a debug aid. It is recorded **only under a debug policy** and is **off by default**.
+- `AUDIT_OVERFLOW` also records the number and the hash of the last entry that was dropped from the log. The oldest remaining entry has to continue from there.
+- No hash of a value is recorded, because the value could be guessed from it for columns with few possible values.
 - **Plaintext values and key material are never written to the audit log.**
 
 ### 7.2 Event catalog (11 events)
@@ -187,13 +189,13 @@ Each event records only metadata:
 | `AUTH_OK` | Successful token authentication. |
 | `AUTH_FAIL` | Failed token authentication. |
 | `POLICY_LOADED` | Policy loaded/activated. |
-| `POLICY_TAMPERED` | Policy signature verification failed. |
+| `POLICY_TAMPERED` | Policy signature verification failed while the daemon was running. At the start the daemon prints the error and does not write to the database. |
 | `MAP_REJECTED` | Column map rejected (fail-closed, I5). |
 | `ENCRYPT_FAIL` | Encryption operation failed. |
 | `DECRYPT_FAIL` | Decryption/authentication failed. |
 | `ROTATE_CHECK` | `plungctl rotate --check` inventory run. |
-| `ROTATE_RETIRE` | `plungctl rotate --retire` performed. |
-| `AUDIT_OVERFLOW` | Audit cap reached; oldest entries dropped. |
+| `ROTATE_RETIRE` | `plungctl rotate --retire` retired a key; one event per key. |
+| `AUDIT_OVERFLOW` | Audit cap reached or queue full; oldest entries or events dropped. |
 | `RATE_LIMITED` | Authentication rate limit tripped. |
 
 ## 8. Memory Safety (principle: pointless)
@@ -232,6 +234,7 @@ CI also runs `clang-tidy` with `bugprone-*` and `cert-*` checks and the clang st
 | Frame parser | `src/transport` / `src/core` frame codec |
 | SQL fallback parser | `src/transform` |
 | Policy loader | `src/policy` |
+| Audit log | `src/db` |
 
 - Harnesses land with each parser (Phase 1 onward), with continuous short fuzz runs in CI and nightly long runs.
 - Fuzzing also asserts the message-hygiene rule: **no error or log message may ever contain input bytes**. The same rule is asserted in gate 4 ([release-clearance.md](release-clearance.md)) and is normative in [wire-spec.md](wire-spec.md) §9.
@@ -251,7 +254,7 @@ The following memory-hygiene controls are part of I8:
 - **Fail-closed everywhere.** On a missing master key, an ambiguous mapping, a tampered policy, or failed AEAD verification, the daemon refuses rather than degrading to plaintext.
 - **Keys never in logs.** Neither the daemon log nor the audit log contains key material or plaintext values.
 - **Loopback only.** The daemon binds `127.0.0.1` / `::1`; combined with the 256-bit token, remote exposure is nil in v1.
-- **Concurrency safety.** Policy and keyring are read through RCU snapshots, so a rotation swap is atomic for readers (see [architecture.md](architecture.md) §3.4).
+- **Concurrency safety.** Policy and keyring are read through RCU snapshots, so a change is atomic for readers (see [architecture.md](architecture.md) §3.4).
 
 ## 10. Related Documents
 

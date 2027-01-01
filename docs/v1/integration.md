@@ -93,7 +93,7 @@ Details:
 ## 5. Fail-Closed Behavior for Raw SQL
 
 - If a statement maps onto a **policy table ambiguously** (no clear map and the parser cannot resolve it), the daemon **fails closed**: it returns an explicit error and audits `MAP_REJECTED`. It never guesses and never writes plaintext where encryption was required.
-- Raw SQL against unprotected tables passes through and is audited. There is nothing to encrypt, and blocking it would break legitimate ad-hoc queries.
+- Raw SQL against unprotected tables passes through. There is nothing to encrypt, and blocking it would break legitimate ad-hoc queries.
 - SDKs do not need to detect this themselves. They forward the statement and the column map and surface whatever error the daemon returns.
 
 ## 6. Conformance / Golden Test Suite (required)

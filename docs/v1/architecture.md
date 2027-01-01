@@ -66,7 +66,7 @@ plung/
 │   │   └── det_siv.c         AES-256-SIV (experimental, opt-in)
 │   ├── keyring/      DEK cache, unwrapping, rotation inventory, RCU swap
 │   ├── db/           SQLite embed, WAL, single-writer queue, schema migration
-│   ├── ctl/          plungctl command implementations (rotate/audit/inspect/doctor)
+│   ├── ctl/          plungctl command implementations (policy/rotate/audit/inspect/doctor)
 │   └── transport/    loopback listener, token auth, frame codec, connection state
 ├── sdk/
 │   └── python/       first SDK: PEP 249 driver, framing client, conformance runner
@@ -85,7 +85,7 @@ plung/
 | `src/crypto` | Facade vtable over OpenSSL EVP backends | Backends swappable (future PKCS#11) |
 | `src/keyring` | DEK unwrap/cache, rotation inventory | Reads keyring through RCU snapshots |
 | `src/db` | Embedded SQLite, WAL, single-writer queue | One writer, many readers |
-| `src/ctl` | `plungctl` subcommands | Runs out-of-process against the daemon |
+| `src/ctl` | `plungctl` subcommands | A process of its own that opens the database itself. Commands that change the policy or keys, or restore them, need the daemon to be stopped |
 | `src/transport` | Listener, token auth, frame codec | Loopback only in v1 |
 | `sdk/python` | PEP 249 driver + framing client | Built first; other SDKs mirror it |
 
@@ -101,7 +101,7 @@ plung's concurrency model follows one rule: crypto and policy are cheap and lock
                  ┌─────────────────────────────────────────────┐
    connections──►│  poll reactor (single thread, event loop)   │
                  │  - accept, read frames, dispatch            │
-                 │  - drains MPSC audit queue (append-only)    │
+                 │  - puts security events in the audit queue  │
                  └───────────────┬─────────────────────────────┘
                                  │  bounded dispatch
                  ┌───────────────▼─────────────────────────────┐
@@ -115,6 +115,7 @@ plung's concurrency model follows one rule: crypto and policy are cheap and lock
                  │  single-writer queue ──► one SQLite writer    │
                  │  - WAL mode, one writer, many readers         │
                  │  - policy update + affected data share ONE tx │
+                 │  - appends the audit events in queue order    │
                  └─────────────────────────────────────────────┘
 ```
 
@@ -122,7 +123,7 @@ plung's concurrency model follows one rule: crypto and policy are cheap and lock
 
 - A single-threaded poll reactor owns the listener and all connection sockets. It accepts connections, parses frames, and dispatches work. It never blocks on crypto or database I/O.
 - Work is handed to a bounded worker pool. The queue has a fixed capacity. When it is full, new work is admitted only after room exists, which back-pressures clients instead of growing memory without limit.
-- The reactor also drains the MPSC audit queue, so audit appends stay reactor-serial (see [security.md](security.md) §7).
+- Every thread puts its audit events into one MPSC queue, which fixes their order. The writer thread appends them to the log in that order, between statements and in transactions of their own (see [security.md](security.md) §7). The reactor does not append, because a commit can block.
 
 ### 3.2 WAL per worker
 
@@ -144,7 +145,7 @@ Policy and keyring state are read through RCU (Read-Copy-Update) snapshots:
 - Writers build a complete new snapshot off to the side, then swap the pointer atomically.
 - Old snapshots are reclaimed only after in-flight readers have finished.
 
-The hot read path (policy lookup per statement, DEK lookup per column) is therefore lock-free. The pointer swap also makes rotation atomic: `plungctl rotate --retire` performs a decrypt-only pass and then swaps the keyring snapshot in one step.
+The hot read path (policy lookup per statement, DEK lookup per column) is therefore lock-free. Keys are rotated while the daemon is stopped: `plungctl rotate --add` and `plungctl rotate --retire` change the keyring in one database transaction, and the daemon loads the result at its next start.
 
 ### 3.5 Slow-query isolation
 
@@ -197,7 +198,7 @@ Step by step:
 1. **SDK PREPARE.** The SDK sends the statement text plus an ordered column map declaring which bound parameter maps to which `table.column` (or `null` for unmapped). This is the primary mapping mechanism; the daemon's minimal C SQL parser is only a fallback (see [decisions.md](decisions.md) §3).
 2. **Dispatch.** The reactor hands the prepared statement to a worker.
 3. **Policy lookup.** The worker reads the current policy snapshot (RCU, lock-free). Each mapped column resolves to an action: encrypt with a specific key/algo, or pass through.
-4. **Encrypt.** For every column whose policy says encrypt, the worker performs an AEAD operation using the column's DEK, with **AAD = `table.column`** so the ciphertext is cryptographically bound to its column. Columns with no policy are written as plaintext (and the statement is audited as unprotected-table raw SQL if it touches no policy table).
+4. **Encrypt.** For every column whose policy says encrypt, the worker performs an AEAD operation using the column's DEK, with **AAD = `table.column`** so the ciphertext is cryptographically bound to its column. Columns with no policy are written as plaintext.
 5. **EXEC.** The worker sends the parameters as tagged typed values. The daemon enqueues the write to the single-writer queue.
 6. **Commit and DONE.** The single writer commits in WAL mode, together with any pending policy change in the same transaction. The daemon replies with `DONE` carrying `row_count`.
 
@@ -246,5 +247,5 @@ Step by step:
 ### 4.3 Notes on both paths
 
 - **No crypto in the SDK.** On either path the SDK only serializes frames and deserializes tagged values, so one daemon can serve many languages with identical security behavior (see [integration.md](integration.md)).
-- **Fail-closed.** If the mapping is ambiguous (for example, a statement maps onto a policy table without an explicit declaration), the daemon returns an error rather than guessing. Raw SQL against unprotected tables passes through and is audited.
-- **Audit.** Every path emits the appropriate audit events through the reactor-serial MPSC queue (see [security.md](security.md) §7).
+- **Fail-closed.** If the mapping is ambiguous (for example, a statement maps onto a policy table without an explicit declaration), the daemon returns an error rather than guessing. Raw SQL against unprotected tables passes through.
+- **Audit.** Every path puts the events of [security.md](security.md) §7.2 into the audit queue, and the writer thread appends them (§3.1).

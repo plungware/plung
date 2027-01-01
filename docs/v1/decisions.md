@@ -14,9 +14,9 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 | 6 | [Crypto backend](#6-crypto-backend) | OpenSSL EVP only, pinned 3.x, behind a swappable facade vtable |
 | 7 | [Policy atomicity](#7-policy-atomicity) | Policy updates and affected data writes share ONE SQLite transaction |
 | 8 | [Concurrency model](#8-concurrency-model) | Poll reactor + bounded workers, WAL, single-writer queue, RCU, slow-query isolation |
-| 9 | [Rotation strategy v1](#9-rotation-strategy-v1) | decrypt-old/add-new plus `rotate --check` / `--retire`; full re-encrypt deferred to v1.1 |
+| 9 | [Rotation strategy v1](#9-rotation-strategy-v1) | decrypt-old/add-new with `rotate --add` / `--check` / `--retire`; full re-encrypt deferred to v1.1 |
 | 10 | [Master key source](#10-master-key-source) | Pluggable key source, file default, strict parse, fail-closed, secrets in files never ENV |
-| 11 | [Audit design](#11-audit-design) | Enabled by default, hash-chained, reactor-serial, capped, value-free |
+| 11 | [Audit design](#11-audit-design) | Enabled by default, hash-chained, in the order of one queue, capped, value-free |
 | 12 | [Deterministic encryption](#12-deterministic-encryption) | *Construction superseded by 15.* DET mode is an explicit opt-in and experimental |
 | 13 | [Typed wire values](#13-typed-wire-values) | Tagged type system with fixed, unambiguous encodings (UTC µs, unscaled decimal) |
 | 14 | [Memory-safety hardening standard](#14-memory-safety-hardening-standard-principle-pointless) | Safe-C subset + toolchain hardening + sanitizer/fuzz gates for the whole core |
@@ -61,13 +61,13 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 
 ## 3. Column mapping
 
-**Decision.** The primary mechanism for mapping query parameters to `table.column` is an ordered per-parameter column map that the SDK declares at PREPARE. A minimal C SQL parser is the fallback. Mapping is **FAIL-CLOSED**: an ambiguous map on a policy table produces an explicit error. Raw SQL on unprotected tables passes through and is audited.
+**Decision.** The primary mechanism for mapping query parameters to `table.column` is an ordered per-parameter column map that the SDK declares at PREPARE. A minimal C SQL parser is the fallback. Mapping is **FAIL-CLOSED**: an ambiguous map on a policy table produces an explicit error. Raw SQL on unprotected tables passes through.
 
 **Rationale.**
 - The SDK already knows the statement's shape at execute time. Declaring the ordered map removes all parser guesswork on the hot path.
 - A declared map is deterministic and testable, so the conformance suite can assert exact maps.
 - A wrong guess on a policy table would write plaintext where ciphertext was required, and nothing would report the failure. Failing closed turns that case into an explicit error.
-- Raw SQL on unprotected tables is allowed because there is nothing to protect. Auditing it keeps a record without blocking legitimate ad-hoc queries.
+- Raw SQL on unprotected tables is allowed because there is nothing to protect. It is not audited: recording every such statement would push security events out of the size-limited log (decision 11).
 
 **Rejected alternatives.**
 - *Full SQL parser in the daemon.* Parser bugs would become security bugs in a large, security-sensitive body of C code.
@@ -152,11 +152,11 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 **Decision.** The daemon uses a poll reactor with bounded workers, WAL per reader, a single-writer queue, RCU snapshots for policy/keyring reads, and slow-query isolation.
 
 **Rationale.**
-- A single-threaded reactor eliminates lock contention on the socket layer and makes audit appends naturally serial (decision 11).
+- A single-threaded reactor eliminates lock contention on the socket layer.
 - Bounded workers cap memory and CPU. When they are full, the daemon applies back-pressure and does not grow its queues without limit.
 - WAL lets many readers proceed while one writer commits, which fits a read-heavy FLE workload.
-- One writer queue removes SQLite write contention. It is also where the policy+data single-transaction rule is enforced (decision 7).
-- RCU gives lock-free policy/keyring reads on the hot path and makes keyring rotation an atomic snapshot swap.
+- One writer queue removes SQLite write contention. It is also where the policy+data single-transaction rule is enforced (decision 7), and where audit events are appended (decision 11).
+- RCU gives lock-free policy/keyring reads on the hot path and makes a policy change an atomic snapshot swap.
 - Slow-query isolation prevents one expensive statement from stalling the whole daemon.
 
 **Rejected alternatives.**
@@ -169,11 +169,11 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 
 ## 9. Rotation strategy v1
 
-**Decision.** v1 rotation is decrypt-old / add-new plus two commands: `plungctl rotate --check`, which produces a `table.column, key_id, rowcount` inventory, and `plungctl rotate --retire`, which performs a decrypt-only pass and an atomic RCU swap. **Full re-encrypt is deferred to v1.1.** The keyring keeps **≥8 active DEKs**.
+**Decision.** v1 rotation is decrypt-old / add-new with three commands: `plungctl rotate --add`, which makes a new key for the new values of a column, `plungctl rotate --check`, which produces a `table.column, key_id, rowcount` inventory, and `plungctl rotate --retire`, which removes the keys that are no longer in use, or nothing at all while any value still has an old one. The key with the highest number is never removed but stays decrypt-only, because new numbers follow it and a number must not come back with another key. `--add` and `--retire` need the daemon to be stopped. **Full re-encrypt is deferred to v1.1.** The keyring keeps **≥8 active DEKs**.
 
 **Rationale.**
 - `--check` gives operators an exact inventory of what is encrypted under which key before anything changes. Rotation is not safe without knowing which data it affects.
-- Decrypt-old/add-new uses an atomic RCU swap, so readers never see a half-rotated keyring.
+- `--retire` counts and removes in one transaction, so no value can lose its key in between and the keyring is never half rotated.
 - Deferring full re-encrypt keeps v1 shippable while still providing a complete, verifiable rotation-check path.
 - Keeping ≥8 active DEKs leaves headroom for rotation: one key can be retired and another added without dropping below a working set.
 
@@ -207,18 +207,19 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 
 ## 11. Audit design
 
-**Decision.** The audit log is **enabled by default** and hash-chained (`SHA256(prev ‖ event)`). Events are appended reactor-serial via an MPSC queue (10k, drop-oldest). The log is capped at **100k rows / 64 MB** and has a fixed set of 11 event types. It **never logs values or keys**, only event metadata. A `value_tag` (`sha256(value)[:8]`) appears only under a debug policy and is off by default. `plungctl audit --verify` verifies the chain.
+**Decision.** The audit log is **enabled by default** and hash-chained (`SHA256(prev ‖ event)`). All threads put events into one MPSC queue (10k, drop-oldest), and the writer thread appends them in that order. The log is capped at **100k rows / 64 MiB** and has a fixed set of 11 event types. It **never logs values or keys**, only event metadata. `plungctl audit --verify` verifies the chain.
 
 **Rationale.**
 - Because the log is enabled by default, the evidence trail exists from the first run, before any incident.
-- Hash chaining makes deletions and edits detectable: `audit --verify` recomputes the chain.
-- Reactor-serial appends give a total order without locks. The MPSC queue keeps crypto workers off the audit path.
+- Hash chaining makes deletions and edits detectable: `audit --verify` recomputes the chain. The hash needs no key, so against someone who can rewrite the whole chain it takes a hash that was noted in another place.
+- One queue and one writer give a total order. The queue keeps the reactor and the crypto workers from waiting for a commit.
 - Drop-oldest plus hard caps prevents audit volume from becoming a denial-of-service vector.
-- Because values and keys are never logged, the audit log is safe to ship and read. The metadata (event, ts, conn_id, stmt_id, table.column, key_id, algo, ct_byte_len) answers operational questions without leaking content.
+- Because values and keys are never logged, the audit log is safe to ship and read. The metadata (event, ts, conn_id, stmt_id, table.column, key_id, algo, ct_byte_len, count) answers operational questions without leaking content.
 
 **Rejected alternatives.**
 - *Append from workers directly.* Workers would need locks, and order becomes nondeterministic under load.
 - *Log full values for forensics.* The audit log would become a plaintext side channel, which defeats the point of FLE.
+- *Log a short hash of each value.* It can be guessed for columns with few possible values.
 - *Unbounded audit table.* Disk exhaustion becomes an attack path.
 - *Optional/off-by-default audit.* There would be no evidence after the fact, and incident response would be blind.
 - *Plain sequence numbers without a hash chain.* Truncation and reordering go undetected.

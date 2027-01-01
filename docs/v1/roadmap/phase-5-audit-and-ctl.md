@@ -137,8 +137,9 @@ phase can exit.
 
 ## Resolved ambiguities
 
-Where this file and the locked documents differ or leave room, Phase 5 was built
-as follows. Items marked **residual risk** are for the Phase 6 security review.
+Where this file and the locked documents differed or left room, Phase 5 was built
+as follows. The documents have been corrected since, so they no longer contain
+some of the passages quoted here. Items marked **residual risk** are for the Phase 6 security review.
 Nothing in the [wire specification](../wire-spec.md) had to change.
 
 ### Audit log

@@ -16,10 +16,10 @@ All six gates must be green. Each gate lists what to run and what proves it.
 
 ### Gate 2 — Audit chain integrity
 
-- Confirm audit appends are reactor-serial (single total order, no interleaved writers).
+- Confirm that the writer thread appends all events in the order of one queue (single total order, no interleaved writers).
 - Run `plungctl audit --verify` and confirm the hash chain verifies end to end.
 - Run the ordering test: events appear in the correct total order under concurrent load.
-- **Proves:** the audit log is tamper-evident and correctly ordered (see [security.md](security.md) §7).
+- **Proves:** the audit log is correctly ordered, and damaged, changed or missing entries are found within the limits described in [security.md](security.md) §7.
 
 ### Gate 3 — Deterministic mode conformance
 
@@ -60,7 +60,7 @@ Run these conformance cases against **every** SDK being shipped:
 
 - Run the full test suite under ASan + UBSan and confirm **zero findings** (Linux; see [security.md](security.md) §8).
 - Run the concurrency suite under TSan (reactor/worker paths) and confirm it is clean.
-- Run the fuzz targets (frame parser, SQL fallback parser, policy loader) and confirm they are green, including the no-input-in-messages check (no error/log message may contain input bytes).
+- Run the fuzz targets (frame parser, SQL fallback parser, policy loader, audit log) and confirm they are green, including the no-input-in-messages check (no error/log message may contain input bytes).
 - Run `clang-tidy` with the `bugprone-*` and `cert-*` check sets and confirm it is clean.
 - Confirm the nightly valgrind run is clean.
 - **Proves:** invariant I8 (memory-hardened core) holds, with the daemon sanitizer-clean and fuzz-green at v1.0.
@@ -74,16 +74,16 @@ Run these conformance cases against **every** SDK being shipped:
 | Three crypto modes | AES-256-GCM (default), ChaCha20-Poly1305, AES-256-SIV (experimental, opt-in). |
 | Signed policy tables | `plunged_meta`, `plunged_policy`, `plunged_keyring`, `plunged_audit`; tamper ⇒ hard fail. |
 | Key file | Master key from file (base64 RFC 4648, exactly 32 bytes); fail-closed if missing. |
-| Audit chain | Enabled by default, hash-chained, reactor-serial, capped (see [security.md](security.md) §7). |
+| Audit chain | Enabled by default, hash-chained, in the order of one queue, capped (see [security.md](security.md) §7). |
 | Python SDK | Reference implementation (PEP 249). |
-| plungctl | Subcommands: `rotate --check`, `audit --verify`, `inspect`, `doctor`. |
+| plungctl | Subcommands: `policy set`, `rotate --add` / `--check` / `--retire`, `audit --verify` / `--list`, `inspect`, `doctor`, `doctor --restore`. |
 | Wire spec | Protocol v1 as specified in [wire-spec.md](wire-spec.md). |
 
 ## 3. Scope: v1.1
 
 | Item | Notes |
 | --- | --- |
-| Rotation re-encrypt tool | Full re-encrypt of existing data (v1 is decrypt-old/add-new + `--check`/`--retire` only; see [decisions.md](decisions.md) §9). |
+| Rotation re-encrypt tool | Full re-encrypt of existing data (v1 is decrypt-old/add-new with `--add`/`--check`/`--retire` only; see [decisions.md](decisions.md) §9). |
 | TLS / Unix socket | Transport hardening beyond loopback TCP + token. |
 | DET promotion | Consider promoting deterministic mode out of experimental after field evidence (proposed for [v1.3.0](../v1.3.0/README.md)). |
 
