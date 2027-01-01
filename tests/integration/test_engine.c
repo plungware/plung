@@ -458,6 +458,54 @@ static void test_columns(void) {
   stop();
 }
 
+/* Prepared again, a statement has its new columns at once and can be executed. */
+static void check_prepared_again(pt_client_t *client, const char *sql, uint16_t count,
+                                 const char *names) {
+  pt_result_t result;
+  uint32_t id = pt_prepare(client, sql, "", &result);
+
+  PT_CHECK_EQ_INT(count, result.columns);
+  PT_CHECK_STR_EQ(names, result.names);
+  pt_exec(client, id, NULL, 0U, &result);
+  PT_CHECK_EQ_INT(PLUNG_OK, result.error);
+  PT_CHECK(result.rows >= 1U);
+}
+
+/* Every connection to the database keeps statements that it compiled, and the
+ * schema may change without one of them noticing. There is one reader here, so
+ * that it is always the one with the old statement. */
+static void test_columns_of_kept_statements(void) {
+  static const char read[] = "SELECT * FROM plain";
+  static const char write[] = "INSERT INTO plain(b) VALUES (7) RETURNING *";
+  pt_client_t client;
+  pt_client_t other;
+
+  setup();
+  start(NULL, 1U);
+  log_in(&client);
+  log_in(&other);
+  check_prepared_again(&client, write, 2U, "a,b,");
+  check_prepared_again(&client, read, 2U, "a,b,");
+  (void)run_ok(&other, "ALTER TABLE plain ADD COLUMN c");
+  check_prepared_again(&client, read, 3U, "a,b,c,");
+  check_prepared_again(&client, write, 3U, "a,b,c,");
+
+  /* The writer keeps one from a transaction that was rolled back. */
+  (void)run_ok(&client, "BEGIN");
+  (void)run_ok(&client, "ALTER TABLE plain ADD COLUMN d");
+  check_prepared_again(&client, read, 4U, "a,b,c,d,");
+  check_prepared_again(&client, write, 4U, "a,b,c,d,");
+  (void)run_ok(&client, "ROLLBACK");
+  (void)run_ok(&other, "ALTER TABLE plain ADD COLUMN e");
+  check_prepared_again(&client, write, 4U, "a,b,c,e,");
+  (void)run_ok(&client, "BEGIN");
+  check_prepared_again(&client, read, 4U, "a,b,c,e,");
+  (void)run_ok(&client, "ROLLBACK");
+  pt_client_close(&client);
+  pt_client_close(&other);
+  stop();
+}
+
 /* Exit criterion 5. */
 static void test_handles(void) {
   static uint32_t ids[PLUNG_STMT_CACHE_CAP + 1U];
@@ -1092,6 +1140,7 @@ int main(void) {
   PT_RUN(test_large_rows);
   PT_RUN(test_returning);
   PT_RUN(test_columns);
+  PT_RUN(test_columns_of_kept_statements);
   PT_RUN(test_handles);
   PT_RUN(test_transaction);
   PT_RUN(test_left_open);

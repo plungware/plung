@@ -433,7 +433,8 @@ static int check_columns(const plung_stmt_t *stmt, plung_bytes_t told, plung_fau
               : fail(fault, PLUNG_ERR_INTERNAL, "the columns have changed, prepare it again");
 }
 
-/* Run a statement inside the open transaction. */
+/* Run a statement inside the open transaction. The one that the connection kept
+ * may be from before a change of the schema. Then it is compiled again, once. */
 static int execute(runner_t *runner, execution_t *run, plung_fault_t *fault) {
   sqlite3 *db = plung_dbconn_db(runner->conn);
   sqlite3_int64 changes = sqlite3_total_changes64(db);
@@ -448,11 +449,17 @@ static int execute(runner_t *runner, execution_t *run, plung_fault_t *fault) {
   for (attempt = 0; first == PLUNG_STEP_STALE && attempt < 2; attempt++) {
     plung_stmt_t *stmt = NULL;
 
-    rc = plung_stmt_get(runner->conn, run->policy, &run->request, &stmt, fault);
+    rc = (attempt == 0)
+             ? plung_stmt_get(runner->conn, run->policy, &run->request, &stmt, fault)
+             : plung_stmt_compile(runner->conn, run->policy, &run->request, &stmt, fault);
     if (rc != PLUNG_OK) {
       return rc;
     }
     rc = check_columns(stmt, run->description, fault);
+    if (rc == PLUNG_ERR_STATE && attempt == 0) {
+      plung_stmt_done(stmt);
+      continue;
+    }
     if (rc == PLUNG_OK) {
       rc = plung_stmt_bind(stmt, run->policy, run->params, fault);
     }
@@ -489,7 +496,8 @@ static int prepare(const runner_t *runner, const plung_policy_t *policy, frame_l
     fault->fatal = 1;
     return PLUNG_ERR_FORMAT;
   }
-  rc = plung_stmt_get(runner->conn, policy, &request, &stmt, fault);
+  /* Not one that was kept: the client is told the columns. */
+  rc = plung_stmt_compile(runner->conn, policy, &request, &stmt, fault);
   if (rc != PLUNG_OK) {
     return rc;
   }

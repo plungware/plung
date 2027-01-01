@@ -110,11 +110,18 @@ typedef enum plung_stmt_class {
 typedef struct plung_stmt plung_stmt_t;
 
 /**
- * Compile and check a statement, or find it among the ones compiled before
- * under the same policy version. The caller has a transaction open and
- * `policy` is the one that belongs to it. The statement belongs to the
- * connection; give it back with plung_stmt_done() before asking for another.
- * On failure `fault` is set.
+ * Compile and check a statement against the schema as it is now. The caller has
+ * a transaction open and `policy` is the one that belongs to it. The connection
+ * keeps the statement for plung_stmt_get(); give it back with plung_stmt_done()
+ * before asking for another. On failure `fault` is set.
+ */
+int plung_stmt_compile(plung_dbconn_t *conn, const plung_policy_t *policy,
+                       const plung_request_t *request, plung_stmt_t **out, plung_fault_t *fault);
+/**
+ * As plung_stmt_compile(), or find the statement among the ones compiled before
+ * under the same policy version. Such a one may be from before a change of the
+ * schema. That shows in plung_stmt_step(), and until then
+ * plung_stmt_describe() tells the old columns.
  */
 int plung_stmt_get(plung_dbconn_t *conn, const plung_policy_t *policy,
                    const plung_request_t *request, plung_stmt_t **out, plung_fault_t *fault);

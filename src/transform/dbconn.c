@@ -302,25 +302,44 @@ static plung_stmt_t *choose_victim(plung_dbconn_t *conn) {
   return oldest;
 }
 
+static plung_stmt_t *find_kept(plung_dbconn_t *conn, const plung_policy_t *policy,
+                               const plung_request_t *request) {
+  uint32_t i;
+
+  for (i = 0U; i < STMT_CACHE_CAP; i++) {
+    if (is_match(&conn->stmts[i], policy, request)) {
+      return &conn->stmts[i];
+    }
+  }
+  return NULL;
+}
+
 int plung_stmt_get(plung_dbconn_t *conn, const plung_policy_t *policy,
                    const plung_request_t *request, plung_stmt_t **out, plung_fault_t *fault) {
+  plung_stmt_t *kept = find_kept(conn, policy, request);
+
+  if (kept == NULL) {
+    return plung_stmt_compile(conn, policy, request, out, fault);
+  }
+  kept->last_use = ++conn->clock;
+  *out = kept;
+  return PLUNG_OK;
+}
+
+int plung_stmt_compile(plung_dbconn_t *conn, const plung_policy_t *policy,
+                       const plung_request_t *request, plung_stmt_t **out, plung_fault_t *fault) {
   plung_stmt_t *stmt;
-  uint32_t i;
   int rc;
 
   *out = NULL;
   conn->clock++;
-  for (i = 0U; i < STMT_CACHE_CAP; i++) {
-    if (is_match(&conn->stmts[i], policy, request)) {
-      conn->stmts[i].last_use = conn->clock;
-      *out = &conn->stmts[i];
-      return PLUNG_OK;
-    }
-  }
   if (request->sql.len == 0U) {
     return plung_fault_set(fault, PLUNG_ERR_INTERNAL, "empty statement");
   }
-  stmt = choose_victim(conn);
+  stmt = find_kept(conn, policy, request);
+  if (stmt == NULL) {
+    stmt = choose_victim(conn);
+  }
   forget(stmt);
   stmt->conn = conn;
   rc = set_key(stmt, policy, request);
