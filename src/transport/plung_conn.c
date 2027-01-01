@@ -17,9 +17,6 @@
 #define AUTH_OK_PAYLOAD_LEN 6U
 #define STMT_ID_LEN 4U
 
-/* Input buffers above this are released once drained. */
-#define INPUT_KEEP_CAP (64U * 1024U)
-
 struct plung_conn {
   const plung_conn_shared_t *shared;
   uint32_t id;
@@ -309,8 +306,8 @@ size_t plung_conn_process(plung_conn_t *conn, uint64_t now_ms) {
   }
   if (conn->state == PLUNG_CONN_CLOSING) {
     plung_frame_reader_free(&conn->reader);
-  } else if (conn->reader.off == conn->reader.end && conn->reader.cap > (size_t)INPUT_KEEP_CAP) {
-    plung_frame_reader_trim(&conn->reader);
+  } else if (conn->reader.off == conn->reader.end) {
+    plung_frame_reader_trim(&conn->reader); /* no request stays in memory */
   }
   return handled;
 }

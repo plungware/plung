@@ -73,7 +73,7 @@ static int return_sealed(sqlite3_context *context, const recode_t *recode,
   if (blob.ptr == NULL) {
     return PLUNG_ERR_NOMEM;
   }
-  rc = plung_keyring_seal_with(&recode->policy->keyring, recode->after->key_id, &recode->aad, value,
+  rc = plung_keyring_seal_with(recode->policy->keyring, recode->after->key_id, &recode->aad, value,
                                &blob);
   if (rc != PLUNG_OK) {
     plung_free(blob.ptr);
@@ -143,7 +143,7 @@ static int recode_value(sqlite3_context *context, const recode_t *recode, sqlite
   if (plain.ptr == NULL) {
     return PLUNG_ERR_NOMEM;
   }
-  rc = plung_keyring_open(&recode->policy->keyring, &recode->aad, blob, &plain, &value, NULL);
+  rc = plung_keyring_open(recode->policy->keyring, &recode->aad, blob, &plain, &value, NULL);
   rc = (rc == PLUNG_OK) ? recode_opened(context, recode, &value) : PLUNG_ERR_AUTH;
   plung_memzero(plain.ptr, plain.cap);
   plung_free(plain.ptr);
@@ -244,13 +244,13 @@ static int add_entry(sqlite3 *db, plung_policy_t *next, const plung_policy_entry
   if (plung_policy_encrypts(&entry) && entry.key_id == 0U) {
     plung_dek_spec_t spec;
 
-    spec.key_id = highest_key_id(&next->keyring) + 1U;
+    spec.key_id = highest_key_id(next->keyring) + 1U;
     spec.version = 1U;
     spec.algo = entry.algo;
     if (spec.key_id > (uint64_t)INT64_MAX) {
       return PLUNG_ERR_RANGE;
     }
-    rc = plung_keyring_add_dek(&next->keyring, &spec);
+    rc = plung_keyring_add_dek(next->keyring, &spec);
     entry.key_id = spec.key_id;
   }
   return (rc == PLUNG_OK) ? plung_policy_set(next, &entry) : rc;

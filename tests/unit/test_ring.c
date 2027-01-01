@@ -88,6 +88,37 @@ static void test_bounds(void) {
   plung_ring_free(&ring);
 }
 
+/* What was sent may be plaintext and does not stay, wherever the ring wraps. */
+static void test_dropped_bytes_are_erased(void) {
+  uint8_t data[3000];
+  plung_ring_t ring;
+  size_t turn;
+  size_t i;
+  size_t left = 0U;
+
+  memset(data, 0xA5, sizeof(data));
+  plung_ring_init(&ring, RING_MAX);
+  PT_CHECK_EQ_INT(0, plung_ring_write(&ring, data, 1U)); /* makes the storage */
+  plung_ring_consume(&ring, 1U);
+  memset(ring.buf, 0, ring.cap);
+  PT_CHECK_EQ_INT(0, plung_ring_write(&ring, data, sizeof(data)));
+  for (turn = 0U; turn < 50U; turn++) {
+    PT_CHECK_EQ_INT(0, plung_ring_write(&ring, data, 1000U));
+    plung_ring_consume(&ring, 1000U);
+    left = 0U;
+    for (i = 0U; i < ring.cap; i++) {
+      left += (ring.buf[i] != 0U) ? 1U : 0U;
+    }
+    PT_CHECK_EQ_INT(sizeof(data), left); /* what is stored and nothing else */
+  }
+  plung_ring_consume(&ring, SIZE_MAX);
+  PT_CHECK(ring.buf != NULL);
+  for (i = 0U; i < ring.cap; i++) {
+    PT_CHECK_EQ_INT(0, ring.buf[i]);
+  }
+  plung_ring_free(&ring);
+}
+
 static void test_large_storage_is_released(void) {
   static uint8_t data[100U * 1024U];
   plung_ring_t ring;
@@ -105,6 +136,7 @@ static void test_large_storage_is_released(void) {
 int main(void) {
   PT_RUN(test_against_model);
   PT_RUN(test_bounds);
+  PT_RUN(test_dropped_bytes_are_erased);
   PT_RUN(test_large_storage_is_released);
   return pt_report();
 }

@@ -5,9 +5,11 @@ table, and a clean stop. plung_daemon.py says which programs are used.
 
 import base64
 import os
+import re
 import signal
 import socket
 import struct
+import sys
 import time
 from pathlib import Path
 
@@ -327,6 +329,31 @@ def test_protected_table(setup):
     for file in setup.database.parent.glob("data.db*"):
         assert b"123-45-6789" not in file.read_bytes()
         assert b"first" not in file.read_bytes()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+def test_keys_stay_in_memory(setup):
+    """The keys do not reach the swap file or a core dump: the policy with the key that
+    opens all others, the key that signs the policy, and the token."""
+    with Daemon(setup) as daemon:
+        process = Path(f"/proc/{daemon.process.pid}")
+        limits = (process / "limits").read_text()
+        assert re.search(r"^Max core file size +0 +0 ", limits, re.MULTILINE)
+        allowed = re.search(r"^Max locked memory +(\S+)", limits, re.MULTILINE)[1]
+        if allowed != "unlimited" and int(allowed) < 65536:
+            pytest.skip("this system does not let the daemon lock memory")
+        pages = re.findall(
+            r"^Size: +(\d+) kB$.*?^VmFlags:(.*?)$", (process / "smaps").read_text(),
+            re.MULTILINE | re.DOTALL)
+        locked = sum(int(size) for size, flags in pages if " lo" in flags and " dd" in flags)
+        dumped = sum(int(size) for size, flags in pages if " dd" in flags)
+        if os.environ.get("PLUNG_TEST_SANITIZER") == "1":
+            # The runtime of a sanitizer reports mlock as successful without
+            # locking (Linux, gcc and clang), so the pages carry only the dump
+            # protection. CTest sets the variable for a sanitizer build.
+            assert dumped >= 16
+        else:
+            assert locked >= 16  # two pages for the policy, one for each of the others
 
 
 def test_session_and_clean_stop(setup):

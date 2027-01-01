@@ -5,6 +5,7 @@ add_library(plung_crypto STATIC
   ciphertext.c
   serialize.c
   mem.c
+  secret_mem.c
 )
 plung_set_target_flags(plung_crypto)
 target_include_directories(plung_crypto PUBLIC "${PROJECT_SOURCE_DIR}/include")

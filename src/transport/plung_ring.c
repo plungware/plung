@@ -124,10 +124,22 @@ int plung_ring_write(plung_ring_t *ring, const uint8_t *data, size_t len) {
 }
 
 void plung_ring_consume(plung_ring_t *ring, size_t len) {
+  size_t to_end;
+
   if (ring == NULL || ring->len == 0U) {
     return;
   }
-  if (len >= ring->len) {
+  if (len > ring->len) {
+    len = ring->len;
+  }
+  to_end = ring->cap - ring->head;
+  if (len > to_end) {
+    plung_memzero(ring->buf + ring->head, to_end);
+    plung_memzero(ring->buf, len - to_end);
+  } else {
+    plung_memzero(ring->buf + ring->head, len);
+  }
+  if (len == ring->len) {
     ring->head = 0U;
     ring->len = 0U;
     if (ring->cap > (size_t)PLUNG_RING_KEEP_CAP) {

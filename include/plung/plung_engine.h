@@ -52,6 +52,11 @@ typedef struct plung_engine plung_engine_t;
 /** Most worker threads that read. */
 #define PLUNG_ENGINE_MAX_WORKERS 8u
 
+/** Most memory SQLite may use for all connections together, in bytes. Sorting
+ * and grouping happen in memory, so that no values reach temporary files. A
+ * statement that needs more fails with DB_ERROR. */
+#define PLUNG_ENGINE_DB_MEMORY (INT64_C(1024) * 1024 * 1024)
+
 /** Time limits in milliseconds; 0 stands for the default. */
 typedef struct plung_engine_limits {
   uint32_t statement_ms;   /**< computing time of one statement; 30 s */

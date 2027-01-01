@@ -17,6 +17,7 @@ run them all under, for example valgrind.
 
 import base64
 import os
+import re
 import shlex
 import signal
 import sqlite3
@@ -84,8 +85,8 @@ class Setup:
 
 def strip_lock_warning(text):
     """Whether memory can be locked depends on the machine."""
-    return text.replace("plung: warning: the master key could not be locked in memory and may "
-                        "reach the swap file\n", "")
+    return re.sub("plung: warning: (the master key|keys) could not be locked in memory and may "
+                  "reach the swap file\n", "", text)
 
 
 class Daemon:

@@ -37,6 +37,8 @@ For people who change plung, review it or write an SDK for it.
 - [Architecture](../v1/architecture.md): how the pieces fit together.
 - [Decisions](../v1/decisions.md): why it is built this way.
 - [Security model](../v1/security.md): threat model and cryptographic details.
+- [Security review](../security-review.md): what keeps each promise of the
+  security model, what tests it, and which risks stay.
 - [Wire specification](../v1/wire-spec.md): the exact bytes on the wire.
 - [SDK integration model](../v1/integration.md): how an SDK has to be built.
 - [All v1 documents](../v1/README.md) and the [roadmap](../v1/roadmap/README.md).

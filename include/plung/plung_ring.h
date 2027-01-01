@@ -3,8 +3,8 @@
  * Bounded byte ring — the per-connection output buffer (security.md §8.5).
  *
  * Storage is allocated on demand, grows geometrically up to a fixed maximum
- * and never past it, and is zeroized before release because it can carry
- * application plaintext.
+ * and never past it. It can carry application plaintext, so bytes are zeroized
+ * as soon as they are dropped.
  */
 #ifndef PLUNG_RING_H
 #define PLUNG_RING_H
@@ -44,7 +44,7 @@ int plung_ring_write(plung_ring_t *ring, const uint8_t *data, size_t len);
  * empty). *span is borrowed until the next non-const call. */
 size_t plung_ring_peek(const plung_ring_t *ring, const uint8_t **span);
 
-/** Drop `len` bytes from the front (clamped to what is stored). */
+/** Zeroize and drop `len` bytes from the front (clamped to what is stored). */
 void plung_ring_consume(plung_ring_t *ring, size_t len);
 
 #ifdef __cplusplus

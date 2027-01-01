@@ -4,12 +4,14 @@
  */
 #include <plung/plung_crypto.h>
 #include <plung/plung_db.h>
+#include <plung/plung_mem.h>
 #include <plung/plung_policy.h>
 #include <plung/plung_status.h>
 #include <plung/plung_store.h>
 
 #include "plung_test.h"
 #include "test_db.h"
+#include "test_support.h"
 #include "toy_crypto.h"
 
 #include <stddef.h>
@@ -54,11 +56,17 @@ static void test_round_trip(void) {
   }
   PT_CHECK_EQ_INT(2, policy->version);
   PT_CHECK_EQ_INT(3, policy->count);
+  /* The key that opens all others must not reach the swap file. A sanitizer
+   * runtime reports mlock as successful without locking (see
+   * cmake/PlungCompilerFlags.cmake), so there the two sources disagree. */
+#ifndef PLUNG_SANITIZED
+  PT_CHECK_EQ_INT(plung_secret_all_locked(), pt_is_kept_in_memory(&policy->keyring->kek));
+#endif
   PT_CHECK_STR_EQ("a", policy->entries[0].table);
   PT_CHECK_STR_EQ("x", policy->entries[0].column);
   PT_CHECK(!plung_policy_encrypts(&policy->entries[0]));
   PT_CHECK_EQ_INT(PLUNG_ALGO_AES_256_SIV, policy->entries[1].algo);
-  PT_CHECK_EQ_INT(2, policy->keyring.dek_count);
+  PT_CHECK_EQ_INT(2, policy->keyring->dek_count);
   PT_CHECK_EQ_INT(0, plung_policy_find_table(policy, "a"));
   PT_CHECK_EQ_INT(2, plung_policy_find_table(policy, "b"));
   PT_CHECK_EQ_INT(3, plung_policy_find_table(policy, "c"));

@@ -51,7 +51,7 @@ typedef struct plung_policy {
   uint64_t version;              /**< grows by one with every change */
   uint32_t count;                /**< used entries */
   plung_policy_entry_t *entries; /**< sorted by table, then column */
-  plung_keyring_t keyring;       /**< all DEKs, wrapped */
+  plung_keyring_t *keyring;      /**< all DEKs, wrapped; from plung_secret_alloc() */
 } plung_policy_t;
 
 /** Make an empty policy, version 0, with an empty keyring. Free it with

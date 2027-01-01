@@ -212,7 +212,7 @@ static int bind_sealed(sqlite3_stmt *stmt, int index, const plung_policy_t *poli
   }
   rc = plung_crypto_aad(entry->table, entry->column, &aad);
   if (rc == PLUNG_OK) {
-    rc = plung_keyring_seal_with(&policy->keyring, entry->key_id, &aad, value, &blob);
+    rc = plung_keyring_seal_with(policy->keyring, entry->key_id, &aad, value, &blob);
   }
   if (rc != PLUNG_OK) {
     plung_free(blob.ptr);
@@ -407,7 +407,7 @@ static int append_opened(sqlite3_stmt *stmt, int column, const plung_policy_t *p
   plain = plung_buf(out->ptr + out->len, out->cap - out->len);
   rc = plung_crypto_aad(entry->table, entry->column, &aad);
   if (rc == PLUNG_OK) {
-    rc = plung_keyring_open(&policy->keyring, &aad, blob, &plain, &value, NULL);
+    rc = plung_keyring_open(policy->keyring, &aad, blob, &plain, &value, NULL);
   }
   if (rc != PLUNG_OK) {
     return refuse_stored(fault, entry, blob, "a stored value cannot be decrypted");

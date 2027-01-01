@@ -760,6 +760,41 @@ static void test_statement_limit(void) {
   stop();
 }
 
+/* A sort that needs more memory than SQLite may have fails, and nothing else
+ * does. */
+static void test_memory_limit(void) {
+  /* Sorting may take long under valgrind. */
+  plung_engine_limits_t limits = {600000U, 0U, 0U, 0U, 0U};
+  pt_client_t client;
+  pt_client_t other;
+  pt_result_t result;
+
+  setup();
+  start(&limits, 0U);
+  PT_CHECK(sqlite3_hard_heap_limit64(-1) == PLUNG_ENGINE_DB_MEMORY);
+  (void)sqlite3_hard_heap_limit64(INT64_C(32) * 1024 * 1024);
+  PT_CHECK_EQ_INT(0, pt_server_connect(&server, &client));
+  PT_CHECK_EQ_INT(0, pt_server_connect(&server, &other));
+  PT_CHECK_EQ_INT(PLUNG_ERR_DB_ERROR,
+                  pt_run(&client,
+                         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE "
+                         "i < 100000) SELECT i, zeroblob(1000) FROM n ORDER BY -i",
+                         &result));
+  PT_CHECK_STR_EQ("database error 7", result.text); /* SQLITE_NOMEM */
+  PT_CHECK_EQ_INT(0, pt_run(&client, "SELECT count(*) FROM plain", &result));
+  PT_CHECK_EQ_INT(0, pt_run(&client, "INSERT INTO plain VALUES (1, 2)", &result));
+  PT_CHECK_EQ_INT(0, pt_run(&other, "SELECT count(*) FROM plain", &result));
+  (void)sqlite3_hard_heap_limit64(PLUNG_ENGINE_DB_MEMORY);
+  PT_CHECK_EQ_INT(0, pt_run(&client,
+                            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE "
+                            "i < 100000) SELECT i, zeroblob(1000) FROM n ORDER BY -i LIMIT 1",
+                            &result));
+  PT_CHECK_EQ_INT(1, result.rows);
+  pt_client_close(&client);
+  pt_client_close(&other);
+  stop();
+}
+
 /* The only worker is waiting for a client that does not read. */
 static void test_slow_client(void) {
   /* Computing the rows may take long under valgrind. */
@@ -1165,6 +1200,7 @@ int main(void) {
   PT_RUN(test_queue_limit);
   PT_RUN(test_slow_query);
   PT_RUN(test_statement_limit);
+  PT_RUN(test_memory_limit);
   PT_RUN(test_slow_client);
   PT_RUN(test_policy_change_under_load);
   PT_RUN(test_failed_change);

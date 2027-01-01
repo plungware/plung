@@ -770,7 +770,7 @@ int run_change(runner_t *runner, const plung_policy_change_t *change) {
 
   if (rc == PLUNG_OK) {
     run_enable_det(engine, change->entries, change->count);
-    rc = plung_policy_change_apply(runner->conn, &engine->auth_key, policy, change, &next);
+    rc = plung_policy_change_apply(runner->conn, engine->auth_key, policy, change, &next);
   } else if (fault.code == PLUNG_ERR_POLICY_TAMPERED) {
     rc = PLUNG_ERR_TAMPERED;
     run_report(engine, PLUNG_EVENT_POLICY_TAMPERED);

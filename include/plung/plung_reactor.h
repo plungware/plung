@@ -7,8 +7,9 @@
  * busy, and come back through the pull handler.
  *
  * Bounds: a fixed connection table (further clients wait in the listen
- * backlog), fixed per-connection buffers (plung_conn.h), and a per-iteration
- * read budget so one busy client cannot starve the others.
+ * backlog), fixed per-connection buffers (plung_conn.h), and a budget per
+ * iteration for reading and for finished output, so that neither a busy client
+ * nor a large result can starve the others.
  */
 #ifndef PLUNG_REACTOR_H
 #define PLUNG_REACTOR_H

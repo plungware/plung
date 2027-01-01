@@ -370,6 +370,9 @@ static int serve(const daemon_options_t *opts) {
   /* The engine and the reactor keep their own copies. */
   plung_memzero(&state.auth_key, sizeof(state.auth_key));
   plung_auth_destroy(&state.auth);
+  if (rc == 0 && !plung_secret_all_locked()) {
+    log_warning(NULL, "keys could not be locked in memory and may reach the swap file");
+  }
   if (rc == 0) {
     rc = run(opts, state.reactor);
   }
@@ -400,6 +403,7 @@ int main(int argc, char **argv) {
     print_usage(stderr);
     return 2;
   }
+  plung_forbid_core_dumps();
   if (plung_crypto_register_default_backends() != PLUNG_OK) {
     (void)refuse("this build has no cryptography (it was built without OpenSSL)");
     return 1;

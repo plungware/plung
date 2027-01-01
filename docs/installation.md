@@ -235,6 +235,9 @@ column a new one:
    keys for good. Backups from before that can still be read, because each
    backup contains its keys.
 
+Do this at the latest after 4 billion values (2^32) were written to one column.
+plung does not count them. At 1,000 values per second that takes seven weeks.
+
 The master key itself cannot be changed yet.
 
 ## Audit log

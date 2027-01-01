@@ -5,7 +5,7 @@ name: CI
 on:
   workflow_call:
   schedule:
-    # Nightly valgrind memcheck (roadmap/phase-0-foundation.md).
+    # Nightly: valgrind memcheck and long fuzz runs.
     - cron: '17 3 * * *'
     # Weekly build of the pinned OpenSSL without any binary cache.
     - cron: '41 4 * * 1'
@@ -152,13 +152,14 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  # Short fuzz run on every push/PR: libFuzzer with ASan + UBSan, starting from
-  # the committed corpus. Any crash, sanitizer report, input slower than 10 s
-  # or single allocation above 2 MiB fails the job.
+  # Fuzzing with libFuzzer, ASan + UBSan, starting from the committed corpus:
+  # 60 seconds for each target on every push/PR, 30 minutes every night. Any
+  # crash, sanitizer report, input slower than 10 s or single allocation above
+  # 2 MiB fails the job. What a failing input is for: tests/fuzz/README.md.
   # ---------------------------------------------------------------------------
   fuzz:
     name: fuzz (${{ matrix.target }})
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' || github.event.schedule == '17 3 * * *'
     strategy:
       fail-fast: false
       matrix:
@@ -166,6 +167,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TARGET: ${{ matrix.target }}
+      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '1800' || '60' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -182,21 +184,89 @@ jobs:
         run: cmake --build --preset fuzz
       - name: Replay the committed corpus
         run: ctest --preset fuzz -R '^fuzz\.' --no-tests=error
-      - name: Fuzz for 60 seconds
+      - name: Restore the inputs of the last nightly run
+        # Saved at the end of the job, and only if it succeeds.
+        if: github.event_name == 'schedule'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/fuzz/work
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.target }}-
+      - name: Fuzz
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build/fuzz/work build/fuzz/artifacts
-          "build/fuzz/tests/fuzz/fuzz_${TARGET}" -max_total_time=60 -timeout=10 \
+          "build/fuzz/tests/fuzz/fuzz_${TARGET}" -max_total_time="${FUZZ_SECONDS}" -timeout=10 \
             -malloc_limit_mb=2 -max_len=4096 -print_final_stats=1 \
             -dict="tests/fuzz/${TARGET}.dict" -artifact_prefix=build/fuzz/artifacts/ \
             build/fuzz/work "tests/fuzz/corpus/${TARGET}"
+      - name: Keep the inputs that are worth keeping
+        if: github.event_name == 'schedule'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir build/fuzz/merged
+          "build/fuzz/tests/fuzz/fuzz_${TARGET}" -merge=1 -timeout=10 -max_len=4096 \
+            -artifact_prefix=build/fuzz/artifacts/ build/fuzz/merged build/fuzz/work
+          rm -r build/fuzz/work
+          mv build/fuzz/merged build/fuzz/work
       - name: Upload the failing input
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-${{ matrix.target }}
           path: build/fuzz/artifacts/**
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # The same on Windows, with the libFuzzer and the ASan of MSVC. The targets
+  # run at the same time, one per core.
+  # ---------------------------------------------------------------------------
+  fuzz-windows:
+    name: fuzz (windows)
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake --preset fuzz-windows
+      - name: Build
+        run: cmake --build --preset fuzz-windows --parallel
+      - name: Replay the committed corpus
+        run: ctest --preset fuzz-windows -R '^fuzz\.' --no-tests=error
+      - name: Fuzz each target for 60 seconds
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd build/fuzz-windows
+          mkdir artifacts
+          declare -A jobs
+          for target in frame_parser sql_parser policy_loader audit_log; do
+            mkdir -p "work/${target}"
+            "tests/fuzz/RelWithDebInfo/fuzz_${target}.exe" -max_total_time=60 -timeout=10 \
+              -malloc_limit_mb=2 -max_len=4096 -print_final_stats=1 \
+              -dict="../../tests/fuzz/${target}.dict" -artifact_prefix=artifacts/ \
+              "work/${target}" "../../tests/fuzz/corpus/${target}" > "${target}.log" 2>&1 &
+            jobs[${target}]=$!
+          done
+          failed=0
+          for target in "${!jobs[@]}"; do
+            wait "${jobs[${target}]}" || { echo "::error::fuzz_${target} failed"; failed=1; }
+            echo "== ${target}"
+            tail -n 40 "${target}.log"
+          done
+          exit "${failed}"
+      - name: Upload the failing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-windows
+          path: |
+            build/fuzz-windows/artifacts/**
+            build/fuzz-windows/*.log
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
@@ -251,6 +321,12 @@ jobs:
         env:
           PLUNG_REQUIRE_ALL: '1'
         run: ctest --test-dir build/${{ matrix.preset }} --build-config Release --output-on-failure
+      - name: Upload the results of the golden suite
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-${{ matrix.preset }}
+          path: build/${{ matrix.preset }}/tests/golden-results.json
+          if-no-files-found: error
       - name: Show the linked libraries
         run: ctest --test-dir build/${{ matrix.preset }} --build-config Release -R openssl_is_static --no-tests=error -V
       - name: Upload logs
@@ -262,6 +338,32 @@ jobs:
             build/${{ matrix.preset }}/Testing/**
             .vcpkg/buildtrees/**/*.log
           if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # Parity: the golden suite has the same frames, the same errors and the same
+  # ciphertext bytes on Windows and Linux. The report is in the summary of the
+  # run.
+  # ---------------------------------------------------------------------------
+  parity:
+    name: parity windows/linux
+    needs: openssl
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: golden-openssl-*
+          path: golden
+      - name: Compare
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(golden/golden-openssl-{linux,windows,asan-ubsan,tsan}/golden-results.json)
+          python3 tests/conformance/compare_results.py "${files[@]}" | tee report.txt
+          { echo '### Parity of the golden suite'; cat report.txt; } >> "${GITHUB_STEP_SUMMARY}"
 
   # ---------------------------------------------------------------------------
   # Python SDK: linter, formatter and type checker.
@@ -282,11 +384,11 @@ jobs:
       - name: Lint
         run: |
           ruff check sdk/python tests/python/sdk
-          ruff check --config tests/python/sdk/ruff.toml tests/conformance
+          ruff check --config tests/python/sdk/ruff.toml tests/conformance tests/perf
       - name: Check formatting
         run: |
           ruff format --check sdk/python tests/python/sdk
-          ruff format --check --config tests/python/sdk/ruff.toml tests/conformance
+          ruff format --check --config tests/python/sdk/ruff.toml tests/conformance tests/perf
       - name: Check types
         # The package has code that only one of the systems runs.
         working-directory: sdk/python
@@ -457,14 +559,16 @@ jobs:
         # programs that the Python tests start.
         # ctest itself ignores memcheck findings, so valgrind has to turn them
         # into a failing exit code.
+        # valgrind runs one thread at a time. Without --fair-sched=yes a thread
+        # that computes all the time may keep the others waiting until it ends.
         run: >-
           ctest --test-dir build/${{ matrix.preset }} -E 'python\.|layout_check|openssl_boundary|openssl_is_static' --output-on-failure
           --overwrite MemoryCheckCommand=/usr/bin/valgrind
-          --overwrite "MemoryCheckCommandOptions=-q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99"
+          --overwrite "MemoryCheckCommandOptions=-q --fair-sched=yes --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99"
           -T memcheck
       - name: Run the plung executables under valgrind memcheck
         env:
-          PLUNG_TEST_WRAPPER: valgrind -q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99
+          PLUNG_TEST_WRAPPER: valgrind -q --fair-sched=yes --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99
         run: ctest --test-dir build/${{ matrix.preset }} -R '^python\.(daemon|ctl|canary)$' --no-tests=error --output-on-failure
       - name: Upload memcheck logs
         if: failure()

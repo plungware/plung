@@ -4,6 +4,7 @@
 #include <plung/plung_auditor.h>
 #include <plung/plung_change.h>
 #include <plung/plung_conn.h>
+#include <plung/plung_crypto.h>
 #include <plung/plung_db.h>
 #include <plung/plung_engine.h>
 #include <plung/plung_err.h>
@@ -19,6 +20,7 @@
 
 #include "engine_impl.h"
 
+#include <sqlite3.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -675,7 +677,7 @@ static void tear_down(plung_engine_t *engine) {
   plung_cond_destroy(&engine->space);
   plung_cond_destroy(&engine->changed);
   plung_mutex_destroy(&engine->mutex);
-  plung_memzero(&engine->auth_key, sizeof(engine->auth_key));
+  plung_secret_free(engine->auth_key, sizeof(*engine->auth_key));
 }
 
 static int start_threads(plung_engine_t *engine) {
@@ -703,14 +705,16 @@ int plung_engine_create(const plung_engine_opts_t *opts, plung_engine_t **out) {
   if (engine == NULL) {
     return PLUNG_ERR_NOMEM;
   }
-  rc = create_locks(engine);
+  engine->auth_key = (plung_crypto_key_t *)plung_secret_alloc(sizeof(*engine->auth_key));
+  rc = (engine->auth_key != NULL) ? create_locks(engine) : PLUNG_ERR_NOMEM;
   if (rc != PLUNG_OK) {
+    plung_secret_free(engine->auth_key, sizeof(*engine->auth_key));
     plung_free(engine);
     return rc;
   }
   atomic_init(&engine->stopping, 0);
   atomic_init(&engine->policy_epoch, 0U);
-  engine->auth_key = *opts->auth_key;
+  *engine->auth_key = *opts->auth_key;
   engine->limits = opts->limits;
   set_limits(&engine->limits);
   engine->wake = opts->wake;
@@ -722,6 +726,7 @@ int plung_engine_create(const plung_engine_opts_t *opts, plung_engine_t **out) {
   engine->auditor = opts->auditor;
   engine->checkpoint_due = 1; /* a crash may have come before the one of a policy change */
   engine->worker_count = choose_worker_count(opts->workers);
+  (void)sqlite3_hard_heap_limit64(PLUNG_ENGINE_DB_MEMORY); /* for the whole process */
   plung_registry_init(&engine->registry, opts->policy);
   run_enable_det(engine, opts->policy->entries, opts->policy->count);
   for (i = 0U; rc == PLUNG_OK && i <= engine->worker_count; i++) {

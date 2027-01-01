@@ -2,14 +2,17 @@
 
     python tests/fuzz/make_corpus.py
 
-The files are committed, so nothing runs this during a build. Seeds that the
-fuzzer finds later may be added next to these under any other name.
+The files are committed. Inputs that the fuzzer found are added next to them
+under any other name, see README.md. A test runs this with --check: every seed
+must be up to date, and no target may have the same input twice.
 """
 
 import struct
+import sys
 from pathlib import Path
 
 CORPUS = Path(__file__).parent / "corpus"
+MAX_LEN = 4096  # -max_len of the runs in CI
 TOKEN = b"T" * 32  # TOKEN_BYTE in fuzz_frame_parser.c
 
 
@@ -196,30 +199,61 @@ AUDIT_CHANGES = {
 }
 
 
-def write(target: str, name: str, content: bytes) -> None:
-    directory = CORPUS / target
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / name).write_bytes(content)
-
-
-def main() -> None:
+def seeds() -> dict[tuple[str, str], bytes]:
+    """The content of every file, by target and name."""
+    files = {}
     for name, stream in SEEDS.items():
         # First byte: 0 = large reads, anything else = small, uneven ones.
         for suffix, cuts in (("whole", 0), ("cut", 23)):
-            write("frame_parser", f"{name}-{suffix}", bytes([cuts]) + stream)
+            files["frame_parser", f"{name}-{suffix}"] = bytes([cuts]) + stream
     for name in STATEMENTS:
-        write("sql_parser", name, statement(name))
+        files["sql_parser", name] = statement(name)
     for name, items in SEQUENCES.items():
-        write("sql_parser", name, b"\x01".join(map(statement, items)))
+        files["sql_parser", name] = b"\x01".join(map(statement, items))
     for name, changes in CHANGES.items():
         # First byte: whether the changes are signed.
         for suffix, resign in (("raw", 0), ("signed", 1)):
-            write("policy_loader", f"{name}-{suffix}", bytes([resign]) + changes)
+            files["policy_loader", f"{name}-{suffix}"] = bytes([resign]) + changes
     for name, changes in AUDIT_CHANGES.items():
         # First byte: whether the chain is computed again after the changes.
         for suffix, rehash in (("raw", 0), ("hashed", 1)):
-            write("audit_log", f"{name}-{suffix}", bytes([rehash]) + changes)
+            files["audit_log", f"{name}-{suffix}"] = bytes([rehash]) + changes
+    return files
+
+
+def check(files: dict[tuple[str, str], bytes]) -> list[str]:
+    """What is wrong with the committed files."""
+    problems = []
+    for (target, name), content in files.items():
+        path = CORPUS / target / name
+        if not path.is_file() or path.read_bytes() != content:
+            problems.append(f"{target}/{name} is not what this script writes")
+    for directory in sorted(CORPUS.iterdir()):
+        known: dict[bytes, str] = {}
+        for path in sorted(directory.iterdir()):
+            content = path.read_bytes()
+            if len(content) > MAX_LEN:
+                problems.append(f"{directory.name}/{path.name} is longer than {MAX_LEN} bytes")
+            if content in known:
+                problems.append(f"{directory.name}/{path.name} is the same as {known[content]}")
+            known.setdefault(content, path.name)
+        if not (CORPUS.parent / f"{directory.name}.dict").is_file():
+            problems.append(f"{directory.name} has no dictionary")
+    return problems
+
+
+def main() -> int:
+    files = seeds()
+    if sys.argv[1:] == ["--check"]:
+        problems = check(files)
+        for problem in problems:
+            print(problem)
+        return 1 if problems else 0
+    for (target, name), content in files.items():
+        (CORPUS / target).mkdir(parents=True, exist_ok=True)
+        (CORPUS / target / name).write_bytes(content)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

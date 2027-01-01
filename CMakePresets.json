@@ -47,6 +47,17 @@
       }
     },
     {
+      "name": "fuzz-windows",
+      "displayName": "libFuzzer targets + ASan (Windows, MSVC)",
+      "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "PLUNG_SANITIZE": "address",
+        "PLUNG_BUILD_FUZZERS": "ON"
+      }
+    },
+    {
       "name": "openssl-base",
       "hidden": true,
       "inherits": "release",
@@ -88,7 +99,13 @@
     { "name": "release", "configurePreset": "release" },
     { "name": "sanitize-asan-ubsan", "configurePreset": "sanitize-asan-ubsan" },
     { "name": "sanitize-tsan", "configurePreset": "sanitize-tsan" },
-    { "name": "fuzz", "configurePreset": "fuzz" }
+    { "name": "fuzz", "configurePreset": "fuzz" },
+    {
+      "name": "fuzz-windows",
+      "configurePreset": "fuzz-windows",
+      "configuration": "RelWithDebInfo",
+      "targets": [ "plung_fuzzers" ]
+    }
   ],
   "testPresets": [
     {
@@ -114,6 +131,12 @@
     {
       "name": "fuzz",
       "configurePreset": "fuzz",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "fuzz-windows",
+      "configurePreset": "fuzz-windows",
+      "configuration": "RelWithDebInfo",
       "output": { "outputOnFailure": true }
     }
   ]

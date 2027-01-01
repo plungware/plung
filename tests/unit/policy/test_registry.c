@@ -40,8 +40,8 @@ static plung_policy_t *make(uint64_t n) {
   policy->count = (uint32_t)(n % PLUNG_POLICY_MAX_ENTRIES);
   policy->entries[0].key_id = n;
   policy->entries[PLUNG_POLICY_MAX_ENTRIES - 1U].key_id = n;
-  policy->keyring.generation = (uint32_t)n;
-  policy->keyring.deks[PLUNG_KEYRING_MAX_DEKS - 1U].key_id = n;
+  policy->keyring->generation = (uint32_t)n;
+  policy->keyring->deks[PLUNG_KEYRING_MAX_DEKS - 1U].key_id = n;
   return policy;
 }
 
@@ -50,8 +50,8 @@ static int is_whole(const plung_policy_t *policy) {
 
   return policy->count == n % PLUNG_POLICY_MAX_ENTRIES && policy->entries[0].key_id == n &&
          policy->entries[PLUNG_POLICY_MAX_ENTRIES - 1U].key_id == n &&
-         policy->keyring.generation == (uint32_t)n &&
-         policy->keyring.deks[PLUNG_KEYRING_MAX_DEKS - 1U].key_id == n;
+         policy->keyring->generation == (uint32_t)n &&
+         policy->keyring->deks[PLUNG_KEYRING_MAX_DEKS - 1U].key_id == n;
 }
 
 static void read_until_stopped(void *arg) {
@@ -135,11 +135,11 @@ static void test_held(void) {
 static void test_wiped(void) {
   static uint8_t kek[PLUNG_KEY_LEN];
   plung_policy_t *old = make(1U);
-  uintptr_t address = (uintptr_t)old->keyring.kek.bytes;
+  uintptr_t address = (uintptr_t)old->keyring->kek.bytes;
   plung_bytes_t half;
   int found;
 
-  memcpy(kek, old->keyring.kek.bytes, sizeof(kek));
+  memcpy(kek, old->keyring->kek.bytes, sizeof(kek));
   /* An allocator writes its own notes to the start of a free block, so look at
    * both halves. */
   half = plung_bytes(kek, sizeof(kek) / 2U);

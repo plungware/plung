@@ -22,6 +22,8 @@
 #define BACKOFF_MS 700
 #define TABLE_SIZE 8
 #define LINGER_MS 1000U
+/* Frames of one result that may go out before the others have a turn. */
+#define STREAM_FRAMES_PER_TURN 4U
 
 typedef struct server {
   plung_reactor_t *reactor;
@@ -36,6 +38,33 @@ static uint64_t test_clock(void *user) { return ((const server_t *)user)->now_ms
 static int echo(void *user, plung_conn_t *conn, const plung_frame_view_t *frame) {
   (void)user;
   return plung_conn_send_frame(conn, frame->type, frame->payload, frame->payload_len);
+}
+
+static plung_wakeup_t wakeup;
+static uint32_t pulled;   /* frames of results without an end */
+static size_t answer_len; /* size of the answers that take a while, 0 = none */
+
+/* CLOSE asks for a result without an end, PREPARE for an answer that the
+ * reactor has to fetch. All other frames come back. */
+static int stream_or_echo(void *user, plung_conn_t *conn, const plung_frame_view_t *frame) {
+  if (frame->type != (uint8_t)PLUNG_MSG_CLOSE && frame->type != (uint8_t)PLUNG_MSG_PREPARE) {
+    return echo(user, conn, frame);
+  }
+  plung_conn_set_busy(conn, 1);
+  return 0;
+}
+
+static int pull_rows(void *user, plung_conn_t *conn) {
+  static const uint8_t payload[PLUNG_ROWS_MAX_CHUNK] = {0U};
+
+  (void)user;
+  if (answer_len > 0U) {
+    plung_conn_set_busy(conn, 0);
+    return (plung_conn_send_frame(conn, (uint8_t)PLUNG_MSG_ROWS, payload, answer_len) == 0) ? 1
+                                                                                            : -1;
+  }
+  pulled++;
+  return (plung_conn_send_frame(conn, (uint8_t)PLUNG_MSG_ROWS, payload, 64U) == 0) ? 1 : -1;
 }
 
 static void step(void *user) {
@@ -60,7 +89,9 @@ static void start(server_t *server) {
   opts.idle_timeout_ms = IDLE_MS;
   opts.auth_limits.max_failures = 3;
   opts.auth_limits.backoff_ms = BACKOFF_MS;
-  opts.ready_handler = echo;
+  opts.ready_handler = stream_or_echo;
+  opts.ready_pull = pull_rows;
+  opts.wakeup = &wakeup;
   opts.now_ms = test_clock;
   opts.now_user = server;
   server->now_ms = 1000000U;
@@ -498,6 +529,108 @@ static void test_error_survives_unread_input(void) {
   stop(&server);
 }
 
+/* One client takes a result without an end. In each iteration a few of its
+ * frames go out, and then it is the turn of the others. */
+static void test_stream_leaves_room_for_others(void) {
+  server_t server;
+  pt_client_t reader;
+  pt_client_t other;
+  int i;
+
+  start(&server);
+  login_client(&server, &reader);
+  login_client(&server, &other);
+  pulled = 0U;
+  PT_CHECK_EQ_INT(0, pt_client_send_frame(&reader, (uint8_t)PLUNG_MSG_CLOSE, token, 4U));
+  for (i = 0; i < 1000 && pulled == 0U; i++) {
+    step(&server);
+  }
+  PT_CHECK_EQ_INT(STREAM_FRAMES_PER_TURN, pulled);
+  for (i = 0; i < 50; i++) {
+    uint32_t before = pulled;
+
+    step(&server);
+    PT_CHECK_EQ_INT(STREAM_FRAMES_PER_TURN, pulled - before);
+  }
+  check_echo(&other, "not waiting");
+  pt_client_close(&reader);
+  settle(&server, 1);
+  pt_client_close(&other);
+  settle(&server, 0);
+  stop(&server);
+}
+
+/* Send copies of the frame, one after the other, until the socket is full or
+ * `limit` bytes are sent. The stream continues after its first `total` bytes;
+ * returns the new total. */
+static size_t send_until_blocked(const pt_client_t *client, const uint8_t *frame, size_t frame_len,
+                                 size_t total, size_t limit) {
+  size_t sent = 0U;
+
+  do {
+    size_t at = total % frame_len;
+    size_t left = (frame_len - at < limit - total) ? frame_len - at : limit - total;
+
+    sent = 0U;
+    if (left > 0U && plung_socket_write(client->sock, frame + at, left, &sent) != PLUNG_IO_OK) {
+      sent = 0U;
+    }
+    total += sent;
+  } while (sent > 0U);
+  return total;
+}
+
+#define PIPELINED 8192U /* small requests, together more than one frame may have */
+
+/* Send requests as fast as the reactor takes them. In each iteration, read up to
+ * READS answers; a client that is `behind` starts reading late. Every request
+ * must be answered. */
+static void check_pipelined(int behind) {
+  enum { READS = 4, FILLING = 200 };
+  static uint8_t request[256];
+  const size_t total = (size_t)PIPELINED * sizeof(request);
+  const size_t len = behind ? 16384U : 16U; /* to fill the buffers, or not to */
+  server_t server;
+  pt_client_t client;
+  plung_frame_view_t frame;
+  size_t sent = 0U;
+  size_t answers = 0U;
+  int alive = 1;
+  int i;
+
+  plung_frame_put_head((uint8_t)PLUNG_MSG_PREPARE, request, sizeof(request) - PLUNG_FRAME_OVERHEAD);
+  start(&server);
+  login_client(&server, &client);
+  answer_len = len;
+  for (i = 0; i < FILLING && behind; i++) { /* fill all buffers, in both directions */
+    sent = send_until_blocked(&client, request, sizeof(request), sent, total);
+    step(&server);
+  }
+  while (alive && answers < PIPELINED) {
+    sent = send_until_blocked(&client, request, sizeof(request), sent, total);
+    step(&server);
+    /* Without a whole request on its way there is no answer to wait for. */
+    for (i = 0; i < READS && alive && answers < sent / sizeof(request); i++) {
+      alive = pt_client_recv(&client, &frame) == 1 && frame.payload_len == len;
+      answers += (alive != 0) ? 1U : 0U;
+    }
+  }
+  PT_CHECK_EQ_INT(PIPELINED, answers);
+  PT_CHECK_EQ_INT(1, open_connections(&server));
+  answer_len = 0U;
+  pt_client_close(&client);
+  settle(&server, 0);
+  stop(&server);
+}
+
+/* Requests that arrive faster than they are answered wait in the socket. They
+ * must not pile up in the reactor until it takes them for an oversized frame. */
+static void test_pipelined_requests(void) { check_pipelined(0); }
+
+/* The same with a client that is behind with reading, so that the reactor cannot
+ * send an answer before the next request is due. */
+static void test_pipelined_requests_slow_reader(void) { check_pipelined(1); }
+
 static void test_create_refuses_bad_options(void) {
   plung_auth_t auth;
   plung_reactor_opts_t opts;
@@ -586,6 +719,7 @@ static void test_no_handle_leak(void) {
 
 int main(void) {
   PT_CHECK_EQ_INT(0, plung_io_init());
+  PT_CHECK_EQ_INT(0, plung_wakeup_open(&wakeup));
   PT_RUN(test_two_clients);
   PT_RUN(test_idle_connections_fill_the_table);
   PT_RUN(test_idle_timeout_rules);
@@ -595,8 +729,12 @@ int main(void) {
   PT_RUN(test_peer_reset);
   PT_RUN(test_rate_limit_and_recovery);
   PT_RUN(test_error_survives_unread_input);
+  PT_RUN(test_stream_leaves_room_for_others);
+  PT_RUN(test_pipelined_requests);
+  PT_RUN(test_pipelined_requests_slow_reader);
   PT_RUN(test_create_refuses_bad_options);
   PT_RUN(test_no_handle_leak);
+  plung_wakeup_close(&wakeup);
   plung_io_cleanup();
   return pt_report();
 }

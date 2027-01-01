@@ -97,6 +97,9 @@ plung.connect(*, port, host="127.0.0.1", token_file=None, token=None,
   its turn and run for 30 s, so a lower limit can give up on one that is still
   running.
 
+The daemon closes a connection that sends no request for 30 s. With a pool of
+SQLAlchemy, `create_engine(..., pool_recycle=25)` replaces connections before that.
+
 The token proves to the daemon who the client is. Nothing proves to the client
 that it talks to the daemon: while the daemon is stopped, another local program
 could open its port and receive the token and the data. Keep untrusted programs

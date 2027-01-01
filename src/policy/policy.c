@@ -2,6 +2,7 @@
 #include <plung/plung_alloc.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_keyring.h>
+#include <plung/plung_mem.h>
 #include <plung/plung_policy.h>
 #include <plung/plung_status.h>
 
@@ -9,6 +10,8 @@
 #include <stdint.h>
 #include <string.h>
 
+/* The keyring has pages of its own because of the KEK. The rest is no secret and
+ * stays on the heap, where tools that look for leaks can follow its pointers. */
 static plung_policy_t *allocate(void) {
   plung_policy_t *policy = (plung_policy_t *)plung_calloc(1U, sizeof(*policy));
 
@@ -17,8 +20,9 @@ static plung_policy_t *allocate(void) {
   }
   policy->entries =
       (plung_policy_entry_t *)plung_calloc(PLUNG_POLICY_MAX_ENTRIES, sizeof(*policy->entries));
-  if (policy->entries == NULL) {
-    plung_free(policy);
+  policy->keyring = (plung_keyring_t *)plung_secret_alloc(sizeof(*policy->keyring));
+  if (policy->entries == NULL || policy->keyring == NULL) {
+    plung_policy_destroy(policy);
     return NULL;
   }
   return policy;
@@ -33,7 +37,7 @@ int plung_policy_create(const uint8_t master_key[PLUNG_KEY_LEN], plung_policy_t 
   if (policy == NULL) {
     return PLUNG_ERR_NOMEM;
   }
-  rc = plung_keyring_init(&policy->keyring, master_key);
+  rc = plung_keyring_init(policy->keyring, master_key);
   if (rc != PLUNG_OK) {
     plung_policy_destroy(policy);
     return rc;
@@ -55,7 +59,7 @@ int plung_policy_copy(const plung_policy_t *policy, plung_policy_t **out) {
   }
   memcpy(copy->entries, policy->entries, (size_t)policy->count * sizeof(*copy->entries));
   copy->count = policy->count;
-  copy->keyring = policy->keyring;
+  *copy->keyring = *policy->keyring;
   copy->version = policy->version + 1U;
   *out = copy;
   return PLUNG_OK;
@@ -65,8 +69,8 @@ void plung_policy_destroy(plung_policy_t *policy) {
   if (policy == NULL) {
     return;
   }
-  plung_keyring_destroy(&policy->keyring);
   plung_free(policy->entries);
+  plung_secret_free(policy->keyring, sizeof(*policy->keyring));
   plung_free(policy);
 }
 
@@ -111,13 +115,13 @@ static int check_key(const plung_policy_t *policy, const plung_policy_entry_t *e
   if (!plung_policy_encrypts(entry)) {
     return (entry->algo == 0U && entry->key_id == 0U) ? PLUNG_OK : PLUNG_ERR_ARG;
   }
-  for (i = 0U; i < policy->keyring.dek_count; i++) {
-    if (policy->keyring.deks[i].key_id == entry->key_id) {
-      if (policy->keyring.deks[i].algo != entry->algo) {
+  for (i = 0U; i < policy->keyring->dek_count; i++) {
+    if (policy->keyring->deks[i].key_id == entry->key_id) {
+      if (policy->keyring->deks[i].algo != entry->algo) {
         return PLUNG_ERR_ARG;
       }
-      return (policy->keyring.deks[i].status == (uint8_t)PLUNG_DEK_ACTIVE) ? PLUNG_OK
-                                                                           : PLUNG_ERR_STATE;
+      return (policy->keyring->deks[i].status == (uint8_t)PLUNG_DEK_ACTIVE) ? PLUNG_OK
+                                                                            : PLUNG_ERR_STATE;
     }
   }
   return PLUNG_ERR_NOT_FOUND;

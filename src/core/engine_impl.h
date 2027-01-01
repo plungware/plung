@@ -160,7 +160,7 @@ struct plung_engine {
   /* Odd while the stored policy and the published one may differ. */
   atomic_uint policy_epoch;
   plung_registry_t registry;
-  plung_crypto_key_t auth_key;
+  plung_crypto_key_t *auth_key; /* from plung_secret_alloc() */
   plung_engine_limits_t limits;
   void (*wake)(void *user);
   void *wake_user;

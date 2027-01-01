@@ -49,9 +49,9 @@ ctl_exit_t ctl_inspect(const ctl_options_t *options) {
       (void)fputs("  ", stdout);
       print_rule(&policy->entries[i]);
     }
-    (void)printf("\nkeys: %u\n", (unsigned int)policy->keyring.dek_count);
-    for (i = 0U; i < policy->keyring.dek_count; i++) {
-      const plung_dek_t *dek = &policy->keyring.deks[i];
+    (void)printf("\nkeys: %u\n", (unsigned int)policy->keyring->dek_count);
+    for (i = 0U; i < policy->keyring->dek_count; i++) {
+      const plung_dek_t *dek = &policy->keyring->deks[i];
       (void)printf("  %" PRIu64 ": %s, %s\n", dek->key_id, ctl_algo_name(dek->algo),
                    (dek->status == (uint8_t)PLUNG_DEK_ACTIVE) ? "active" : "retired");
     }
@@ -263,7 +263,7 @@ static int is_in_policy(const plung_policy_t *policy, uint64_t key_id) {
  * stay: else its number, which old backups may contain, could come back with
  * another key. */
 static int remove_keys(plung_policy_t *next, retired_t *retired) {
-  const plung_keyring_t *ring = &next->keyring;
+  const plung_keyring_t *ring = next->keyring;
   uint64_t highest = 0U;
   uint32_t i;
   int rc = PLUNG_OK;
@@ -287,10 +287,10 @@ static int remove_keys(plung_policy_t *next, retired_t *retired) {
     retired->count++;
     if (dek.key_id == highest) {
       retired->kept = highest;
-      rc = plung_keyring_retire_dek(&next->keyring, dek.key_id);
+      rc = plung_keyring_retire_dek(next->keyring, dek.key_id);
       i++;
     } else {
-      rc = plung_keyring_remove_dek(&next->keyring, dek.key_id);
+      rc = plung_keyring_remove_dek(next->keyring, dek.key_id);
     }
   }
   return rc;

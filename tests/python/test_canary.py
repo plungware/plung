@@ -9,6 +9,7 @@ wrong arguments. Column names are not secret; events and plungctl show them.
 import base64
 import os
 import random
+import socket
 import sqlite3
 import struct
 
@@ -22,7 +23,8 @@ if not AVAILABLE:
 from test_daemon import Client, encode
 
 ALL_CODES = set(range(1, 13))
-# ENCRYPT_FAIL cannot be caused from outside; test_auditor.c has it.
+# ENCRYPT_FAIL cannot be caused from outside; test_encrypt_fail() in
+# integration/test_auditor.c does the same for it.
 ALL_EVENTS = set(range(1, 12)) - {6}
 QUEUE = 10000
 
@@ -267,12 +269,96 @@ def use_plungctl(setup, watch, canary):
     assert watch.ctl("doctor", "--restore", *store, "--from", copy) == 4
 
 
-def test_random_input(setup, watch, canary):
-    """Statements, parameters and frames put together at random, always with the
-    canary in them."""
+@pytest.fixture
+def rng():
     seed = int.from_bytes(os.urandom(4), "big")
     print("seed", seed)  # shown if the test fails
-    rng = random.Random(seed)
+    return random.Random(seed)
+
+
+def noise(rng, canary):
+    """A few random bytes around the canary or a part of it."""
+    start = rng.randrange(8)
+    return (rng.randbytes(rng.randrange(6)) + canary.encode()[start:start + rng.randint(9, 28)]
+            + rng.randbytes(rng.randrange(6)))
+
+
+def test_random_logins(setup, watch, canary, rng):
+    """Frames before and instead of a login."""
+    hello = struct.pack(">IBB", 6, 1, 1) + bytes([1, 0, 1, 0])
+    with Daemon(setup) as daemon:
+        for _ in range(300):
+            content = noise(rng, canary)
+            token = rng.choice([content, content[:32].ljust(32, b"x"), setup.token[:-1],
+                                setup.token + content, setup.token[::-1]])
+            frames = [hello, struct.pack(">IBB", len(token) + 2, 1, 2) + token,
+                      struct.pack(">IBB", len(content) + 2, 1, rng.randrange(256)) + content]
+            stream = rng.choice([b"", hello, hello]) + b"".join(
+                rng.choices(frames, k=rng.randint(1, 3)))
+            if rng.random() < 0.3:
+                at = rng.randrange(len(stream))
+                stream = stream[:at] + rng.randbytes(1) + stream[at + 1:]
+            with WatchedClient(daemon.port, watch) as client:
+                client.sock.sendall(stream)
+                client.sock.shutdown(socket.SHUT_WR)
+                try:
+                    while client.receive() is not None:
+                        pass
+                except ConnectionError:
+                    pass  # closed while something was still on its way
+        watch.finish(daemon)
+    assert {0x0001, 0x0003, 0x0005} <= watch.codes
+    assert watch.seen.count("error") > 200
+
+
+def test_random_stored_data(setup, watch, canary, rng):
+    """The policy, the audit log and encrypted values with random changes, read by
+    plungctl and by the daemon."""
+    changes = {
+        "plunged_policy": ["column_name", "table_name", "mode"],
+        "plunged_keyring": ["data"],
+        "plunged_meta": ["value"],
+        "plunged_audit": ["metadata", "hash", "prev_hash", "event_type"],
+        "people": ["ssn", "note"],
+    }
+    commands = [["inspect"], ["doctor"], ["rotate", "--check"], ["rotate", "--add", "people.note"],
+                ["policy", "set", "people.plain", "random"],
+                ["doctor", "--restore", "--from", setup.database]]
+    copy = setup.database.with_name("changed.db")
+    store = ["--database", copy, "--master-key-file", setup.key_file]
+    codes = set()
+    taken = socket.create_server(("127.0.0.1", 0))
+    for _ in range(25):
+        copy.unlink(missing_ok=True)
+        setup.sql(f"VACUUM INTO '{copy.as_posix()}'")
+        db = sqlite3.connect(copy)
+        for _ in range(rng.randint(1, 3)):
+            table = rng.choice(list(changes))
+            column = rng.choice(changes[table])
+            content = noise(rng, canary)
+            value = rng.choice([content, canary, rng.randrange(-9, 300),
+                                b"\x03\x00" + bytes([len(content)]) + content])
+            try:
+                db.execute(f"UPDATE {table} SET {column} = ? WHERE random() % 2", (value,))
+            except sqlite3.DatabaseError:
+                pass  # wrong type, or the same name twice
+        db.commit()
+        db.close()
+        for command in rng.sample(commands, 2):
+            codes.add(watch.ctl(*command, *store))
+        for command in ("--verify", "--list"):
+            codes.add(watch.ctl("audit", command, "--database", copy))
+        # The port is taken, so the daemon stops here even if it likes the database.
+        result = run(*store, "--token-file", setup.token_file, "--port", taken.getsockname()[1])
+        assert result.returncode == 1
+        watch.check(result.stdout + result.stderr, "log")
+    taken.close()
+    assert codes - {0, 1, 2, 3} == {4}
+
+
+def test_random_input(setup, watch, canary, rng):
+    """Statements, parameters and frames put together at random, always with the
+    canary in them."""
     words = ["SELECT", "INSERT INTO", "UPDATE", "DELETE FROM", "people", "ssn", "note", "plain",
              "id", "FROM", "WHERE", "SET", "VALUES", "=", "(", ")", ",", "?", "*", "'", '"', "--",
              "/*", "||", "upper", "json", "CAST", "AS", "INTEGER", "ORDER BY", "abs", "NULL", "1",

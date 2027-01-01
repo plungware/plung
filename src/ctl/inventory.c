@@ -60,7 +60,7 @@ static int count_column(const ctl_store_t *store, const plung_policy_entry_t *ru
   while (step == SQLITE_OK || step == SQLITE_ROW) {
     step = sqlite3_step(stmt);
     if (step == SQLITE_ROW) {
-      count_value(&store->policy->keyring, stmt, tally);
+      count_value(store->policy->keyring, stmt, tally);
     }
   }
   (void)sqlite3_finalize(stmt);
@@ -129,9 +129,9 @@ int ctl_take_inventory(const ctl_store_t *store, int print, ctl_inventory_t *inv
     if (rc != PLUNG_OK) {
       return rc;
     }
-    add_up(&policy->keyring, rule, &tally, inventory);
+    add_up(policy->keyring, rule, &tally, inventory);
     if (print) {
-      print_column(&policy->keyring, rule, &tally);
+      print_column(policy->keyring, rule, &tally);
     }
   }
   return PLUNG_OK;

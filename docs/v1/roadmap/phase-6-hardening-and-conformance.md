@@ -9,6 +9,14 @@ connection-pool behavior, complete a security review against the
 Windows and Linux. This closes clearance gates 3, 4, 5, 6 and re-confirms
 1–2.
 
+## Status
+
+Implemented. Still open are what only a run on GitHub can show, which is the nightly
+valgrind job and the comparison of Windows with Linux, and the decision about the
+risks that the [security review](../../security-review.md) proposes to accept. How
+things that were left open have been settled is under
+[Resolved ambiguities](#resolved-ambiguities).
+
 ## Entry criteria
 
 - **Phase 4 exit green** (Python SDK, type fidelity, e2e demo, first
@@ -21,65 +29,68 @@ Windows and Linux. This closes clearance gates 3, 4, 5, 6 and re-confirms
 
 ### `tests/conformance/` — golden suite vs `sdk/python` (gate 5 + gate 3)
 
-- [ ] Frame cap: 1 MiB accepted, 1 MiB + 1 rejected with the designated
+- [x] Frame cap: 1 MiB accepted, 1 MiB + 1 rejected with the designated
   error, asserted byte-level through the SDK.
-- [ ] Chunking: ROWS split at 64 rows / 64 KiB boundaries; `DONE.row_count`
+- [x] Chunking: ROWS split at 64 rows / 64 KiB boundaries; `DONE.row_count`
   exact for 63/64/65-row and large-BLOB sets.
-- [ ] Stmt-cache LRU eviction gives `INTERNAL`: exceed 256 cached statements
+- [x] Stmt-cache LRU eviction gives `INTERNAL`: exceed 256 cached statements
   per connection, evict, and assert the spec-defined `INTERNAL` behavior on
   the evicted-handle path.
-- [ ] Version negotiation mismatch gives `VERSION_MISMATCH`: SDK offering a
+- [x] Version negotiation mismatch gives `VERSION_MISMATCH`: SDK offering a
   disjoint range receives `VERSION_MISMATCH` (+ `FATAL_CONN`) and maps it to
   the correct PEP 249 exception.
-- [ ] UTC datetime: naive/aware handling per spec; encoded as int64 µs
+- [x] UTC datetime: naive/aware handling per spec; encoded as int64 µs
   UTC; round-trip asserts tz-aware UTC equality across both OSes.
-- [ ] Decimal encoding: unscaled int64 + uint8 scale (0–18) exact;
+- [x] Decimal encoding: unscaled int64 + uint8 scale (0–18) exact;
   no float intermediary; golden vectors match server bytes.
-- [ ] DET 4 vectors (gate 3):
+- [x] DET 4 vectors (gate 3):
   1. **encrypt-determinism**: same plaintext + key gives identical ciphertext;
   2. **cross-SDK-vector**: fixed vector produced by the core matches the
      SDK-produced bytes;
   3. **distinct-plaintext-differs**: different inputs give different
      ciphertexts;
   4. **NULL-not-encrypted**: NULL emits no ciphertext/header.
-- [ ] Re-run the Phase 4 slice (error mapping, `NOT_SEARCHABLE`, NULL
+- [x] Re-run the Phase 4 slice (error mapping, `NOT_SEARCHABLE`, NULL
   round-trip) as part of the frozen golden suite.
 
 ### `tests/fuzz/` — fuzzing (gates 4 + 6)
 
-- [ ] All three fuzz targets are in place and green:
+- [x] All three fuzz targets are in place and green
+  (*and a fourth one for the audit log, which Phase 5 added*):
   1. Frame parser: libFuzzer (Linux ASan/UBSan) + a Windows equivalent
      run; dictionary seeded from the wire spec; harness already live since
      Phase 1.
   2. SQL fallback parser (`src/transform`).
   3. Policy loader (`src/policy`).
-- [ ] Corpus curation: committed corpora per target, dictionary files
+- [x] Corpus curation: committed corpora per target, dictionary files
   from the wire spec / policy format, seeds deduplicated, and a documented
   process for promoting crash inputs into regression seeds.
-- [ ] Error-message leak check: fuzzed inputs flow through queries, auth,
+- [x] Error-message leak check: fuzzed inputs flow through queries, auth,
   policy and audit paths; assertion that no log line, no error `msg`, and no
   audit metadata contains the canary input bytes (extends the Phase 5 canary
   test across the full surface).
-- [ ] Fuzz schedule: continuous short runs per commit in CI + nightly long
+- [x] Fuzz schedule: continuous short runs per commit in CI + nightly long
   runs (budget recorded in the phase report).
+  *60 seconds for each target and change on Linux and Windows, 30 minutes a night
+  on Linux, see [tests/fuzz/README.md](../../../tests/fuzz/README.md).*
 
 ### `tests/` — sanitizer & concurrency suite (gate 6)
 
-- [ ] ASan + UBSan: full test suite runs under
+- [x] ASan + UBSan: full test suite runs under
   `PLUNG_SANITIZE=address,undefined` on every commit (Linux); zero findings
   required to merge.
-- [ ] ThreadSanitizer concurrency suite: reactor/worker/policy/keyring
+- [x] ThreadSanitizer concurrency suite: reactor/worker/policy/keyring
   paths run under TSan; clean required.
 - [ ] Nightly valgrind job green on the full suite.
-- [ ] `clang-tidy` `bugprone-*` + `cert-*` clean on `src/`.
+- [x] `clang-tidy` `bugprone-*` + `cert-*` clean on `src/`.
 
 ### `tests/perf/` — isolation & load
 
-- [ ] Slow-query isolation: a query returning a large result occupies
+- [x] Slow-query isolation: a query returning a large result occupies
   exactly one worker, and a second client's small query completes within an
   asserted latency bound while the first is streaming (proves the reactor and
   remaining 3–7 workers are unaffected).
-- [ ] Load test of connection pool behavior: N = cores (4–8) workers under
+- [x] Load test of connection pool behavior: N = cores (4–8) workers under
   concurrent clients; assert queue depth bounds, backpressure (ring buffers),
   no dropped frames, bounded memory, and graceful `RATE_LIMITED`/queue-full
   behavior at saturation; record throughput/latency baselines.
@@ -93,6 +104,7 @@ Windows and Linux. This closes clearance gates 3, 4, 5, 6 and re-confirms
   memory-hardened core I8). Each invariant gets a verdict + linking test;
   findings filed as issues and fixed or explicitly accepted in
   `docs/v1/decisions.md`.
+  *The result is the [security review](../../security-review.md).*
 - [ ] Memory-safety checklist added to the security review pass
   (invariant I8): safe-C subset conformance spot-check, hardening flags
   present on both compilers, ASan/UBSan/TSan jobs green, all three fuzz
@@ -162,3 +174,48 @@ Windows and Linux. This closes clearance gates 3, 4, 5, 6 and re-confirms
 **L**: 3–4 weeks. The golden suite is broad, fuzzing needs wall-clock budget,
 and the security review plus divergence fixes typically surface a final round
 of work.
+
+## Resolved ambiguities
+
+Where this file and the other documents differed or left room, Phase 6 was built
+as follows. Nothing in the [wire specification](../wire-spec.md) had to change.
+
+### Golden suite
+
+- **What is frozen.** `tests/conformance/daemon.json` has the keys, requests,
+  answers and stored ciphertexts. A generator writes it from the specification and
+  shares no code with plung. The suite fails if the file and the generator differ.
+- **All codes.** Three codes were added after this file was written, so the suite
+  covers 12 instead of 10, and it fails if one has not been seen.
+- **"Identical results"** means every byte of every frame in both directions and
+  every stored deterministic ciphertext. Random ciphertexts differ by design;
+  their length and header are compared. CI compares the results of Windows with
+  those of Linux, also with the sanitizers.
+
+### Load and isolation
+
+- **Turns.** The reactor sends up to four frames of a result before it looks after
+  the other connections. Otherwise small answers wait for a large result.
+- **A client that sends without reading** stays connected. Requests that the daemon
+  has not got to wait in the socket, so they take no memory in the daemon.
+- **A full queue** has no code of its own. After 30 seconds the client gets
+  `DB_ERROR` with the flag for errors that may be retried. `RATE_LIMITED` is only
+  for logins.
+- **Time limits in these tests** only end a test that hangs. The one exception is
+  the bound for the slowest answers next to a stream: 5 seconds, far above the
+  measured values, because valgrind is included.
+- **Baselines** are in [tests/perf/README.md](../../../tests/perf/README.md). CI does
+  not compare them, because its machines differ.
+
+### Memory
+
+- **The keys that stay** (KEK, policy-auth key and token) are in memory pages of
+  their own, which are locked and left out of core dumps. If the system refuses the lock, the daemon goes on.
+- **SQLite** may use 1 GiB in total. A statement that needs more fails with
+  `DB_ERROR`, and the others go on.
+
+### Checks
+
+- **valgrind** runs with `--fair-sched=yes`. It executes one thread at a time, and
+  without the option a thread that computes all the time can keep the others
+  waiting until it ends.

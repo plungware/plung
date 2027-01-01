@@ -24,6 +24,9 @@ SDK work, but nothing has been released.
 - **Phase 5 (audit log and plungctl)**: security events in a hash-chained log
   in the database, and the commands for operators: `policy`, `rotate`, `audit`,
   `inspect` and `doctor`.
+- **Phase 6 (hardening and conformance)**: a suite that compares every byte
+  between the SDK and the daemon on Linux and Windows, fuzzing on both, tests of
+  load and isolation, and a [security review](security-review.md).
 
 ## Running the daemon
 
@@ -59,6 +62,9 @@ Limits, so that one client cannot block the others:
 | waiting for the writer or a worker | 30 s, then `DB_ERROR`, which may be retried |
 | one row, encoded | 1 MiB |
 | rows returned by one INSERT, UPDATE or DELETE | 1 MiB |
+| connections | 64; others wait until one is free |
+| connection without a request | 30 s, then it is closed |
+| memory of SQLite, for all clients together | 1 GiB, then `DB_ERROR` |
 | prepared statements per connection | 256; the one used least recently goes first |
 
 There is one writer. `BEGIN` of any kind takes it until the end of the
@@ -155,9 +161,9 @@ checks that CI runs besides:
 
 ```sh
 ruff check sdk/python tests/python/sdk
-ruff check --config tests/python/sdk/ruff.toml tests/conformance
+ruff check --config tests/python/sdk/ruff.toml tests/conformance tests/perf
 ruff format --check sdk/python tests/python/sdk
-ruff format --check --config tests/python/sdk/ruff.toml tests/conformance
+ruff format --check --config tests/python/sdk/ruff.toml tests/conformance tests/perf
 cd sdk/python && mypy --platform linux && mypy --platform win32
 ```
 
@@ -181,6 +187,12 @@ Any undocumented public item, malformed comment or broken link is an error.
 ### Container image
 
 See [container.md](container.md).
+
+### Security review
+
+The [security review](security-review.md) says for each promise of the security
+model which code keeps it and which test checks it, and which risks stay. A change
+of that code or of those tests has to keep it true.
 
 ### Sanitizers (Linux)
 
@@ -207,6 +219,8 @@ build/fuzz/tests/fuzz/fuzz_frame_parser -max_total_time=60 \
 
 The other targets are `sql_parser`, `policy_loader` and `audit_log`. CI runs each
 of them for every change. All other builds replay the committed corpus with CTest.
+[tests/fuzz/README.md](../tests/fuzz/README.md) shows how to run them on Windows and
+what to do when one fails.
 
 ## Repository layout
 

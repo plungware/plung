@@ -13,6 +13,8 @@
  *   - after each statement the encrypted columns hold only that;
  *   - what comes back never contains stored ciphertext, and every value that
  *     is taken for ciphertext can be decrypted;
+ *   - every error is one of the fixed texts below, so nothing of the input can
+ *     be in it;
  *   - the tokens cover the text in order.
  *
  * The crypto backend is the toy of tests/harness, so results do not change.
@@ -56,6 +58,37 @@
       abort();                                                                                     \
     }                                                                                              \
   } while (0)
+
+/* Every text a statement can fail with. A new one has to be added here, which
+ * is the moment to check that it is safe to show. A %d is a number of SQLite or
+ * of plung. */
+static const char *const known_texts[] = {
+    "SQL error %d",
+    "a column name is not UTF-8",
+    "a constraint was violated (%d)",
+    "a stored value cannot be decrypted",
+    "a stored value is not encrypted",
+    "an encrypted column is used in a way its mode does not allow",
+    "cannot tell for certain how the statement uses encrypted columns",
+    "database error %d",
+    "date outside the years 1 to 9999",
+    "empty statement",
+    "encryption failed (%d)",
+    "malformed parameter",
+    "only one statement at a time",
+    "out of memory",
+    "refused to store an unencrypted value",
+    "statement is not allowed",
+    "statement is not supported",
+    "statement stopped at the time limit",
+    "stored text is not UTF-8",
+    "the column map does not match the statement",
+    "the column names are too long",
+    "the table is protected: change its policy first",
+    "the value of an encrypted column must be a parameter or NULL",
+    "too many parameters",
+    "wrong number of parameters",
+};
 
 static const char schema[] =
     "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, ssn TEXT, email TEXT, notes BLOB);"
@@ -214,6 +247,18 @@ static void check_stored(void) {
   (void)sqlite3_finalize(stmt);
 }
 
+static void check_fault(const plung_fault_t *fault) {
+  size_t i;
+
+  REQUIRE(fault->text != NULL);
+  for (i = 0U; i < sizeof(known_texts) / sizeof(known_texts[0]); i++) {
+    if (strcmp(known_texts[i], fault->text) == 0) {
+      return;
+    }
+  }
+  abort(); /* a text that is not in the list */
+}
+
 /* ---- running ---- */
 
 static void read_rows(plung_stmt_t *stmt, plung_step_t step, plung_fault_t *fault) {
@@ -224,8 +269,12 @@ static void read_rows(plung_stmt_t *stmt, plung_step_t step, plung_fault_t *faul
       check_row(plung_bytes(rows, out.len));
     } else {
       REQUIRE(fault->code != PLUNG_ERR_DECRYPT_FAILED);
+      check_fault(fault);
     }
     step = plung_stmt_step(stmt, fault);
+  }
+  if (step == PLUNG_STEP_ERROR) {
+    check_fault(fault);
   }
 }
 
@@ -234,7 +283,7 @@ static void check_description(const plung_stmt_t *stmt) {
   plung_buf_t out;
 
   if (plung_stmt_describe(stmt, &out, &fault) != PLUNG_OK) {
-    REQUIRE(fault.text != NULL);
+    check_fault(&fault);
     return;
   }
   REQUIRE(out.len >= 8U && plung_wire_get_u16(out.ptr + 4) == plung_stmt_param_count(stmt) &&
@@ -253,7 +302,7 @@ static void run(const plung_request_t *request) {
     uint16_t i;
 
     if (plung_stmt_get(conn, policy, request, &stmt, &fault) != PLUNG_OK) {
-      REQUIRE(fault.text != NULL);
+      check_fault(&fault);
       return;
     }
     check_description(stmt);
@@ -261,8 +310,12 @@ static void run(const plung_request_t *request) {
     for (i = 0U; i < plung_stmt_param_count(stmt) && params.len < sizeof(params.bytes) / 2U; i++) {
       pt_add_value(&params, pt_text(MARKED));
     }
-    if (plung_stmt_class(stmt) > PLUNG_STMT_WRITE ||
-        plung_stmt_bind(stmt, policy, plung_bytes(params.bytes, params.len), &fault) != PLUNG_OK) {
+    if (plung_stmt_class(stmt) > PLUNG_STMT_WRITE) {
+      plung_stmt_done(stmt);
+      return;
+    }
+    if (plung_stmt_bind(stmt, policy, plung_bytes(params.bytes, params.len), &fault) != PLUNG_OK) {
+      check_fault(&fault);
       plung_stmt_done(stmt);
       return;
     }

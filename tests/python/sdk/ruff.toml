@@ -8,4 +8,8 @@ extend-ignore = [
 ]
 
 [lint.isort]
-known-first-party = ["conftest", "demo", "fake_daemon", "plung", "plung_daemon", "vectors"]
+known-first-party = [
+  "compare_results", "conftest", "demo", "fake_daemon", "known_database", "make_daemon_vectors",
+  "make_golden_vectors", "make_vectors", "plung", "plung_daemon", "recorder", "test_conformance",
+  "vectors",
+]

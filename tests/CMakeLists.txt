@@ -58,6 +58,7 @@ endif()
 add_subdirectory(unit)
 add_subdirectory(integration)
 add_subdirectory(fuzz)
+add_subdirectory(perf)
 
 # Layout guard: asserts the Phase 0 directory tree exists (release-clearance
 # exit criterion 6 — "structure matches architecture.md").
@@ -81,6 +82,8 @@ add_test(NAME openssl_boundary_selftest
 # small client, and the tests of sdk/python.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+  add_test(NAME python.fuzz_corpus
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/make_corpus.py" --check)
   execute_process(
     COMMAND "${Python3_EXECUTABLE}" -c "import pytest"
     RESULT_VARIABLE _plung_pytest_rc
@@ -89,6 +92,16 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME python.smoke
       COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider
               "${CMAKE_CURRENT_SOURCE_DIR}/python/test_smoke.py"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/python")
+    # What the compiler and the linker did to the executables, and the rules for
+    # the C code.
+    add_test(NAME python.hardening
+      COMMAND "${CMAKE_COMMAND}" -E env
+              "PLUNG_BIN=$<TARGET_FILE:plung>" "PLUNGCTL_BIN=$<TARGET_FILE:plungctl>"
+              "PLUNG_BUILD_DIR=${PROJECT_BINARY_DIR}" "PLUNG_BUILD_CONFIG=$<CONFIG>"
+              "PYTHONDONTWRITEBYTECODE=1"
+              "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+              "${CMAKE_CURRENT_SOURCE_DIR}/python/test_hardening.py"
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/python")
     add_test(NAME python.daemon
       COMMAND "${CMAKE_COMMAND}" -E env
@@ -100,6 +113,12 @@ if(Python3_Interpreter_FOUND)
               "${CMAKE_CURRENT_SOURCE_DIR}/python/test_daemon.py"
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/python")
     set_tests_properties(python.daemon PROPERTIES TIMEOUT 600)
+    # The daemon of a sanitizer build cannot lock memory: its runtime reports
+    # mlock as successful without locking (cmake/PlungCompilerFlags.cmake), so
+    # the test of the keys in memory asks for less there.
+    if(PLUNG_SANITIZE OR PLUNG_TSAN)
+      set_tests_properties(python.daemon PROPERTIES ENVIRONMENT "PLUNG_TEST_SANITIZER=1")
+    endif()
     foreach(_name ctl canary)
       add_test(NAME python.${_name}
         COMMAND "${CMAKE_COMMAND}" -E env
@@ -134,6 +153,20 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(${name} PROPERTIES TIMEOUT 900)
       endfunction()
       plung_add_sdk_test(python.conformance conformance)
+      # The golden suite compares real ciphertexts. Its result is a file that CI
+      # compares between the systems.
+      if(PLUNG_WITH_OPENSSL)
+        plung_add_sdk_test(python.golden golden)
+        set_tests_properties(python.golden PROPERTIES ENVIRONMENT
+          "PLUNG_GOLDEN_RESULTS=${CMAKE_CURRENT_BINARY_DIR}/golden-results.json")
+        # Looks for keys in the memory of the daemon and in all that comes out.
+        plung_add_sdk_test(python.keys keys)
+        set(_plung_keys_env "PLUNG_CTL_BIN=$<TARGET_FILE:plungctl>")
+        if(PLUNG_SANITIZE OR PLUNG_TSAN)
+          list(APPEND _plung_keys_env "PLUNG_TEST_SANITIZER=1")
+        endif()
+        set_tests_properties(python.keys PROPERTIES ENVIRONMENT "${_plung_keys_env}")
+      endif()
       plung_add_sdk_test(python.sdk connection package sql token types wire)
       plung_add_sdk_test(python.sdk_daemon statements demo sqlalchemy fastapi django)
     else()

@@ -17,6 +17,7 @@
 #include <windows.h>
 
 #include <process.h>
+#include <psapi.h>
 #include <sddl.h>
 #else
 #include <fcntl.h>
@@ -95,6 +96,15 @@ long pt_open_handles(void) {
   return GetProcessHandleCount(GetCurrentProcess(), &count) ? (long)count : -1L;
 }
 
+int pt_is_kept_in_memory(const void *address) {
+  PSAPI_WORKING_SET_EX_INFORMATION page;
+
+  memset(&page, 0, sizeof(page));
+  page.VirtualAddress = (PVOID)address;
+  return QueryWorkingSetEx(GetCurrentProcess(), &page, (DWORD)sizeof(page)) &&
+         page.VirtualAttributes.Valid && page.VirtualAttributes.Locked;
+}
+
 struct pt_thread {
   HANDLE handle;
   void (*body)(void *arg);
@@ -161,6 +171,32 @@ long pt_open_handles(void) {
     }
   }
   return count;
+}
+
+/* Each mapping in smaps starts with "from-to" in hex and ends with its flags:
+ * "lo" for locked, "dd" for not in a core dump. */
+int pt_is_kept_in_memory(const void *address) {
+  const uintptr_t wanted = (uintptr_t)address;
+  FILE *file = fopen("/proc/self/smaps", "r");
+  char line[512];
+  int here = 0;
+  int found = 0;
+
+  while (file != NULL && !found && fgets(line, (int)sizeof(line), file) != NULL) {
+    char *end = NULL;
+    const uintptr_t from = (uintptr_t)strtoull(line, &end, 16);
+
+    if (end != line && *end == '-') {
+      here = wanted >= from && wanted < (uintptr_t)strtoull(end + 1, NULL, 16);
+    } else if (here && strncmp(line, "VmFlags:", 8U) == 0) {
+      found = strstr(line, " lo") != NULL && strstr(line, " dd") != NULL;
+      here = 0;
+    }
+  }
+  if (file != NULL) {
+    (void)fclose(file);
+  }
+  return found;
 }
 
 struct pt_thread {

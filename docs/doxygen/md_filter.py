@@ -22,6 +22,7 @@ PAGES = (
     "docs/upgrade.md",
     "docs/python.md",
     "docs/development.md",
+    "docs/security-review.md",
     "docs/v1/",
     "docs/v1.1.0/",
     "docs/v1.2.0/",

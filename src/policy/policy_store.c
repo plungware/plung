@@ -213,7 +213,7 @@ int plung_policy_store(struct sqlite3 *db, const plung_crypto_key_t *auth_key,
     rc = plung_meta_get_int(db, PLUNG_META_SCHEMA_VERSION, &schema_version);
   }
   if (rc == PLUNG_OK) {
-    rc = plung_keyring_export(&policy->keyring, &ring);
+    rc = plung_keyring_export(policy->keyring, &ring);
   }
   if (rc == PLUNG_OK) {
     rc = store_ring(db, plung_bytes(ring.ptr, ring.len));
@@ -378,7 +378,7 @@ static int load_ring(sqlite3 *db, const uint8_t master_key[PLUNG_KEY_LEN], plung
   if (rows != 1 || ring->len == 0U) {
     return PLUNG_ERR_TAMPERED;
   }
-  switch (plung_keyring_import(&policy->keyring, master_key, plung_bytes(ring->ptr, ring->len))) {
+  switch (plung_keyring_import(policy->keyring, master_key, plung_bytes(ring->ptr, ring->len))) {
   case PLUNG_OK:
     return PLUNG_OK;
   case PLUNG_ERR_UNSUPPORTED:

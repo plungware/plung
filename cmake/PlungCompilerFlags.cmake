@@ -51,8 +51,11 @@ function(plung_set_target_flags target)
   endif()
 
   # Sanitizer builds (PLUNG_SANITIZE / PLUNG_TSAN) — validated in
-  # PlungOptions.cmake: GCC/Clang only, mutually exclusive.
-  if(PLUNG_TSAN)
+  # PlungOptions.cmake: mutually exclusive, and MSVC has only ASan.
+  if(MSVC AND PLUNG_SANITIZE)
+    target_compile_options(${target} PRIVATE /fsanitize=address /Zi)
+    target_link_options(${target} PRIVATE /INCREMENTAL:NO /DEBUG)
+  elseif(PLUNG_TSAN)
     target_compile_options(${target} PRIVATE
       -fsanitize=thread -fno-omit-frame-pointer -g)
     target_link_options(${target} PRIVATE -fsanitize=thread)
@@ -64,8 +67,21 @@ function(plung_set_target_flags target)
     target_link_options(${target} PRIVATE "-fsanitize=${PLUNG_SANITIZE}")
   endif()
 
+  # The runtime of a sanitizer reports mlock as successful without locking the
+  # pages (Linux, gcc and clang, ASan and TSan), so a test that reads /proc to
+  # confirm the lock has to know that a runtime is on: PLUNG_SANITIZED skips
+  # those assertions and keeps the rest. tests/CMakeLists.txt passes the same
+  # fact to the Python tests as PLUNG_TEST_SANITIZER.
+  if(PLUNG_SANITIZE OR PLUNG_TSAN)
+    target_compile_definitions(${target} PRIVATE PLUNG_SANITIZED=1)
+  endif()
+
   # Coverage instrumentation for the libFuzzer targets in tests/fuzz.
-  if(PLUNG_BUILD_FUZZERS)
+  if(PLUNG_BUILD_FUZZERS AND MSVC)
+    target_compile_options(${target} PRIVATE
+      /fsanitize-coverage=edge /fsanitize-coverage=inline-8bit-counters
+      /fsanitize-coverage=trace-cmp /fsanitize-coverage=trace-div)
+  elseif(PLUNG_BUILD_FUZZERS)
     target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
   endif()
 endfunction()

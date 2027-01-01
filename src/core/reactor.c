@@ -15,6 +15,9 @@
 #define READ_SLICES_PER_TURN 4
 /* Rounds of sending and handling per connection and iteration (fairness). */
 #define EXCHANGE_ROUNDS_PER_TURN 16
+/* Frames of finished output per connection and iteration (fairness): a large
+ * result is a stream of 64 KiB frames, and every small answer waits for it. */
+#define FRAMES_PER_TURN 4
 /* Connections accepted per iteration. */
 #define ACCEPTS_PER_TURN 16
 /* Pause before accepting again after running out of descriptors. */
@@ -38,6 +41,7 @@ typedef struct reactor_slot {
   uint8_t peer_eof;     /* the peer finished sending */
   uint8_t peer_hung_up; /* poll reports a hang-up we are not reading off */
   uint8_t unfinished;   /* has more to do without waiting for an event */
+  uint8_t served;       /* had its turn in this iteration */
   uint8_t lingering;    /* our side is shut down, waiting for the peer's EOF */
 } reactor_slot_t;
 
@@ -53,7 +57,7 @@ struct plung_reactor {
   uint64_t (*now_ms)(void *user);
   void *now_user;
   atomic_int stop;
-  plung_auth_t auth;
+  plung_auth_t *auth; /* from plung_secret_alloc() */
   plung_rate_limiter_t limiter;
   plung_conn_shared_t shared;
   plung_ready_pull_fn pull;
@@ -137,13 +141,26 @@ static int wants_read(const reactor_slot_t *slot) {
 /* Socket I/O for one connection                                       */
 /* ------------------------------------------------------------------ */
 
+/* Handle the requests that are here. Returns their number. */
+static size_t slot_process(const plung_reactor_t *reactor, reactor_slot_t *slot) {
+  size_t handled = plung_conn_process(slot->conn, reactor->now);
+
+  if (handled > 0U && past_handshake(slot)) {
+    made_progress(reactor, slot);
+  }
+  return handled;
+}
+
 /* Read up to the per-turn budget. Returns 0, or -1 to drop the connection. */
 static int slot_read(plung_reactor_t *reactor, reactor_slot_t *slot) {
   int turn;
 
+  /* The last turn may have left whole requests behind. They come first: nothing
+   * but the start of one frame may be waiting when more is read, or a client that
+   * sends faster than it is answered fills the buffer. */
+  (void)slot_process(reactor, slot);
   for (turn = 0; turn < READ_SLICES_PER_TURN && wants_read(slot); turn++) {
     size_t got = 0U;
-    size_t handled;
     int fed;
     int rc = plung_socket_read(slot->sock, reactor->scratch, (size_t)PLUNG_READER_CHUNK, &got);
 
@@ -165,10 +182,7 @@ static int slot_read(plung_reactor_t *reactor, reactor_slot_t *slot) {
     if (fed != 0) {
       return -1;
     }
-    handled = plung_conn_process(slot->conn, reactor->now);
-    if (handled > 0U && past_handshake(slot)) {
-      made_progress(reactor, slot);
-    }
+    (void)slot_process(reactor, slot);
   }
   return 0;
 }
@@ -227,10 +241,11 @@ static int slot_pull(const plung_reactor_t *reactor, const reactor_slot_t *slot)
  * taking output (POLLOUT will wake us) or when more input is needed. Returns 0
  * if everything is sent and the connection still open. */
 static int slot_exchange(plung_reactor_t *reactor, reactor_slot_t *slot) {
+  int frames = 0;
   int round;
 
   slot->unfinished = 0U;
-  for (round = 0; round < EXCHANGE_ROUNDS_PER_TURN; round++) {
+  for (round = 0; round < EXCHANGE_ROUNDS_PER_TURN && frames < FRAMES_PER_TURN; round++) {
     int moved;
 
     if (slot_flush(reactor, slot) != 0) {
@@ -244,12 +259,14 @@ static int slot_exchange(plung_reactor_t *reactor, reactor_slot_t *slot) {
     if (moved <= 0 && plung_conn_process(slot->conn, reactor->now) == 0U && !output_pending(slot)) {
       return 0;
     }
+    frames += (moved > 0) ? moved : 0;
   }
   slot->unfinished = 1U; /* let the others have a turn first */
   return -1;
 }
 
 static void slot_service(plung_reactor_t *reactor, reactor_slot_t *slot, unsigned int revents) {
+  slot->served = 1U;
   if (wants_read(slot)) {
     if ((revents & PLUNG_POLLIN) != 0U && slot_read(reactor, slot) != 0) {
       slot_close(reactor, slot);
@@ -318,8 +335,9 @@ static void service_others(plung_reactor_t *reactor, int woken) {
   for (i = 0U; i < reactor->max_slots; i++) {
     reactor_slot_t *slot = &reactor->slots[i];
 
-    if (slot->conn != NULL && (slot->unfinished || (slot->peer_hung_up && !wants_read(slot)) ||
-                               (woken && plung_conn_is_busy(slot->conn)))) {
+    if (slot->conn != NULL && !slot->served &&
+        (slot->unfinished || (slot->peer_hung_up && !wants_read(slot)) ||
+         (woken && plung_conn_is_busy(slot->conn)))) {
       slot_service(reactor, slot, 0U);
     }
     if (slot->conn != NULL && reactor->now >= slot->deadline_ms) {
@@ -365,6 +383,7 @@ int plung_reactor_run_once(plung_reactor_t *reactor, int timeout_ms) {
     if (slot->conn == NULL) {
       continue;
     }
+    slot->served = 0U;
     if (plung_conn_is_busy(slot->conn) && !output_pending(slot)) {
       /* It waits for us, if it is still there. */
       slot->deadline_ms = slot->peer_hung_up ? slot->progress_ms + ABANDON_MS
@@ -450,9 +469,13 @@ static int configure(plung_reactor_t *reactor, const plung_reactor_opts_t *opts)
   reactor->next_conn_id = 1U;
   reactor->now_ms = (opts->now_ms != NULL) ? opts->now_ms : default_clock;
   reactor->now_user = opts->now_user;
-  reactor->auth = *opts->auth;
+  reactor->auth = (plung_auth_t *)plung_secret_alloc(sizeof(*reactor->auth));
+  if (reactor->auth == NULL) {
+    return -1;
+  }
+  *reactor->auth = *opts->auth;
   plung_rate_limiter_init(&reactor->limiter, &opts->auth_limits);
-  reactor->shared.auth = &reactor->auth;
+  reactor->shared.auth = reactor->auth;
   reactor->shared.limiter = &reactor->limiter;
   reactor->shared.proto_min = (opts->proto_min == 0U) ? PLUNG_PROTO_MIN : opts->proto_min;
   reactor->shared.proto_max = (opts->proto_max == 0U) ? PLUNG_PROTO_MAX : opts->proto_max;
@@ -529,6 +552,6 @@ void plung_reactor_destroy(plung_reactor_t *reactor) {
     plung_free(reactor->slots);
   }
   plung_free(reactor->scratch);
-  plung_auth_destroy(&reactor->auth);
+  plung_secret_free(reactor->auth, sizeof(*reactor->auth));
   plung_free(reactor);
 }

@@ -67,6 +67,10 @@ void pt_client_reset(pt_client_t *client);
  * failure. */
 long pt_open_handles(void);
 
+/* Whether the system keeps the page of this address out of the swap file, and on
+ * Linux also out of core dumps. */
+int pt_is_kept_in_memory(const void *address);
+
 /* Whether the calling thread's stack holds these bytes, including the part
  * below the current frame, where finished calls leave what they did not wipe.
  * `pattern` must not be on the stack itself. Returns 1, 0, or -1 if the stack

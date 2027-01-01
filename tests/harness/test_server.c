@@ -27,6 +27,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* No test waits for this one. Under valgrind a client that does not read may be
+ * silent for longer than the daemon's own default. */
+#define IDLE_MS 600000
+
 static const uint8_t token[PLUNG_TOKEN_BYTES] = {7U, 1U, 2U, 3U};
 
 /* ---- server ---- */
@@ -117,6 +121,7 @@ static int start_reactor(pt_server_t *server) {
   memset(&opts, 0, sizeof(opts));
   memcpy(auth.token, token, sizeof(token));
   opts.auth = &auth;
+  opts.idle_timeout_ms = IDLE_MS;
   opts.ready_handler = plung_engine_submit;
   opts.ready_pull = plung_engine_pull;
   opts.closed_handler = plung_engine_closed;
