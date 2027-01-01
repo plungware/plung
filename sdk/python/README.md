@@ -1,16 +1,44 @@
-# sdk/python — placeholder (Phase 4)
+# plung for Python
 
-The Python SDK is the reference implementation for every other SDK. It arrives
-in Phase 4 (`docs/v1/roadmap/phase-4-python-sdk-e2e.md`) and will contain:
+A [PEP 249](https://peps.python.org/pep-0249/) driver for
+[plung](https://github.com/plungware/plung), the daemon that encrypts selected
+columns of an SQLite database, with a dialect for SQLAlchemy and a backend for
+Django. The package speaks the daemon's protocol on loopback and contains no
+cryptography.
 
-- PEP 249 DB-API driver replacement,
-- framing client over loopback TCP (**no crypto**; see decisions.md #2),
-- conformance runner against `tests/conformance/` golden vectors.
+```python
+import plung
 
-Until then this directory holds only this README. The build wiring
-(`PLUNG_BUILD_SDK_PYTHON`, off by default) exists in the root
-`CMakeLists.txt`.
+connection = plung.connect(port=7000, token_file="plung.token")
+with connection, connection.cursor() as cursor:
+    cursor.execute("INSERT INTO people(email) VALUES (?)", ("ada@example.org",))
+```
 
-**License:** the SDKs are MIT and the C core is Apache-2.0. The dual-license
-intent is recorded in `docs/v1/README.md` and will be reviewed at the Phase 7
-NOTICE pass.
+**plung is in development and not ready for real data.**
+
+- Python 3.11 or newer on Linux or Windows, no dependencies.
+- Optional: SQLAlchemy 2.0 and 2.1, Django 5.2 and 6.1, FastAPI through
+  SQLAlchemy.
+- The [guide](https://github.com/plungware/plung/blob/main/docs/python.md)
+  covers installation, types, transactions, errors and the frameworks.
+  [examples](examples) has three small programs.
+
+## Work on the SDK
+
+| Path | Contents |
+| --- | --- |
+| `src/plung/_wire.py`, `_types.py` | frames and values, written from the [wire specification](https://github.com/plungware/plung/blob/main/docs/v1/wire-spec.md) |
+| `src/plung/_connection.py` | connections, cursors, transactions |
+| `src/plung/_sql.py` | finds named parameters and statements that write |
+| `src/plung/_token.py`, `_token_windows.py` | reads and checks the token file |
+| `src/plung/sqlalchemy.py`, `src/plung/django/` | the frameworks |
+| `requirements/` | pinned tools for tests, checks and the build; the `.in` files are the input, the first lines of the `.txt` files the command |
+
+The tests are in `tests/python/sdk` and the vectors for every SDK in
+`tests/conformance` of the repository. The
+[development guide](https://github.com/plungware/plung/blob/main/docs/development.md#python-sdk)
+says how to run them.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The daemon is Apache-2.0.

@@ -3,8 +3,9 @@
 ## Status
 
 plung is not ready for real data. The daemon runs statements and encrypts
-columns, but an operator has no command yet to say which columns, there is no
-audit log and no SDK, and nothing has been released.
+columns, and Python applications can use it through an SDK. But an operator has
+no command yet to say which columns, there is no audit log, and nothing has been
+released.
 
 - **Phase 0 (foundation)**: build system, CI, coding standards and test
   harness, and the pipeline for the API documentation and the container image,
@@ -19,11 +20,13 @@ audit log and no SDK, and nothing has been released.
   clients on worker threads, encrypts parameters and decrypts results of
   protected columns, and refuses every statement whose use of a protected
   column it cannot tell for certain.
+- **Phase 4 (Python SDK)**: a PEP 249 driver, SQLAlchemy and Django support, and
+  test vectors of the protocol for every later SDK. The
+  [guide](python.md) shows how to use it.
 
-Two parts of plung have no implementation yet
-([roadmap](v1/roadmap/README.md)): the Python SDK (Phase 4), and the audit log
-and `plungctl` (Phase 5). Until Phase 5 a policy can only be set by the test
-tool described [below](#a-daemon-for-tests).
+The audit log and `plungctl` have no implementation yet
+([Phase 5](v1/roadmap/phase-5-audit-and-ctl.md)). Until then a policy can only be
+set by the test tool described [below](#a-daemon-for-tests).
 
 ## Running the daemon
 
@@ -37,6 +40,8 @@ protected column run as SQLite has them. On a table with protected columns:
 
 - INSERT, UPDATE, DELETE and SELECT on that one table work without a column
   map. Every value for a protected column has to be a parameter or `NULL`.
+- `INSERT ... SELECT` and `ON CONFLICT` on such a table are refused.
+  `INSERT OR REPLACE` works.
 - Other queries, such as joins, need a column map that names the protected
   columns among the results.
 - `=`, `<>`, `IN (?, ?)` and `IS` with a parameter work on deterministic
@@ -116,6 +121,38 @@ The CMake configure step fails with a clear error if a dynamic Windows triplet
 is used, if `PLUNG_WITH_OPENSSL=ON` is set outside vcpkg, or if CMake finds an
 OpenSSL that vcpkg did not build.
 
+### Python SDK
+
+The package is pure Python and can be used without a build; the
+[guide](python.md#2-install-the-package) says how. Its tests run through CTest as
+`python.conformance`, `python.sdk` and `python.sdk_daemon`, with the daemon of the
+same build. They need Python 3.11 or newer and skip a framework that is not
+installed, so install everything in a virtual environment and let CMake use it:
+
+```sh
+python -m venv build/venv && . build/venv/bin/activate
+pip install --require-hashes -r sdk/python/requirements/test.txt \
+  -r sdk/python/requirements/check.txt
+cmake --preset openssl-linux -DPython3_EXECUTABLE="$(which python)"
+cmake --build build/openssl-linux
+PLUNG_REQUIRE_ALL=1 ctest --test-dir build/openssl-linux -R '^python\.'
+```
+
+`PLUNG_REQUIRE_ALL=1` turns a missing package into a failure, as in CI. The
+checks that CI runs besides:
+
+```sh
+ruff check sdk/python tests/python/sdk
+ruff check --config tests/python/sdk/ruff.toml tests/conformance
+ruff format --check sdk/python tests/python/sdk
+ruff format --check --config tests/python/sdk/ruff.toml tests/conformance
+cd sdk/python && mypy --platform linux && mypy --platform win32
+```
+
+`-DPLUNG_BUILD_SDK_PYTHON=ON` also builds the wheel and the source archive, into
+`sdk/python/dist` of the build tree. That needs the packages in
+`sdk/python/requirements/build.txt`.
+
 ### API documentation
 
 The site is generated with [Doxygen](https://www.doxygen.nl) from the public
@@ -172,6 +209,6 @@ for every change. All other builds replay the committed corpus with CTest.
 | `src/transport` | Loopback sockets, frame codec, token auth, connection state machine (Phase 1) |
 | `src/ctl` | `plungctl` CLI (Phase 5) |
 | `include/plung` | Public headers |
-| `sdk/python` | First SDK, PEP 249 (Phase 4) |
+| `sdk/python` | Python SDK: PEP 249 driver, SQLAlchemy dialect, Django backend (Phase 4) |
 | `tests` | CTest unit/integration, conformance, fuzz, perf |
 | `docs/v1` | Normative v1 documentation and roadmap |

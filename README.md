@@ -48,6 +48,8 @@ There is no release yet. Added so far:
 - AES-256-GCM, ChaCha20-Poly1305 and experimental deterministic encryption with
   AES-256-SIV, which allows searching for equal values.
 - Keyring with key rotation and export.
+- [Python SDK](docs/python.md): a PEP 249 driver without dependencies, a dialect
+  for SQLAlchemy, which also serves FastAPI, and a backend for Django.
 - Builds for Linux and Windows, with sanitizer and fuzzing runs in CI.
 - Release pipeline for the API documentation and the container image.
 - Design proposals for v1.1 to v1.8.

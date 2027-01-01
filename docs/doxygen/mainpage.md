@@ -23,9 +23,8 @@ For people who want to run plung.
 
 For people who connect an application to plung.
 
-**No SDK is available yet.** The first one will be for Python
-([roadmap](../v1/roadmap/phase-4-python-sdk-e2e.md)). Until then:
-
+- [Python SDK](../python.md): a driver for Python with support for SQLAlchemy,
+  Django and FastAPI.
 - [What clients can do](../development.md#what-clients-can-do): the statements
   that the daemon accepts, and its limits.
 

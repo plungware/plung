@@ -191,5 +191,6 @@ column uses the experimental deterministic mode.
 - [Upgrading and going back](upgrade.md): what happens to the database when you
   install another version.
 - [What clients can do](development.md#what-clients-can-do): supported
-  statements and limits. There is no SDK yet.
+  statements and limits.
+- [Python SDK](python.md): connect an application.
 - [Security model](v1/security.md): what plung protects against and what not.

@@ -154,7 +154,7 @@ The `PREPARE` payload contains:
 
 - The daemon caches prepared statements **daemon-side** and returns a handle: `stmt_id` as `uint32`.
 - Cache is **per connection, LRU, capacity 256**. Evicting a `stmt_id` invalidates it; re-`PREPARE` assigns a fresh handle.
-- `CLOSE` releases a handle explicitly; closing a connection releases all of its handles.
+- `CLOSE` releases a handle explicitly; closing a connection releases all of its handles. `CLOSE` has no answer. With `stmt_id` `0xFFFFFFFF`, which is never a handle, it closes the connection.
 - `EXEC` references the statement by `stmt_id`; an unknown/evicted `stmt_id` yields `INTERNAL` (per-statement).
 
 ### 8.1 `PREPARED` payload
@@ -253,7 +253,7 @@ if no overlap  →  ERR VERSION_MISMATCH (FATAL_CONN)
 | --- | --- |
 | `HELLO` | `client_min(u16)`, `client_max(u16)` |
 | `AUTH` | `token` (32 raw bytes) |
-| `AUTH_OK` | `server_version(u16)`, `conn_id(u32)` |
+| `AUTH_OK` | `server_version(u16)`, the version chosen for the session (§11); `conn_id(u32)` |
 | `PREPARE` | stmt text + column map (§7.1) |
 | `PREPARED` | `stmt_id(u32)`, `param_count(u16)`, `column_count(u16)` + column names as tagged strings (§8.1) |
 | `EXEC` | `stmt_id(u32)` + tagged parameters in order (§5) |

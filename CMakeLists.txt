@@ -39,6 +39,9 @@ endif()
 # Module directories each define their own target skeleton; phases add
 # subdirectories here as they land.
 add_subdirectory(src)
+if(PLUNG_BUILD_SDK_PYTHON)
+  add_subdirectory(sdk/python)
+endif()
 
 if(PLUNG_BUILD_TESTS)
   enable_testing()

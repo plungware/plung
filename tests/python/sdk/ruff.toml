@@ -1,0 +1,11 @@
+# The rules of the SDK, without those that make no sense in tests.
+extend = "../../../sdk/python/pyproject.toml"
+
+[lint]
+extend-ignore = [
+  "E402", # conftest.py and Django's settings have to come before imports
+  "PT012", "PT018", "S101", "S105", "S106", "S603", "S607", "S608",
+]
+
+[lint.isort]
+known-first-party = ["conftest", "demo", "fake_daemon", "plung", "plung_daemon", "vectors"]

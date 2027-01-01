@@ -1,0 +1,3 @@
+# Builds the package (pyproject.toml, [build-system]).
+build
+flit-core

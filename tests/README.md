@@ -22,10 +22,12 @@ ctest --test-dir build/debug --output-on-failure
 | `harness/toy_crypto.h`, `harness/test_db.h`, `harness/test_server.h` | A crypto backend for builds without OpenSSL, which protects nothing; databases and message payloads; the complete daemon inside a test, with a record of the security events it reports |
 | `harness/policy_tool.c` | `plung_test_policy`: sets the rule of a column from outside a test. The shipped programs have no command for it before Phase 5 |
 | `integration/` | Tests over real loopback sockets, registered as `integration.<name>`: the I/O shim, the reactor (single thread, injected clock) the echo server (reactor on its own thread), and the complete daemon with its workers, writer and database. `layout_check.cmake` guards the directory tree, `static_openssl_check.cmake` the static OpenSSL linkage, `openssl_boundary_check.cmake` that OpenSSL is included in `src/crypto/backends/` only |
-| `conformance/` | Golden wire vectors shared with every SDK (Phase 4) |
+| `harness/codec_tool.c` | `plung_test_codec`: decodes and encodes the conformance vectors with the daemon's own codec |
+| `conformance/` | [Wire vectors](conformance/README.md) as data files, for every SDK |
 | `fuzz/` | libFuzzer harnesses with dictionary and committed corpus: the frame parser with the connection state machine, the SQL parser with the check of statements, and the policy loader. Each harness lands with its parser, not later. Builds without libFuzzer replay the corpus as `fuzz.<name>.replay` |
 | `perf/` | Benchmarks (post-v1) |
-| `python/` | pytest tests; `python.smoke` proves pytest runs through ctest, `python.daemon` starts the real `plung` and `plungctl` and talks to them with an independent client. `plung_daemon.py` is the way to start a daemon with a database, a policy and secrets, for any Python test. The Phase 4 SDK grows here |
+| `python/` | pytest tests; `python.smoke` proves pytest runs through ctest, `python.daemon` starts the real `plung` and `plungctl` and talks to them with an independent client. `plung_daemon.py` is the way to start a daemon with a database, a policy and secrets, for any Python test |
+| `python/sdk/` | Tests of the Python SDK. `python.conformance` runs the wire vectors against the SDK and the C codec, `python.sdk` needs no daemon, and `python.sdk_daemon` uses a real one, also through SQLAlchemy, FastAPI and Django; `test_demo.py` looks into the database file |
 
 ## Conventions
 

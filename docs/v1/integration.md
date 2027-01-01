@@ -25,7 +25,7 @@ Each SDK presents the idiomatic driver interface of its target language so appli
 
 ### 2.1 Python — PEP 249 (first / reference)
 
-The Python SDK is the reference implementation. It implements PEP 249 (DB-API 2.0):
+The Python SDK is the reference implementation. It implements PEP 249 (DB-API 2.0). The [guide](../python.md) shows how to use it:
 
 ```python
 import plung  # PEP 249 module
@@ -85,6 +85,7 @@ The SDK declares an **ordered** column map at `PREPARE`. Rules by statement type
 Details:
 
 - Each entry is `table.column` (a dotted, lowercase name) or `null` for unmapped.
+- A statement on a single table may come without a map, because the daemon can read it for certain. A query on several tables that returns protected columns is refused without one.
 - Order is significant: entry *i* corresponds to parameter/result position *i*.
 - The map is the primary mapping mechanism; the daemon's minimal C SQL parser is only a fallback (see [decisions.md](decisions.md) §3).
 - The same rules are encoded on the wire in [wire-spec.md](wire-spec.md) §7.

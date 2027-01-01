@@ -1,7 +1,7 @@
 # tests — CTest is the runner (locked for v1, roadmap/phase-0-foundation.md).
 # C tests live in unit/ and integration/ behind the thin
 # harness wrapper tests/harness/plung_test.h, fuzz targets in fuzz/; Python
-# uses pytest, here for the daemon executable and later for sdk/python.
+# uses pytest, for the daemon executable and for sdk/python.
 
 if(NOT PLUNG_BUILD_TESTS)
   return()
@@ -30,6 +30,10 @@ target_link_libraries(plung_test_server PUBLIC plung_test_db plung_engine plung_
 add_executable(plung_test_policy harness/policy_tool.c)
 plung_set_target_flags(plung_test_policy)
 target_link_libraries(plung_test_policy PRIVATE plung_test_db)
+# The daemon's codec as a program, to compare the conformance vectors with it.
+add_executable(plung_test_codec harness/codec_tool.c)
+plung_set_target_flags(plung_test_codec)
+target_link_libraries(plung_test_codec PRIVATE plung_transport)
 if(PLUNG_WITH_OPENSSL)
   set(_plung_daemon plung)
 else()
@@ -64,9 +68,9 @@ add_test(NAME openssl_boundary_selftest
     "-DPLUNG_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/openssl_boundary"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/openssl_boundary_selftest.cmake")
 
-# Python tests: a smoke test that proves pytest runs through ctest, and the
-# daemon test, which starts the real executable and speaks the protocol with
-# its own small client. sdk/python grows on this wiring in Phase 4.
+# Python tests: a smoke test that proves pytest runs through ctest, the daemon
+# test, which starts the real executable and speaks the protocol with its own
+# small client, and the tests of sdk/python.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
   execute_process(
@@ -88,6 +92,31 @@ if(Python3_Interpreter_FOUND)
               "${CMAKE_CURRENT_SOURCE_DIR}/python/test_daemon.py"
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/python")
     set_tests_properties(python.daemon PROPERTIES TIMEOUT 600)
+    # The SDK: the conformance vectors, what needs no daemon, and the rest. The
+    # frameworks are optional unless PLUNG_REQUIRE_ALL is in the environment.
+    if(Python3_VERSION VERSION_GREATER_EQUAL 3.11)
+      set(_plung_sdk_tests "${CMAKE_CURRENT_SOURCE_DIR}/python/sdk")
+      function(plung_add_sdk_test name)
+        list(TRANSFORM ARGN PREPEND "${_plung_sdk_tests}/test_")
+        list(TRANSFORM ARGN APPEND ".py")
+        add_test(NAME ${name}
+          COMMAND "${CMAKE_COMMAND}" -E env
+                  "PLUNG_BIN=$<TARGET_FILE:plung>"
+                  "PLUNG_DAEMON_BIN=$<TARGET_FILE:${_plung_daemon}>"
+                  "PLUNG_POLICY_BIN=$<TARGET_FILE:plung_test_policy>"
+                  "PLUNG_CODEC_BIN=$<TARGET_FILE:plung_test_codec>"
+                  "PLUNG_SDK_DIST=${PLUNG_SDK_PYTHON_DIST}"
+                  "PYTHONDONTWRITEBYTECODE=1"
+                  "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider ${ARGN}
+          WORKING_DIRECTORY "${_plung_sdk_tests}")
+        set_tests_properties(${name} PROPERTIES TIMEOUT 900)
+      endfunction()
+      plung_add_sdk_test(python.conformance conformance)
+      plung_add_sdk_test(python.sdk connection package sql token types wire)
+      plung_add_sdk_test(python.sdk_daemon statements demo sqlalchemy fastapi django)
+    else()
+      message(STATUS "plung: the Python SDK needs Python 3.11; its tests are not registered")
+    endif()
   else()
     message(STATUS "plung: pytest not available to ${Python3_EXECUTABLE}; "
                    "Python tests not registered (pip install pytest)")

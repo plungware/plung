@@ -1,0 +1,6 @@
+# Linter, type checker and what they need to understand the code.
+ruff
+mypy
+django-stubs
+fastapi
+sqlalchemy

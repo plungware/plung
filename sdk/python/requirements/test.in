@@ -1,0 +1,9 @@
+# What the tests need. Python 3.11 gets the oldest supported release series of
+# each framework, all others the newest.
+pytest
+fastapi
+httpx
+sqlalchemy>=2.0,<2.1 ; python_version < "3.12"
+sqlalchemy>=2.1,<2.2 ; python_version >= "3.12"
+django>=5.2,<5.3 ; python_version < "3.12"
+django>=6.1,<6.2 ; python_version >= "3.12"

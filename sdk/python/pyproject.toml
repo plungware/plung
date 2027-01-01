@@ -1,0 +1,65 @@
+[build-system]
+requires = ["flit_core >=3.12,<5"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "plung"
+description = "PEP 249 driver for plung, which encrypts selected columns of an SQLite database"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "The plung contributors" }]
+keywords = ["database", "encryption", "sqlite", "dbapi", "pep249"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Database",
+  "Typing :: Typed",
+]
+dependencies = [] # the standard library only, on purpose
+dynamic = ["version"]
+
+[project.optional-dependencies]
+sqlalchemy = ["sqlalchemy >=2.0,<2.2"]
+django = ["django >=5.2,<6.2"]
+fastapi = ["fastapi >=0.115", "sqlalchemy >=2.0,<2.2"]
+
+[project.urls]
+Repository = "https://github.com/plungware/plung"
+
+[project.entry-points."sqlalchemy.dialects"]
+plung = "plung.sqlalchemy:PlungDialect"
+
+[tool.ruff]
+line-length = 95
+target-version = "py311"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["A", "B", "C4", "E", "F", "I", "N", "PIE", "PT", "RET", "RUF", "S", "SIM", "UP", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+# Names that PEP 249 asks for.
+"src/plung/__init__.py" = ["A004", "N802"]
+"src/plung/_errors.py" = ["A001", "N818"]
+"src/plung/_types.py" = ["N818"]
+# Class attributes as Django and SQLAlchemy want them.
+"src/plung/django/base.py" = ["RUF012"]
+"src/plung/sqlalchemy.py" = ["RUF012"]
+# Django's settings have to come before its models.
+"examples/django_demo.py" = ["E402"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+mypy_path = "src"
+packages = ["plung"]

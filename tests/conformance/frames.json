@@ -1,0 +1,46 @@
+{
+ "client": [
+  {"name": "version range", "message": "HELLO", "client_min": 256, "client_max": 256, "frame": "00000006010101000100"},
+  {"name": "version range with minor versions", "message": "HELLO", "client_min": 256, "client_max": 515, "frame": "00000006010101000203"},
+  {"name": "token", "message": "AUTH", "token": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "frame": "000000220102000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"},
+  {"name": "statement without a column map", "message": "PREPARE", "sql": "SELECT 1", "column_map": [], "frame": "0000001001040000000853454c45435420310000"},
+  {"name": "statement with a column map", "message": "PREPARE", "sql": "SELECT u.ssn, count(*) FROM users u JOIN o ON o.u = u.id", "column_map": ["users.ssn", null], "frame": "0000004f01040000003853454c45435420752e73736e2c20636f756e74282a292046524f4d2075736572732075204a4f494e206f204f4e206f2e75203d20752e69640002030000000975736572732e73736e00"},
+  {"name": "statement in UTF-8", "message": "PREPARE", "sql": "SELECT '\u20ac'", "column_map": [], "frame": "0000001401040000000c53454c4543542027e282ac270000"},
+  {"name": "no parameters", "message": "EXEC", "stmt_id": 16909060, "parameters": [], "frame": "00000006010601020304"},
+  {"name": "one parameter of each type", "message": "EXEC", "stmt_id": 16909060, "parameters": [{"type": "null"}, {"type": "int64", "value": "-9223372036854775808"}, {"type": "float64", "bits": "7ff8000000000000"}, {"type": "string", "value": "\ud7ff\ue000\udbff\udfff"}, {"type": "bytes", "value": "00ff80c328"}, {"type": "bool", "value": true}, {"type": "datetime", "micros": "253402300799999999", "text": "9999-12-31T23:59:59.999999Z"}, {"type": "decimal", "unscaled": "-9223372036854775808", "scale": 18}, {"type": "date", "days": 2932896, "text": "9999-12-31"}], "frame": "0000004c01060102030400018000000000000000027ff8000000000000030000000aed9fbfee8080f48fbfbf040000000500ff80c3280501060384440ccc735fff0780000000000000001208002cc0a0"},
+  {"name": "close a statement", "message": "CLOSE", "stmt_id": 16909060, "frame": "00000006010901020304"}
+ ],
+ "daemon": [
+  {"name": "version range", "message": "HELLO", "daemon_min": 256, "daemon_max": 256, "frame": "00000006010101000100"},
+  {"name": "logged in", "message": "AUTH_OK", "server_version": 256, "conn_id": 4294967294, "frame": "0000000801030100fffffffe"},
+  {"name": "statement without a result", "message": "PREPARED", "stmt_id": 16909060, "param_count": 3, "columns": [], "frame": "0000000a01050102030400030000"},
+  {"name": "columns, two with the same name", "message": "PREPARED", "stmt_id": 16909060, "param_count": 65535, "columns": ["id", "na\u00efve", "id", ""], "frame": "00000028010501020304ffff00040300000002696403000000066e61c3af7665030000000269640300000000"},
+  {"name": "two rows of two columns", "message": "ROWS", "column_count": 2, "rows": [[{"type": "int64", "value": "1"}, {"type": "null"}], [{"type": "int64", "value": "2"}, {"type": "string", "value": "x"}]], "frame": "0000001d0107000201000000000000000100010000000000000002030000000178"},
+  {"name": "no rows", "message": "DONE", "row_count": "0", "frame": "0000000a01080000000000000000"},
+  {"name": "largest number of rows", "message": "DONE", "row_count": "18446744073709551615", "frame": "0000000a0108ffffffffffffffff"},
+  {"name": "error AUTH_FAILED", "message": "ERR", "code": 1, "code_name": "AUTH_FAILED", "fatal": true, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a00010100147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error VERSION_MISMATCH", "message": "ERR", "code": 2, "code_name": "VERSION_MISMATCH", "fatal": true, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a00020100147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error FRAME_TOO_LARGE", "message": "ERR", "code": 3, "code_name": "FRAME_TOO_LARGE", "fatal": true, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a00030100147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error POLICY_TAMPERED", "message": "ERR", "code": 4, "code_name": "POLICY_TAMPERED", "fatal": true, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a00040100147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error RATE_LIMITED", "message": "ERR", "code": 5, "code_name": "RATE_LIMITED", "fatal": false, "retryable": true, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a00050200147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error DB_ERROR", "message": "ERR", "code": 6, "code_name": "DB_ERROR", "fatal": false, "retryable": true, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a00060200147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error POLICY_MAP_UNAVAILABLE", "message": "ERR", "code": 7, "code_name": "POLICY_MAP_UNAVAILABLE", "fatal": false, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a00070000147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error DECRYPT_FAILED", "message": "ERR", "code": 8, "code_name": "DECRYPT_FAILED", "fatal": false, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a00080000147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error NOT_SEARCHABLE", "message": "ERR", "code": 9, "code_name": "NOT_SEARCHABLE", "fatal": false, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a00090000147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error INTERNAL", "message": "ERR", "code": 10, "code_name": "INTERNAL", "fatal": false, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a000a0000147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error CONSTRAINT_FAILED", "message": "ERR", "code": 11, "code_name": "CONSTRAINT_FAILED", "fatal": false, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a000b0000147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error TXN_ROLLED_BACK", "message": "ERR", "code": 12, "code_name": "TXN_ROLLED_BACK", "fatal": false, "retryable": false, "msg": "text for an operator", "stmt_id": 4294967295, "frame": "0000001f010a000c0000147465787420666f7220616e206f70657261746f72ffffffff"},
+  {"name": "error about a statement", "message": "ERR", "code": 9, "code_name": "NOT_SEARCHABLE", "fatal": false, "retryable": false, "msg": "", "stmt_id": 5, "frame": "0000000b010a000900000000000005"}
+ ],
+ "invalid": [
+  {"name": "length without room for version and type", "frame": "0000000101"},
+  {"name": "length zero", "frame": "00000000"},
+  {"name": "one byte above 1 MiB", "frame": "001000010107"},
+  {"name": "largest length", "frame": "ffffffff0107"},
+  {"name": "version 0", "frame": "0000000a00080000000000000000"},
+  {"name": "version 2", "frame": "0000000a02080000000000000000"},
+  {"name": "type 0x00", "frame": "000000020100"},
+  {"name": "type 0x0b", "frame": "00000002010b"},
+  {"name": "type 0xff", "frame": "0000000201ff"}
+ ]
+}
