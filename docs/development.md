@@ -236,7 +236,8 @@ nothing that it has published is replaced later.
 1. In one change, set the version, and correct every sentence that is only true before
    the release: in the documentation, the changelog and `docs/releases/`. CI refuses
    the change while a known one is left.
-2. Run everything for that commit on `main`, also the nightly jobs. Fill in the
+2. Run everything for that commit on `main`, also what otherwise runs at night:
+   `gh workflow run ci.yml --ref main`. Fill in the
    [release clearance](v1/release-clearance.md) for it, with links to the runs, and sign.
    Only this file may change between the commit that was checked and the tag.
 3. Make the signed tag `vMAJOR.MINOR.PATCH` on `main` and push it. The pipeline runs

@@ -1,9 +1,12 @@
 name: CI
 
 # Runs once per event: pipeline.yml calls this workflow for every push, pull
-# request and release tag. Only the scheduled runs start it directly.
+# request and release tag. The scheduled runs start it directly, and so does a
+# maintainer who needs every check for one commit, the nightly ones as well, before
+# a release. It only checks; nothing here can publish.
 on:
   workflow_call:
+  workflow_dispatch:
   schedule:
     # Nightly: valgrind memcheck and long fuzz runs.
     - cron: '17 3 * * *'
@@ -167,7 +170,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TARGET: ${{ matrix.target }}
-      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '1800' || '60' }}
+      FUZZ_SECONDS: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '1800' || '60' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -565,12 +568,14 @@ jobs:
           clang-tidy -p build/${{ matrix.preset }} --warnings-as-errors='*' "${files[@]}"
 
   # ---------------------------------------------------------------------------
-  # Valgrind memcheck: nightly, and for every release tag; without a crypto
-  # backend and with OpenSSL.
+  # Valgrind memcheck: nightly, before a release, and for every release tag;
+  # without a crypto backend and with OpenSSL.
   # ---------------------------------------------------------------------------
   valgrind:
     name: valgrind (${{ matrix.preset }})
-    if: github.event.schedule == '17 3 * * *' || github.ref_type == 'tag'
+    if: >-
+      github.event.schedule == '17 3 * * *' || github.event_name == 'workflow_dispatch'
+      || github.ref_type == 'tag'
     strategy:
       fail-fast: false
       matrix:
