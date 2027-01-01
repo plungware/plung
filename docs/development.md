@@ -2,10 +2,8 @@
 
 ## Status
 
-plung is not ready for real data. The daemon runs statements and encrypts
-columns, and Python applications can use it through an SDK. But an operator has
-no command yet to say which columns, there is no audit log, and nothing has been
-released.
+plung is not ready for real data. The daemon, its tool `plungctl` and the Python
+SDK work, but nothing has been released.
 
 - **Phase 0 (foundation)**: build system, CI, coding standards and test
   harness, and the pipeline for the API documentation and the container image,
@@ -23,15 +21,14 @@ released.
 - **Phase 4 (Python SDK)**: a PEP 249 driver, SQLAlchemy and Django support, and
   test vectors of the protocol for every later SDK. The
   [guide](python.md) shows how to use it.
-
-The audit log and `plungctl` have no implementation yet
-([Phase 5](v1/roadmap/phase-5-audit-and-ctl.md)). Until then a policy can only be
-set by the test tool described [below](#a-daemon-for-tests).
+- **Phase 5 (audit log and plungctl)**: security events in a hash-chained log
+  in the database, and the commands for operators: `policy`, `rotate`, `audit`,
+  `inspect` and `doctor`.
 
 ## Running the daemon
 
 The [installation guide](installation.md) creates the secrets and the database
-and starts the daemon, on Linux and Windows.
+and starts the daemon, on Linux and Windows. It also describes `plungctl`.
 
 ### What clients can do
 
@@ -67,6 +64,21 @@ Limits, so that one client cannot block the others:
 There is one writer. `BEGIN` of any kind takes it until the end of the
 transaction, so other clients can read meanwhile but not write.
 
+### Events
+
+Every part of the daemon reports security events through a `plung_event_fn`
+([plung_event.h](../include/plung/plung_event.h)). It puts them into a queue in
+memory ([plung_auditor.h](../include/plung/plung_auditor.h)) and returns at
+once. The writer thread takes them out between two statements of clients, never
+during a client's transaction, and appends them to the chain in a transaction of
+their own ([plung_audit.h](../include/plung/plung_audit.h) describes its format).
+`plungctl` appends to the same chain. Both read the last hash inside the
+transaction that writes the next one, so they can work side by side.
+
+An event has no field for a value.
+[tests/python/test_canary.py](../tests/python/test_canary.py) searches
+everything that plung prints, answers and logs for values it was given.
+
 ### A daemon for tests
 
 [tests/python/plung_daemon.py](../tests/python/plung_daemon.py) creates the
@@ -81,8 +93,8 @@ export PLUNG_POLICY_BIN=$PWD/build/openssl-linux/tests/plung_test_policy
 
 `plung_test_policy DATABASE MASTER_KEY_FILE TABLE.COLUMN MODE` sets the rule of
 one column (`random`, `deterministic` or `plaintext`) and encrypts or decrypts
-the values that are there. It is for tests, with the daemon stopped. The table
-and the column must exist.
+the values that are there. It is for tests; operators use `plungctl policy set`.
+The table and the column must exist, and the daemon must be stopped.
 
 ## Building
 
@@ -193,21 +205,21 @@ build/fuzz/tests/fuzz/fuzz_frame_parser -max_total_time=60 \
   -dict=tests/fuzz/frame_parser.dict build/fuzz/work tests/fuzz/corpus/frame_parser
 ```
 
-The other targets are `sql_parser` and `policy_loader`. CI runs each of them
-for every change. All other builds replay the committed corpus with CTest.
+The other targets are `sql_parser`, `policy_loader` and `audit_log`. CI runs each
+of them for every change. All other builds replay the committed corpus with CTest.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `src/core` | Daemon entry point, reactor, worker threads and writer, error model, threads, version + alloc helpers |
+| `src/core` | Daemon entry point, reactor, worker threads and writer, queue of the audit log, error model, threads, version + alloc helpers |
 | `src/transform` | SQL parser, check of statements, encryption of parameters and decryption of rows, policy changes |
 | `src/policy` | Signed policy and its storage, snapshots, setting up and upgrading the database |
 | `src/crypto/backends` | OpenSSL + DET backends behind a facade vtable (Phase 2) |
 | `src/keyring` | Master key source, HKDF keyring (Phase 2) |
-| `src/db` | SQLite connections, meta tables, backup |
+| `src/db` | SQLite connections, meta tables, audit log, backup |
 | `src/transport` | Loopback sockets, frame codec, token auth, connection state machine (Phase 1) |
-| `src/ctl` | `plungctl` CLI (Phase 5) |
+| `src/ctl` | `plungctl`: one file per group of commands, and `options.c` for the command line |
 | `include/plung` | Public headers |
 | `sdk/python` | Python SDK: PEP 249 driver, SQLAlchemy dialect, Django backend (Phase 4) |
 | `tests` | CTest unit/integration, conformance, fuzz, perf |

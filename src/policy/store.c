@@ -319,6 +319,26 @@ static int load(sqlite3 *db, const uint8_t master_key[PLUNG_KEY_LEN], const plun
   return (rc == PLUNG_OK) ? check_columns(db, *policy) : rc;
 }
 
+int plung_store_load(struct sqlite3 *db, const uint8_t master_key[PLUNG_KEY_LEN],
+                     const plung_schema_t *schema, plung_policy_t **policy) {
+  uint32_t version = 0U;
+  int rc = plung_schema_version(db, &version);
+
+  *policy = NULL;
+  if (rc != PLUNG_OK) {
+    return rc;
+  }
+  if (version != schema->version) {
+    return (version > schema->version) ? PLUNG_ERR_UNSUPPORTED : PLUNG_ERR_STATE;
+  }
+  rc = load(db, master_key, schema, policy);
+  if (rc != PLUNG_OK) {
+    plung_policy_destroy(*policy);
+    *policy = NULL;
+  }
+  return rc;
+}
+
 int plung_store_open(const char *path, const uint8_t master_key[PLUNG_KEY_LEN],
                      const plung_schema_t *schema, plung_policy_t **policy) {
   uint32_t version = 0U;

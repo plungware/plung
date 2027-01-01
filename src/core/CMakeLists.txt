@@ -23,6 +23,7 @@ plung_set_target_flags(plung_reactor)
 target_link_libraries(plung_reactor PUBLIC plung_transport)
 
 add_library(plung_engine STATIC
+  auditor.c
   engine.c
   engine_run.c
   session.c

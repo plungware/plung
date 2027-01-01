@@ -41,8 +41,11 @@ There is no release yet. Added so far:
   one in an unclear way is refused. Transactions, streamed results and time
   limits.
 - Policy that is verified at every start; a change of the policy and the
-  re-encryption of the data happen in one transaction. There is no command for
-  operators to change it yet.
+  re-encryption of the data happen in one transaction.
+- `plungctl` for operators: choose the protected columns, change keys, show the
+  verified policy, and check and repair a database.
+- Audit log of security events in the database. It is hash-chained, so changed
+  or missing entries are found, and it contains no values.
 - Setup of a database with `plung --init`, and a checked backup before every
   [upgrade](docs/upgrade.md).
 - AES-256-GCM, ChaCha20-Poly1305 and experimental deterministic encryption with

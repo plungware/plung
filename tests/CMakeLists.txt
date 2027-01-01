@@ -25,7 +25,7 @@ add_library(plung_test_server STATIC harness/test_server.c)
 plung_set_target_flags(plung_test_server)
 target_link_libraries(plung_test_server PUBLIC plung_test_db plung_engine plung_reactor)
 
-# For the Python tests: a way to set a policy, and the daemon itself, in a
+# For the Python tests: a way to set a policy, and the daemon and plungctl, in a
 # build without OpenSSL with the toy backend instead of none.
 add_executable(plung_test_policy harness/policy_tool.c)
 plung_set_target_flags(plung_test_policy)
@@ -36,6 +36,7 @@ plung_set_target_flags(plung_test_codec)
 target_link_libraries(plung_test_codec PRIVATE plung_transport)
 if(PLUNG_WITH_OPENSSL)
   set(_plung_daemon plung)
+  set(_plung_ctl plungctl)
 else()
   set(_plung_daemon plung_test_daemon)
   add_executable(plung_test_daemon
@@ -45,6 +46,13 @@ else()
     harness/toy_crypto.c)
   plung_set_target_flags(plung_test_daemon)
   target_link_libraries(plung_test_daemon PRIVATE plung_reactor plung_engine)
+  set(_plung_ctl plung_test_ctl)
+  add_executable(plung_test_ctl
+    "${PROJECT_SOURCE_DIR}/src/ctl/main.c"
+    harness/test_backends.c
+    harness/toy_crypto.c)
+  plung_set_target_flags(plung_test_ctl)
+  target_link_libraries(plung_test_ctl PRIVATE plung_ctl)
 endif()
 
 add_subdirectory(unit)
@@ -92,6 +100,20 @@ if(Python3_Interpreter_FOUND)
               "${CMAKE_CURRENT_SOURCE_DIR}/python/test_daemon.py"
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/python")
     set_tests_properties(python.daemon PROPERTIES TIMEOUT 600)
+    foreach(_name ctl canary)
+      add_test(NAME python.${_name}
+        COMMAND "${CMAKE_COMMAND}" -E env
+                "PLUNG_BIN=$<TARGET_FILE:plung>" "PLUNGCTL_BIN=$<TARGET_FILE:plungctl>"
+                "PLUNG_DAEMON_BIN=$<TARGET_FILE:${_plung_daemon}>"
+                "PLUNG_CTL_BIN=$<TARGET_FILE:${_plung_ctl}>"
+                "PLUNG_POLICY_BIN=$<TARGET_FILE:plung_test_policy>"
+                "PYTHONDONTWRITEBYTECODE=1"
+                "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+                "${CMAKE_CURRENT_SOURCE_DIR}/python/test_${_name}.py"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/python")
+      # Half a minute, but under valgrind it can take 20 minutes.
+      set_tests_properties(python.${_name} PROPERTIES TIMEOUT 3600)
+    endforeach()
     # The SDK: the conformance vectors, what needs no daemon, and the rest. The
     # frameworks are optional unless PLUNG_REQUIRE_ALL is in the environment.
     if(Python3_VERSION VERSION_GREATER_EQUAL 3.11)

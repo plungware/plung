@@ -1,7 +1,7 @@
 /**
  * @file
  * Security events (docs/v1/security.md §7.2): the place where the parts of the
- * daemon report them, whoever records them.
+ * daemon report them. They end up in the audit log (plung_audit.h).
  *
  * A reporter calls the plung_event_fn it was given. Events carry names and
  * numbers only, never a value, a key or SQL.
@@ -28,9 +28,9 @@ typedef enum plung_event_kind {
   PLUNG_EVENT_MAP_REJECTED,    /**< a statement was refused with POLICY_MAP_UNAVAILABLE */
   PLUNG_EVENT_ENCRYPT_FAIL,    /**< a parameter could not be encrypted */
   PLUNG_EVENT_DECRYPT_FAIL,    /**< a stored value could not be decrypted */
-  PLUNG_EVENT_ROTATE_CHECK,    /**< for plungctl; the daemon does not report it */
-  PLUNG_EVENT_ROTATE_RETIRE,   /**< for plungctl; the daemon does not report it */
-  PLUNG_EVENT_AUDIT_OVERFLOW,  /**< for the audit log itself */
+  PLUNG_EVENT_ROTATE_CHECK,    /**< plungctl looked for old keys */
+  PLUNG_EVENT_ROTATE_RETIRE,   /**< plungctl removed a key */
+  PLUNG_EVENT_AUDIT_OVERFLOW,  /**< events or old entries of the audit log were dropped */
   PLUNG_EVENT_RATE_LIMITED     /**< failed attempts have just blocked authentication */
 } plung_event_kind_t;
 
@@ -42,6 +42,7 @@ typedef struct plung_event {
   uint8_t algo;                    /**< PLUNG_ALGO_*; 0 = not known */
   uint64_t key_id;                 /**< DEK; 0 = not known */
   size_t ct_len;                   /**< length of the ciphertext blob in bytes; 0 = not known */
+  uint64_t count;                  /**< values or events this is about; 0 = not known */
   char column[PLUNG_AAD_MAX + 1u]; /**< "table.column"; empty = not known */
 } plung_event_t;
 

@@ -23,6 +23,7 @@
 #include <plung/plung_status.h>
 #include <plung/plung_store.h>
 
+#include "fuzz_input.h"
 #include "fuzz_target.h"
 #include "test_db.h"
 #include "toy_crypto.h"
@@ -39,47 +40,11 @@
 #define CHANGES_MAX 16
 #define MESSAGE_MAX ((size_t)64U * 1024U)
 
-#define REQUIRE(cond)                                                                              \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      abort();                                                                                     \
-    }                                                                                              \
-  } while (0)
-
 static sqlite3 *db;
 static plung_crypto_key_t auth_key;
 static uint8_t original[MESSAGE_MAX];
 static uint8_t current[MESSAGE_MAX];
 static size_t original_len;
-
-/* ---- reading the input ---- */
-
-typedef struct input {
-  const uint8_t *data;
-  size_t size;
-} input_t;
-
-static uint8_t take_byte(input_t *input) {
-  if (input->size == 0U) {
-    return 0U;
-  }
-  input->size--;
-  return *input->data++;
-}
-
-/* A length byte and as many bytes, or what is left. */
-static plung_bytes_t take_bytes(input_t *input) {
-  size_t len = take_byte(input);
-  plung_bytes_t bytes;
-
-  if (len > input->size) {
-    len = input->size;
-  }
-  bytes = plung_bytes(input->data, len);
-  input->data += len;
-  input->size -= len;
-  return bytes;
-}
 
 /* ---- database ---- */
 

@@ -280,6 +280,50 @@ static void test_rotation(void) {
   PT_CHECK_EQ_INT(PLUNG_ERR_ARG, plung_keyring_lookup(&ring, 1U, NULL));
 }
 
+/* A removed DEK opens nothing any more, and the others are as before. */
+static void test_remove(void) {
+  static plung_keyring_t before;
+  uint8_t blob[VALUE_MAX];
+  plung_crypto_key_t key;
+  uint32_t generation;
+  size_t len;
+
+  new_ring(&ring);
+  PT_CHECK_EQ_INT(PLUNG_OK, add_dek(&ring, 1U));
+  PT_CHECK_EQ_INT(PLUNG_OK, add_dek(&ring, 2U));
+  PT_CHECK_EQ_INT(PLUNG_OK, add_dek(&ring, 3U));
+  PT_CHECK_EQ_INT(PLUNG_OK, plung_keyring_set_primary(&ring, 2U));
+  len = seal_text(&ring, "two", blob);
+  before = ring;
+
+  PT_CHECK_EQ_INT(PLUNG_ERR_NOT_FOUND, plung_keyring_remove_dek(&ring, 4U));
+  PT_CHECK_EQ_INT(PLUNG_ERR_ARG, plung_keyring_remove_dek(NULL, 1U));
+  PT_CHECK(same_ring(&ring, &before));
+
+  PT_CHECK_EQ_INT(PLUNG_OK, plung_keyring_remove_dek(&ring, 1U));
+  PT_CHECK_EQ_INT(2, ring.dek_count);
+  PT_CHECK_EQ_INT(2, ring.primary_key_id);
+  PT_CHECK_EQ_INT(2, ring.deks[0].key_id);
+  PT_CHECK_EQ_INT(3, ring.deks[1].key_id);
+  PT_CHECK(memcmp(ring.deks[1].wrapped, before.deks[2].wrapped, sizeof(before.deks[2].wrapped)) ==
+           0);
+  PT_CHECK(is_all_zero(&ring.deks[2], sizeof(ring.deks[2]))); /* also the wrapped key is gone */
+  PT_CHECK_EQ_INT(PLUNG_ERR_NOT_FOUND, plung_keyring_lookup(&ring, 1U, &key));
+  check_opens(&ring, plung_bytes(blob, len), "two", 2U);
+
+  /* Without the primary one another active DEK takes over, or a retired one. */
+  generation = ring.generation;
+  PT_CHECK_EQ_INT(PLUNG_OK, plung_keyring_remove_dek(&ring, 2U));
+  PT_CHECK_EQ_INT(3, ring.primary_key_id);
+  PT_CHECK(ring.generation != generation);
+  PT_CHECK_EQ_INT(PLUNG_ERR_NOT_FOUND, plung_keyring_lookup(&ring, 2U, &key));
+  PT_CHECK_EQ_INT(PLUNG_OK, plung_keyring_remove_dek(&ring, 3U));
+  PT_CHECK_EQ_INT(0, ring.dek_count);
+  PT_CHECK_EQ_INT(0, ring.primary_key_id);
+  PT_CHECK_EQ_INT(PLUNG_OK, add_dek(&ring, 4U));
+  PT_CHECK_EQ_INT(4, ring.primary_key_id);
+}
+
 static void test_add_refuses(void) {
   static plung_keyring_t before;
 
@@ -868,6 +912,7 @@ int main(void) {
   PT_RUN(test_init_and_destroy);
   PT_RUN(test_many_deks);
   PT_RUN(test_rotation);
+  PT_RUN(test_remove);
   PT_RUN(test_add_refuses);
   PT_RUN(test_wrapped_dek_tampering);
   PT_RUN(test_null_is_not_encrypted);

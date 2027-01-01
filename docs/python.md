@@ -58,21 +58,21 @@ connection.close()
 
 ### 4. Protect columns
 
-Until a column has a rule, its values are stored as they are. **Operators have
-no command for rules yet;** it comes with `plungctl`
-([roadmap](v1/roadmap/phase-5-audit-and-ctl.md)). To try it, build the
-[tool for tests](development.md#a-daemon-for-tests), stop the daemon and run
+Until a column has a rule, its values are stored as they are. Stop the daemon and
+set the rules with
+[`plungctl`](installation.md#choose-the-columns-to-protect), which was built
+together with it:
 
 ```sh
-plung_test_policy data.db plung.key people.email random
-plung_test_policy data.db plung.key people.ssn deterministic
+plungctl policy set people.email random --database data.db --master-key-file plung.key
+plungctl policy set people.ssn deterministic --database data.db --master-key-file plung.key
 ```
 
-It encrypts the values that are there, too. After that the program above works
-as before, without its `CREATE TABLE`, and the file holds ciphertext. Searching for `ssn` still works,
-because equal values have equal ciphertext in the deterministic mode, which is
-experimental. Searching for `email` raises `ProgrammingError` with the code
-`NOT_SEARCHABLE`.
+It encrypts the values that are there, too. Start the daemon again. The program
+above works as before, without its `CREATE TABLE`, and the file holds ciphertext.
+Searching for `ssn` still works, because equal values have equal ciphertext in
+the deterministic mode, which is experimental. Searching for `email` raises
+`ProgrammingError` with the code `NOT_SEARCHABLE`.
 
 [sdk/python/examples](../sdk/python/examples) has this as a program, and the
 same table with FastAPI and with Django.

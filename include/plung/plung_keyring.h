@@ -97,6 +97,13 @@ int plung_keyring_set_primary(plung_keyring_t *kr, uint64_t key_id);
  * another is made primary. Returns PLUNG_ERR_NOT_FOUND for an unknown id. */
 int plung_keyring_retire_dek(plung_keyring_t *kr, uint64_t key_id);
 
+/**
+ * Forget a DEK for good; nothing sealed with it can be opened any more. If it
+ * was primary, another DEK takes its place, an active one if there is any.
+ * Returns PLUNG_ERR_NOT_FOUND for an unknown id.
+ */
+int plung_keyring_remove_dek(plung_keyring_t *kr, uint64_t key_id);
+
 /** Unwrap a DEK of any status; wipe `dek_out` after use. Returns
  * PLUNG_ERR_NOT_FOUND, or PLUNG_ERR_AUTH if the entry was tampered with or
  * wrapped under another master key. `dek_out` is zeroed on failure. */

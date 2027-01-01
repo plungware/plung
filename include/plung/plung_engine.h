@@ -22,10 +22,15 @@
  *     thread;
  *   - a statement that waited too long for its turn fails with a retryable
  *     DB_ERROR.
+ *
+ * As long as the engine exists, its connections keep other programs from
+ * opening the database with PLUNG_DB_EXCLUSIVE, so plungctl cannot change the
+ * policy or the keyring behind it.
  */
 #ifndef PLUNG_ENGINE_H
 #define PLUNG_ENGINE_H
 
+#include <plung/plung_auditor.h>
 #include <plung/plung_change.h>
 #include <plung/plung_conn.h>
 #include <plung/plung_crypto.h>
@@ -70,11 +75,15 @@ typedef struct plung_engine_opts {
   void *log_user;       /**< passed to log unchanged */
   plung_event_fn event; /**< told about the policy and refused statements; may be NULL */
   void *event_user;     /**< passed to event unchanged */
+  /** The audit log, or NULL. The writer thread empties its queue between the
+   * statements of clients. It has to outlive the engine. */
+  plung_auditor_t *auditor;
 } plung_engine_opts_t;
 
 /** Open the connections and start the threads. If the policy has a
  * deterministic column, that mode is enabled and logged. Reports
- * PLUNG_EVENT_POLICY_LOADED on success. */
+ * PLUNG_EVENT_POLICY_LOADED on success. Returns PLUNG_ERR_STATE if the stored
+ * policy is no longer the one in `opts`. */
 int plung_engine_create(const plung_engine_opts_t *opts, plung_engine_t **out);
 /** Stop: running statements are interrupted, open transactions rolled back.
  * Every connection must be gone. Accepts NULL. */

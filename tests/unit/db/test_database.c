@@ -107,6 +107,37 @@ static void test_not_compiled_again(void) {
   plung_db_close(db);
 }
 
+/* Commands of plungctl that change the database rely on this: neither can they
+ * start while anybody has it open, nor the other way round. Between processes
+ * tests/python/test_ctl.py checks it. */
+static void test_exclusive(void) {
+  static const plung_db_role_t others[] = {PLUNG_DB_INSPECT, PLUNG_DB_READER, PLUNG_DB_WRITER,
+                                           PLUNG_DB_EXCLUSIVE};
+  sqlite3 *alone = NULL;
+  size_t i;
+
+  setup();
+  plung_db_close(open_as(PLUNG_DB_WRITER)); /* WAL mode, as plung leaves it */
+  for (i = 0U; i < sizeof(others) / sizeof(others[0]); i++) {
+    sqlite3 *other = open_as(others[i]); /* idle, outside of a transaction */
+
+    PT_CHECK_EQ_INT(PLUNG_ERR_BUSY, plung_db_open(DB, PLUNG_DB_EXCLUSIVE, &alone));
+    PT_CHECK(alone == NULL);
+    PT_CHECK_EQ_INT(0, number(other, "SELECT count(*) FROM t")); /* not disturbed */
+    plung_db_close(other);
+    alone = open_as(PLUNG_DB_EXCLUSIVE);
+    if (others[i] != PLUNG_DB_READER) { /* which opens like a writer, after a wait */
+      PT_CHECK_EQ_INT(PLUNG_ERR_BUSY, plung_db_open(DB, others[i], &other));
+      PT_CHECK(other == NULL);
+    }
+    PT_CHECK_EQ_INT(PLUNG_OK, plung_db_run(alone, "INSERT INTO t VALUES ('x')"));
+    PT_CHECK_EQ_INT(PLUNG_OK, plung_db_run(alone, "DELETE FROM t"));
+    PT_CHECK_EQ_INT(1, number(alone, "PRAGMA secure_delete"));
+    plung_db_close(alone);
+    alone = NULL;
+  }
+}
+
 static void test_new_file(void) {
   const plung_db_new_file_t file = {DB, NULL};
   const plung_db_new_file_t nameless = {NULL, NULL};
@@ -130,6 +161,7 @@ int main(void) {
   PT_RUN(test_nothing_left_behind);
   PT_RUN(test_settings);
   PT_RUN(test_not_compiled_again);
+  PT_RUN(test_exclusive);
   PT_RUN(test_new_file);
   pt_db_remove(DB);
   return pt_report();

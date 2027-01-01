@@ -21,7 +21,8 @@ file system. It checks the reported versions, the user, and that the image
 contains no shell and nothing that looks like a secret. It also checks that the
 daemon refuses to start without a token file, a master key file or a database
 that was set up, and that with all three it listens and stops cleanly on
-`docker stop`. CI runs the same script on every push and pull request.
+`docker stop`. Then `plungctl` has to find nothing wrong with the database. CI
+runs the same script on every push and pull request.
 
 ## What is inside
 
@@ -64,6 +65,16 @@ mode `0600` and must belong to uid 65532, the user inside the container. The
 [installation guide](installation.md#what-the-daemon-needs) describes its content.
 Mount the directory of a database, not the file alone: SQLite keeps two more
 files next to it, and plung puts the backups before an upgrade there.
+
+`plungctl` uses the same volumes. This protects a column while the daemon is
+stopped; see [the guide](installation.md#choose-the-columns-to-protect) for all
+commands:
+
+```sh
+docker run --rm "${options[@]}" --entrypoint /usr/bin/plungctl plung:local \
+  policy set users.ssn random \
+  --database /var/lib/plung/plung.db --master-key-file /run/plung/master_key
+```
 
 plung warns at the start if it could not lock the master key in memory. Allow
 it with `--ulimit memlock=65536` if the host's limit is lower.

@@ -157,6 +157,45 @@ CHANGES = {
 }
 
 
+def field(tag: int, value) -> bytes:
+    content = struct.pack(">Q", value) if isinstance(value, int) else value
+    return struct.pack(">BH", tag, len(content)) + content
+
+
+def entry(seq: int, metadata: bytes, kind: int = 1) -> bytes:
+    return bytes([0, seq, kind, len(metadata)]) + metadata
+
+
+DROPPED = field(8, 2) + field(9, b"\x00" * 32)
+# Changes to an audit log of six entries, see apply() in fuzz_audit_log.c.
+AUDIT_CHANGES = {
+    "none": b"",
+    "fields": entry(3, field(1, 7) + field(2, 0) + field(3, b"t.c") + field(4, 1) + field(5, 1)
+                    + field(6, 40) + field(7, 2), 6),
+    "next": entry(7, field(1, 7)),
+    "unknown-event": entry(6, field(200, b"later"), 99),
+    "unknown-field": entry(6, field(1, 1) + field(200, b"") + field(1, 2)),
+    "cut-head": entry(4, b"\x01\x00"),
+    "cut-field": entry(4, b"\x01\x00\x08abc"),
+    "short-number": entry(4, field(1, b"\x01")),
+    "large-number": entry(4, field(1, 1 << 32) + field(5, 256)),
+    "column-with-zero": entry(4, field(3, b"a\x00b")),
+    "column-too-long": entry(4, field(3, b"c" * 250)),
+    "oldest-gone": bytes([1, 1, 1, 2]),
+    "oldest-gone-with-marker": bytes([1, 1, 1, 2]) + entry(6, DROPPED, 10) + bytes([6, 6, 2]),
+    "gap": bytes([1, 4]),
+    "newest-gone": bytes([1, 6]),
+    "all-gone": b"".join(bytes([1, i]) for i in range(1, 7)),
+    "changed-hash": bytes([2, 4, 31, 1]),
+    "changed-link": bytes([3, 4, 0, 255]),
+    "short-hash": bytes([4, 4, 5]) + b"short",
+    "other-head": bytes([5, 32]) + b"h" * 32,
+    "short-head": bytes([5, 3]) + b"abc",
+    "highest-number": bytes([7, 6, 0]),
+    "negative-number": bytes([7, 1, 1]),
+}
+
+
 def write(target: str, name: str, content: bytes) -> None:
     directory = CORPUS / target
     directory.mkdir(parents=True, exist_ok=True)
@@ -176,6 +215,10 @@ def main() -> None:
         # First byte: whether the changes are signed.
         for suffix, resign in (("raw", 0), ("signed", 1)):
             write("policy_loader", f"{name}-{suffix}", bytes([resign]) + changes)
+    for name, changes in AUDIT_CHANGES.items():
+        # First byte: whether the chain is computed again after the changes.
+        for suffix, rehash in (("raw", 0), ("hashed", 1)):
+            write("audit_log", f"{name}-{suffix}", bytes([rehash]) + changes)
 
 
 if __name__ == "__main__":

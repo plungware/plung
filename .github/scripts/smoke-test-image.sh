@@ -112,4 +112,10 @@ docker stop -t 30 "${daemon}" >/dev/null
 status="$(docker inspect --format '{{.State.ExitCode}}' "${daemon}")"
 [[ "${status}" == 0 ]] || fail "exit status ${status} after docker stop"
 
+# The tool for operators works on the same database, and finds it in order.
+for command in doctor inspect; do
+  run "${mounts[@]}" --entrypoint /usr/bin/plungctl "${image}" "${command}" "${database[@]}" ||
+    fail "plungctl ${command} failed"
+done
+
 echo "smoke test: ${image} OK"

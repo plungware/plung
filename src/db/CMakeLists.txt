@@ -4,6 +4,7 @@
 add_subdirectory(sqlite)
 
 add_library(plung_db STATIC
+  audit_log.c
   db.c
   schema.c
 )
@@ -14,4 +15,5 @@ else()
 endif()
 plung_set_target_flags(plung_db)
 target_include_directories(plung_db PUBLIC "${PROJECT_SOURCE_DIR}/include")
-target_link_libraries(plung_db PUBLIC plung_core plung_sqlite)
+# The audit log is a hash chain.
+target_link_libraries(plung_db PUBLIC plung_core plung_crypto plung_sqlite)

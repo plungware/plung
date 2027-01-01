@@ -215,6 +215,13 @@ static int has_version(const runner_t *runner, uint64_t expected, int *same) {
   return rc;
 }
 
+int run_check_policy(const runner_t *writer, uint64_t version) {
+  int same = 0;
+  int rc = plung_db_status(has_version(writer, version, &same));
+
+  return (rc == PLUNG_OK && !same) ? PLUNG_ERR_STATE : rc;
+}
+
 /* Give the snapshot back; wakes the writer if it waits to free old ones. */
 static void release(const runner_t *runner) {
   if (plung_registry_release(&runner->engine->registry, runner->index)) {

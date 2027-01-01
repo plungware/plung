@@ -5,6 +5,7 @@
 #ifndef PLUNG_TEST_SERVER_H
 #define PLUNG_TEST_SERVER_H
 
+#include <plung/plung_auditor.h>
 #include <plung/plung_engine.h>
 #include <plung/plung_event.h>
 #include <plung/plung_io.h>
@@ -21,6 +22,7 @@
 #define PT_EVENT_KINDS 12U
 
 typedef struct pt_server {
+  plung_auditor_t *auditor; /* gets every event, as in the daemon */
   plung_engine_t *engine;
   plung_reactor_t *reactor;
   plung_wakeup_t wakeup;

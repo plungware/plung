@@ -157,16 +157,25 @@ static int toy_hmac(const uint8_t *key, size_t key_len, plung_bytes_t msg,
   return PLUNG_OK;
 }
 
+static int toy_sha256(plung_bytes_t msg, uint8_t out[PLUNG_SHA256_LEN]) {
+  mixer_t m = start(plung_bytes(NULL, 0U), 6U);
+
+  mix(&m, msg);
+  output(&m, out, PLUNG_SHA256_LEN);
+  return PLUNG_OK;
+}
+
 int pt_register_toy_crypto(void) {
-  static const plung_crypto_backend_t toy = {.name = "toy-insecure-tests-only",
-                                             .caps = PLUNG_CAP_AES_GCM | PLUNG_CAP_CHACHA |
-                                                     PLUNG_CAP_DET | PLUNG_CAP_RNG |
-                                                     PLUNG_CAP_HKDF | PLUNG_CAP_HMAC,
-                                             .seal = toy_seal,
-                                             .open = toy_open,
-                                             .random_bytes = toy_random,
-                                             .hkdf_sha256 = toy_hkdf,
-                                             .hmac_sha256 = toy_hmac};
+  static const plung_crypto_backend_t toy = {
+      .name = "toy-insecure-tests-only",
+      .caps = PLUNG_CAP_AES_GCM | PLUNG_CAP_CHACHA | PLUNG_CAP_DET | PLUNG_CAP_RNG |
+              PLUNG_CAP_HKDF | PLUNG_CAP_HMAC | PLUNG_CAP_SHA256,
+      .seal = toy_seal,
+      .open = toy_open,
+      .random_bytes = toy_random,
+      .hkdf_sha256 = toy_hkdf,
+      .hmac_sha256 = toy_hmac,
+      .sha256 = toy_sha256};
 
   return plung_crypto_register_backend(&toy);
 }

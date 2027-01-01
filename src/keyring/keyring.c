@@ -193,6 +193,39 @@ int plung_keyring_retire_dek(plung_keyring_t *kr, uint64_t key_id) {
   return PLUNG_OK;
 }
 
+/* The DEK that becomes primary when the one before is gone; 0 for an empty
+ * ring. */
+static uint64_t choose_primary(const plung_keyring_t *kr) {
+  uint32_t i;
+
+  for (i = 0U; i < kr->dek_count; i++) {
+    if (kr->deks[i].status == PLUNG_DEK_ACTIVE) {
+      return kr->deks[i].key_id;
+    }
+  }
+  return (kr->dek_count > 0U) ? kr->deks[0].key_id : 0U;
+}
+
+int plung_keyring_remove_dek(plung_keyring_t *kr, uint64_t key_id) {
+  uint32_t i;
+
+  if (kr == NULL) {
+    return PLUNG_ERR_ARG;
+  }
+  i = find_dek(kr, key_id);
+  if (i == kr->dek_count) {
+    return PLUNG_ERR_NOT_FOUND;
+  }
+  kr->dek_count--;
+  memmove(&kr->deks[i], &kr->deks[i + 1U], (size_t)(kr->dek_count - i) * sizeof(kr->deks[0]));
+  plung_memzero(&kr->deks[kr->dek_count], sizeof(kr->deks[0]));
+  if (kr->primary_key_id == key_id) {
+    kr->primary_key_id = choose_primary(kr);
+  }
+  kr->generation++;
+  return PLUNG_OK;
+}
+
 int plung_keyring_lookup(const plung_keyring_t *kr, uint64_t key_id, plung_crypto_key_t *dek_out) {
   uint32_t i;
 

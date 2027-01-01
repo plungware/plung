@@ -1,6 +1,6 @@
 /*
- * OpenSSL EVP backend: AES-256-GCM (default), ChaCha20-Poly1305, HKDF, HMAC
- * and the CSPRNG (security.md §4, decision #6: EVP only). AES-256-SIV is in
+ * OpenSSL EVP backend: AES-256-GCM (default), ChaCha20-Poly1305, HKDF, HMAC,
+ * SHA-256 and the CSPRNG (security.md §4, decision #6: EVP only). AES-256-SIV is in
  * det_siv_backend.c.
  *
  * OpenSSL headers may be included in src/crypto/backends/ only; the CTest
@@ -137,7 +137,7 @@ static int openssl_open(const plung_crypto_key_t *key, const plung_aead_t *aead,
 }
 
 /* ------------------------------------------------------------------ */
-/* Random numbers, HKDF, HMAC                                          */
+/* Random numbers, HKDF, HMAC, SHA-256                                 */
 /* ------------------------------------------------------------------ */
 
 /* Keys come from the generator OpenSSL reserves for secrets, nonces (which
@@ -197,14 +197,27 @@ static int openssl_hmac(const uint8_t *key, size_t key_len, plung_bytes_t msg,
   return PLUNG_OK;
 }
 
+static int openssl_sha256(plung_bytes_t msg, uint8_t out[PLUNG_SHA256_LEN]) {
+  unsigned int written = 0U;
+
+  if (EVP_Digest(msg.ptr, msg.len, out, &written, EVP_sha256(), NULL) != 1 ||
+      written != PLUNG_SHA256_LEN) {
+    plung_memzero(out, PLUNG_SHA256_LEN);
+    return PLUNG_ERR_STATE;
+  }
+  return PLUNG_OK;
+}
+
 static const plung_crypto_backend_t openssl_backend = {
     .name = "openssl-evp",
-    .caps = PLUNG_CAP_AES_GCM | PLUNG_CAP_CHACHA | PLUNG_CAP_RNG | PLUNG_CAP_HKDF | PLUNG_CAP_HMAC,
+    .caps = PLUNG_CAP_AES_GCM | PLUNG_CAP_CHACHA | PLUNG_CAP_RNG | PLUNG_CAP_HKDF | PLUNG_CAP_HMAC |
+            PLUNG_CAP_SHA256,
     .seal = openssl_seal,
     .open = openssl_open,
     .random_bytes = openssl_random_bytes,
     .hkdf_sha256 = plung_openssl_hkdf,
     .hmac_sha256 = openssl_hmac,
+    .sha256 = openssl_sha256,
 };
 
 int plung_crypto_register_default_backends(void) {

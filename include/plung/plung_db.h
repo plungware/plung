@@ -28,7 +28,8 @@ struct sqlite3;
 typedef enum plung_db_role {
   PLUNG_DB_INSPECT = 0, /**< opened read-only; never changes the database file */
   PLUNG_DB_READER,      /**< a worker: write statements fail */
-  PLUNG_DB_WRITER       /**< the one connection that writes; switches the file to WAL mode */
+  PLUNG_DB_WRITER,      /**< the one connection that writes; switches the file to WAL mode */
+  PLUNG_DB_EXCLUSIVE    /**< a writer that shares the database with nobody */
 } plung_db_role_t;
 
 /** How long a connection waits for a lock of another process. */
@@ -38,8 +39,15 @@ typedef enum plung_db_role {
  * a frame of 1 MiB, so larger ones could not be transferred anyway. */
 #define PLUNG_DB_MAX_VALUE (2 * 1024 * 1024)
 
-/** Open an existing database. Returns PLUNG_ERR_IO if it cannot be opened and
- * PLUNG_ERR_DB if it is not usable. Close it with plung_db_close(). */
+/**
+ * Open an existing database. Returns PLUNG_ERR_IO if it cannot be opened and
+ * PLUNG_ERR_DB if it is not usable. Close it with plung_db_close().
+ *
+ * PLUNG_DB_EXCLUSIVE needs that no other connection is open, in this program or
+ * another, even an idle one, and gives PLUNG_ERR_BUSY otherwise; as long as it
+ * is open, every other plung_db_open() gives PLUNG_ERR_BUSY. The lock is one of
+ * the operating system on the database file and ends with the program.
+ */
 int plung_db_open(const char *path, plung_db_role_t role, struct sqlite3 **out);
 /** Close a connection. Every statement must be finalized before. Accepts NULL. */
 void plung_db_close(struct sqlite3 *db);
@@ -119,7 +127,7 @@ int plung_schema_check(struct sqlite3 *db, const plung_schema_t *schema);
 #define PLUNG_META_SCHEMA_VERSION "schema_version" /**< integer */
 #define PLUNG_META_POLICY_VERSION "policy_version" /**< integer; +1 for every change */
 #define PLUNG_META_POLICY_SEAL "policy_seal"       /**< HMAC over the complete policy */
-#define PLUNG_META_AUDIT_HEAD "audit_head"         /**< last hash of the audit chain (Phase 5) */
+#define PLUNG_META_AUDIT_HEAD "audit_head" /**< last hash of the audit log (plung_audit.h) */
 
 /** Read an integer entry of plunged_meta. Returns PLUNG_ERR_TAMPERED if it is
  * missing, negative or not an integer. */

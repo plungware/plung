@@ -49,6 +49,15 @@ int plung_store_create(const char *path, const uint8_t master_key[PLUNG_KEY_LEN]
 int plung_store_open(const char *path, const uint8_t master_key[PLUNG_KEY_LEN],
                      const plung_schema_t *schema, plung_policy_t **policy);
 
+/**
+ * Check a database that is open and load its policy, without changing
+ * anything. The caller has a transaction open. Returns the same as
+ * plung_store_open(), except PLUNG_ERR_STATE for a database of an older
+ * version, which is not upgraded here.
+ */
+int plung_store_load(struct sqlite3 *db, const uint8_t master_key[PLUNG_KEY_LEN],
+                     const plung_schema_t *schema, plung_policy_t **policy);
+
 /** Whether a policy can protect this column: it exists in an ordinary table
  * and can hold ciphertext. Returns PLUNG_OK, PLUNG_ERR_NOT_FOUND, or
  * PLUNG_ERR_ARG for a column that cannot, such as an INTEGER PRIMARY KEY.

@@ -4,6 +4,7 @@
  * missing or looks wrong keeps it from starting; --init is the only way to set
  * up a database.
  */
+#include <plung/plung_auditor.h>
 #include <plung/plung_auth.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_db.h>
@@ -44,6 +45,7 @@ typedef struct daemon_state {
   plung_auth_t auth;
   plung_crypto_key_t auth_key;
   plung_policy_t *policy;
+  plung_auditor_t *auditor;
   plung_wakeup_t wakeup;
   plung_engine_t *engine;
   plung_reactor_t *reactor;
@@ -263,10 +265,25 @@ static int open_store(const uint8_t master_key[PLUNG_KEY_LEN], const char *datab
 /* Serving                                                             */
 /* ------------------------------------------------------------------ */
 
+static int start_auditor(const daemon_options_t *opts, daemon_state_t *state) {
+  plung_auditor_opts_t auditor_opts;
+  int rc;
+
+  memset(&auditor_opts, 0, sizeof(auditor_opts));
+  auditor_opts.path = opts->database;
+  auditor_opts.log = log_warning;
+  rc = plung_auditor_create(&auditor_opts, &state->auditor);
+  if (rc == PLUNG_ERR_TAMPERED) {
+    return refuse("the end of the audit log is not recorded (see plungctl doctor)");
+  }
+  return (rc == PLUNG_OK) ? 0 : refuse("the audit log cannot be opened");
+}
+
 static void on_output(void *user) { plung_wakeup_signal((const plung_wakeup_t *)user); }
 
 static int start_engine(const daemon_options_t *opts, daemon_state_t *state) {
   plung_engine_opts_t engine_opts;
+  int rc;
 
   memset(&engine_opts, 0, sizeof(engine_opts));
   engine_opts.path = opts->database;
@@ -275,8 +292,14 @@ static int start_engine(const daemon_options_t *opts, daemon_state_t *state) {
   engine_opts.wake = on_output;
   engine_opts.wake_user = &state->wakeup;
   engine_opts.log = log_warning;
-  if (plung_engine_create(&engine_opts, &state->engine) != PLUNG_OK) {
-    return refuse("the database connections or threads cannot be created");
+  engine_opts.event = plung_auditor_report;
+  engine_opts.event_user = state->auditor;
+  engine_opts.auditor = state->auditor;
+  rc = plung_engine_create(&engine_opts, &state->engine);
+  if (rc != PLUNG_OK) {
+    return refuse((rc == PLUNG_ERR_STATE)
+                      ? "another program has just changed the policy; start again"
+                      : "the database connections or threads cannot be created");
   }
   state->policy = NULL; /* the engine has it now */
   return 0;
@@ -294,6 +317,8 @@ static int start_reactor(const daemon_options_t *opts, daemon_state_t *state) {
   reactor_opts.closed_handler = plung_engine_closed;
   reactor_opts.ready_user = state->engine;
   reactor_opts.wakeup = &state->wakeup;
+  reactor_opts.event = plung_auditor_report;
+  reactor_opts.event_user = state->auditor;
   state->reactor = plung_reactor_create(&reactor_opts);
   if (state->reactor == NULL) {
     (void)fputs("plung: cannot listen on the requested loopback address and port\n", stderr);
@@ -334,6 +359,9 @@ static int serve(const daemon_options_t *opts) {
   }
   rc = with_master_key(opts, open_store, &state);
   if (rc == 0) {
+    rc = start_auditor(opts, &state);
+  }
+  if (rc == 0) {
     rc = start_engine(opts, &state);
   }
   if (rc == 0) {
@@ -347,6 +375,7 @@ static int serve(const daemon_options_t *opts) {
   }
   plung_reactor_destroy(state.reactor);
   plung_engine_destroy(state.engine);
+  plung_auditor_destroy(state.auditor); /* writes the last events */
   plung_policy_destroy(state.policy);
   plung_wakeup_close(&state.wakeup);
   return rc;

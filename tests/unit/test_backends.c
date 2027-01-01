@@ -18,8 +18,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-static const uint32_t caps[] = {PLUNG_CAP_AES_GCM, PLUNG_CAP_CHACHA, PLUNG_CAP_DET,
-                                PLUNG_CAP_RNG,     PLUNG_CAP_HKDF,   PLUNG_CAP_HMAC};
+static const uint32_t caps[] = {PLUNG_CAP_AES_GCM, PLUNG_CAP_CHACHA, PLUNG_CAP_DET,   PLUNG_CAP_RNG,
+                                PLUNG_CAP_HKDF,    PLUNG_CAP_HMAC,   PLUNG_CAP_SHA256};
 
 #ifdef PLUNG_TEST_WITH_OPENSSL
 

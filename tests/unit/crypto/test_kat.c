@@ -295,6 +295,31 @@ static void test_hmac_sha256(void) {
   }
 }
 
+/* The examples NIST publishes for FIPS 180-4, and the empty message. */
+static void test_sha256(void) {
+  static const struct {
+    const char *text;
+    const char *digest;
+  } vectors[] = {
+      {"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+      {"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+      {"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+       "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"},
+  };
+  uint8_t mem[PLUNG_SHA256_LEN];
+  uint8_t digest[PLUNG_SHA256_LEN];
+  size_t i;
+
+  for (i = 0U; i < COUNT(vectors); i++) {
+    plung_bytes_t expected = pt_unhex(vectors[i].digest, plung_buf(mem, sizeof(mem)));
+
+    PT_CHECK_EQ_INT(PLUNG_OK, plung_crypto_sha256(
+                                  plung_bytes(vectors[i].text, strlen(vectors[i].text)), digest));
+    PT_CHECK_EQ_INT(sizeof(digest), expected.len);
+    PT_CHECK(memcmp(digest, expected.ptr, sizeof(digest)) == 0);
+  }
+}
+
 int main(void) {
   PT_CHECK_EQ_INT(PLUNG_OK, plung_crypto_register_default_backends());
   PT_RUN(test_aes_256_gcm);
@@ -303,6 +328,7 @@ int main(void) {
   PT_RUN(test_siv_of_nothing);
   PT_RUN(test_hkdf_sha256);
   PT_RUN(test_hmac_sha256);
+  PT_RUN(test_sha256);
   plung_crypto_fini();
   return pt_report();
 }

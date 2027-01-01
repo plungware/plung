@@ -898,17 +898,29 @@ static void test_failed_change(void) {
   PT_CHECK(!pt_db_contains(DB, "kept as it is"));
 }
 
-static void check_wal_gets_empty(void) {
+static int wal_contains(const char *text) {
+  size_t text_len = strlen(text);
   uint8_t *data = NULL;
-  size_t len = 1U;
-  int i;
+  size_t len = pt_read_file(DB "-wal", &data);
+  int found = 0;
+  size_t i;
 
-  for (i = 0; len > 0U && i < 100000; i++) {
-    len = pt_read_file(DB "-wal", &data);
-    free(data);
-    data = NULL;
+  for (i = 0U; !found && data != NULL && i + text_len <= len; i++) {
+    found = memcmp(data + i, text, text_len) == 0;
   }
-  PT_CHECK_EQ_INT(0, len);
+  free(data);
+  return found;
+}
+
+/* The WAL need not stay empty: audit events are written at any time. */
+static void check_wal_forgets(const char *text) {
+  const uint64_t give_up_ms = plung_now_ms() + PT_WAIT_LIMIT_MS;
+  int found = 1;
+
+  while (found && plung_now_ms() < give_up_ms) {
+    found = wal_contains(text);
+  }
+  PT_CHECK(!found);
 }
 
 /* A crash can leave plaintext of a column in the WAL that is protected since.
@@ -917,7 +929,6 @@ static void test_wal_is_emptied(void) {
   plung_policy_entry_t rule = pt_rule("plain.b", PLUNG_MODE_RANDOM);
   plung_policy_change_t change = {&rule, 1U};
   sqlite3 *db = NULL;
-  uint8_t *data = NULL;
 
   setup();
   /* While this connection is open, nobody else removes the file. */
@@ -925,15 +936,15 @@ static void test_wal_is_emptied(void) {
   PT_CHECK_EQ_INT(SQLITE_OK, sqlite3_busy_timeout(db, 10000)); /* the engine may be at it */
   PT_CHECK_EQ_INT(SQLITE_OK,
                   sqlite3_exec(db, "INSERT INTO plain VALUES (1, 'left over')", NULL, NULL, NULL));
-  PT_CHECK(pt_read_file(DB "-wal", &data) > 0U);
-  free(data);
+  PT_CHECK(wal_contains("left over"));
   start(NULL, 0U);
-  check_wal_gets_empty();
+  check_wal_forgets("left over");
   /* The values that a policy change has replaced are not kept there either. */
   PT_CHECK_EQ_INT(SQLITE_OK,
                   sqlite3_exec(db, "INSERT INTO plain VALUES (2, 'replaced')", NULL, NULL, NULL));
+  PT_CHECK(wal_contains("replaced"));
   PT_CHECK_EQ_INT(PLUNG_OK, plung_engine_change_policy(server.engine, &change));
-  check_wal_gets_empty();
+  check_wal_forgets("replaced");
   stop();
   (void)sqlite3_close(db);
   PT_CHECK_EQ_INT(2, pt_db_int(DB, "SELECT count(*) FROM plain"));

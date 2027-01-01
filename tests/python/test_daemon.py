@@ -161,11 +161,6 @@ def test_version_is_exactly_name_and_number(name):
     assert (result.returncode, result.stdout, result.stderr) == (0, f"{name} {VERSION}\n", "")
 
 
-def test_plungctl_has_no_commands_yet():
-    assert run("rotate", program="PLUNGCTL_BIN").returncode == 2
-    assert run(program="PLUNGCTL_BIN").returncode == 2
-
-
 @pytest.mark.skipif(HAS_CRYPTO, reason="only a build without OpenSSL refuses")
 def test_without_openssl_nothing_starts(tmp_path):
     made = Setup(tmp_path)

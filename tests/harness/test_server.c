@@ -1,6 +1,7 @@
 /* See test_server.h. */
 #include "test_server.h"
 
+#include <plung/plung_auditor.h>
 #include <plung/plung_auth.h>
 #include <plung/plung_bytes.h>
 #include <plung/plung_crypto.h>
@@ -44,6 +45,7 @@ static void on_event(void *user, const plung_event_t *event) {
   server->event_counts[event->kind]++;
   server->events[event->kind] = *event;
   plung_mutex_unlock(&server->mutex);
+  plung_auditor_report(server->auditor, event);
 }
 
 unsigned int pt_server_events(pt_server_t *server, plung_event_kind_t kind, plung_event_t *newest) {
@@ -61,6 +63,16 @@ static void serve(void *arg) {
   server->fatal = plung_reactor_run(server->reactor) != 0;
 }
 
+static int start_auditor(pt_server_t *server, const char *path) {
+  plung_auditor_opts_t opts;
+
+  memset(&opts, 0, sizeof(opts));
+  opts.path = path;
+  opts.log = on_log;
+  opts.log_user = &server->logged;
+  return plung_auditor_create(&opts, &server->auditor);
+}
+
 static int start_engine(pt_server_t *server, const char *path, const plung_engine_limits_t *limits,
                         uint32_t workers) {
   plung_engine_opts_t opts;
@@ -71,9 +83,14 @@ static int start_engine(pt_server_t *server, const char *path, const plung_engin
   if (rc == PLUNG_OK) {
     rc = plung_store_open(path, pt_master_key, plung_schema_current(), &opts.policy);
   }
+  if (rc == PLUNG_OK) {
+    rc = start_auditor(server, path);
+  }
   if (rc != PLUNG_OK) {
+    plung_policy_destroy(opts.policy);
     return rc;
   }
+  opts.auditor = server->auditor;
   opts.path = path;
   opts.auth_key = &auth_key;
   opts.workers = workers;
@@ -146,11 +163,13 @@ void pt_server_stop(pt_server_t *server) {
   }
   plung_reactor_destroy(server->reactor);
   plung_engine_destroy(server->engine);
+  plung_auditor_destroy(server->auditor);
   plung_wakeup_close(&server->wakeup);
   plung_mutex_destroy(&server->mutex);
   server->thread = NULL;
   server->reactor = NULL;
   server->engine = NULL;
+  server->auditor = NULL;
 }
 
 int pt_server_connect(const pt_server_t *server, pt_client_t *client) {

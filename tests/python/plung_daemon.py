@@ -10,8 +10,8 @@
 The programs come from the environment, where CTest puts them: PLUNG_BIN and
 PLUNGCTL_BIN are the ones that are shipped. PLUNG_DAEMON_BIN is the daemon to
 run, which is another one in a build without OpenSSL, because the shipped one
-refuses to start there. PLUNG_POLICY_BIN sets the rule of a column; operators
-get a command for that with plungctl. PLUNG_TEST_WRAPPER may hold a command to
+refuses to start there. PLUNG_POLICY_BIN sets the rule of a column, as
+`plungctl policy set` does. PLUNG_TEST_WRAPPER may hold a command to
 run them all under, for example valgrind.
 """
 

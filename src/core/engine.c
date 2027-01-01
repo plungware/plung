@@ -1,6 +1,7 @@
 /* Queues, threads and the reactor's side of the engine, see
  * include/plung/plung_engine.h. */
 #include <plung/plung_alloc.h>
+#include <plung/plung_auditor.h>
 #include <plung/plung_change.h>
 #include <plung/plung_conn.h>
 #include <plung/plung_db.h>
@@ -26,6 +27,10 @@
 /* How often a thread that waits for a slow client looks whether others need
  * it, and how often the writer tries again to empty the WAL. */
 #define RETRY_MS 100U
+/* A batch of audit events comes between statements at most this often. */
+#define AUDIT_PERIOD_MS 100U
+/* Wait after the audit log could not be written. */
+#define AUDIT_RETRY_MS 1000U
 
 /* ------------------------------------------------------------------ */
 /* Queues (under the mutex)                                            */
@@ -206,7 +211,7 @@ static void worker_main(void *arg) {
 
 /* What the writer does next. */
 typedef struct task {
-  enum { TASK_WAIT = 0, TASK_SERVE, TASK_REFUSE, TASK_ABANDON, TASK_CHANGE } kind;
+  enum { TASK_WAIT = 0, TASK_SERVE, TASK_REFUSE, TASK_ABANDON, TASK_CHANGE, TASK_AUDIT } kind;
   session_t *session;
   change_request_t *change;
   uint64_t wait_ms;
@@ -241,6 +246,23 @@ static int choose_for_lease(const plung_engine_t *engine, task_t *task, uint64_t
   return 0;
 }
 
+/* Audit events are written as soon as nothing else waits, and from time to time
+ * if something always does. A transaction of a client has the write lock, so
+ * they have to wait for its end. */
+static int is_audit_due(const plung_engine_t *engine, task_t *task, uint64_t now) {
+  int idle = engine->changes == NULL && engine->writes.head == NULL;
+  uint64_t due = idle ? engine->audit_idle_due : engine->audit_due;
+
+  if (engine->auditor == NULL || engine->lease != NULL || !plung_auditor_pending(engine->auditor)) {
+    return 0;
+  }
+  if (now >= due) {
+    return 1;
+  }
+  wait_until(task, due, now);
+  return 0;
+}
+
 static task_t choose_task(plung_engine_t *engine) {
   uint64_t now = plung_now_ms();
   task_t task = {TASK_WAIT, NULL, NULL, UINT32_MAX};
@@ -248,6 +270,10 @@ static task_t choose_task(plung_engine_t *engine) {
   if (engine->writes.head != NULL && is_overdue(engine, engine->writes.head->queued_at, now)) {
     task.kind = TASK_REFUSE;
     task.session = pop(&engine->writes);
+    return task;
+  }
+  if (is_audit_due(engine, &task, now)) {
+    task.kind = TASK_AUDIT;
     return task;
   }
   if (engine->lease != NULL) {
@@ -285,6 +311,14 @@ static void abandon(runner_t *runner, session_t *session) {
   }
 }
 
+static void write_audit(plung_engine_t *engine) {
+  int rc = plung_auditor_drain(engine->auditor);
+  uint64_t now = plung_now_ms();
+
+  engine->audit_due = now + ((rc == PLUNG_OK) ? AUDIT_PERIOD_MS : AUDIT_RETRY_MS);
+  engine->audit_idle_due = (rc == PLUNG_OK) ? now : engine->audit_due;
+}
+
 static void finish_change(plung_engine_t *engine, change_request_t *request, int rc) {
   plung_mutex_lock(&engine->mutex);
   request->rc = rc;
@@ -307,6 +341,9 @@ static void run_task(runner_t *runner, const task_t *task) {
     break;
   case TASK_CHANGE:
     finish_change(runner->engine, task->change, run_change(runner, task->change->change));
+    break;
+  case TASK_AUDIT:
+    write_audit(runner->engine);
     break;
   default:
     break;
@@ -595,6 +632,16 @@ static void close_runner(runner_t *runner) {
   plung_free(runner->rows);
 }
 
+/* Events come from any thread. The mutex keeps the writer from missing the
+ * signal between looking at the queue and waiting. */
+static void on_audit_event(void *user) {
+  plung_engine_t *engine = (plung_engine_t *)user;
+
+  plung_mutex_lock(&engine->mutex);
+  plung_cond_signal(&engine->write_ready);
+  plung_mutex_unlock(&engine->mutex);
+}
+
 /* Stop the threads and free everything but the policy. */
 static void tear_down(plung_engine_t *engine) {
   session_t *session;
@@ -611,6 +658,9 @@ static void tear_down(plung_engine_t *engine) {
     if (engine->runners[i].started) {
       plung_thread_join(&engine->runners[i].thread);
     }
+  }
+  if (engine->auditor != NULL) {
+    plung_auditor_set_wake(engine->auditor, NULL, NULL); /* the rest is written by its destroy */
   }
   /* The writer last: closing the last connection empties the WAL. */
   for (i = 0U; i <= engine->worker_count; i++) {
@@ -669,6 +719,7 @@ int plung_engine_create(const plung_engine_opts_t *opts, plung_engine_t **out) {
   engine->log_user = opts->log_user;
   engine->event = opts->event;
   engine->event_user = opts->event_user;
+  engine->auditor = opts->auditor;
   engine->checkpoint_due = 1; /* a crash may have come before the one of a policy change */
   engine->worker_count = choose_worker_count(opts->workers);
   plung_registry_init(&engine->registry, opts->policy);
@@ -677,6 +728,12 @@ int plung_engine_create(const plung_engine_opts_t *opts, plung_engine_t **out) {
     rc = open_runner(engine, i, opts->path);
   }
   if (rc == PLUNG_OK) {
+    rc = run_check_policy(&engine->runners[engine->worker_count], opts->policy->version);
+  }
+  if (rc == PLUNG_OK) {
+    if (engine->auditor != NULL) {
+      plung_auditor_set_wake(engine->auditor, on_audit_event, engine);
+    }
     rc = start_threads(engine);
   }
   if (rc != PLUNG_OK) {

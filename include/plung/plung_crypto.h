@@ -68,6 +68,8 @@ extern "C" {
 #define PLUNG_CAP_HKDF (1u << 4)
 /** Backend capability: hmac_sha256. */
 #define PLUNG_CAP_HMAC (1u << 5)
+/** Backend capability: sha256. */
+#define PLUNG_CAP_SHA256 (1u << 6)
 
 /** First bytes of every ciphertext blob. */
 #define PLUNG_CT_MAGIC "PLNG"
@@ -87,6 +89,8 @@ extern "C" {
 
 /** Length of an HMAC-SHA256 result. */
 #define PLUNG_HMAC_LEN 32u
+/** Length of a SHA-256 result. */
+#define PLUNG_SHA256_LEN 32u
 /** Most output one HKDF-SHA256 call can give (RFC 5869: 255 blocks). */
 #define PLUNG_HKDF_MAX ((size_t)255u * PLUNG_HMAC_LEN)
 
@@ -160,6 +164,8 @@ typedef struct plung_crypto_backend {
   /** HMAC-SHA256. */
   int (*hmac_sha256)(const uint8_t *key, size_t key_len, plung_bytes_t msg,
                      uint8_t out[PLUNG_HMAC_LEN]);
+  /** SHA-256. */
+  int (*sha256)(plung_bytes_t msg, uint8_t out[PLUNG_SHA256_LEN]);
 } plung_crypto_backend_t;
 
 /* ---- backend registry (bounded, fail-closed) ----
@@ -262,6 +268,8 @@ int plung_crypto_hkdf_sha256(const plung_hkdf_t *hkdf, uint8_t *out, size_t out_
 /** HMAC-SHA256 (RFC 2104). On failure out is zeroed. */
 int plung_crypto_hmac_sha256(const uint8_t *key, size_t key_len, plung_bytes_t msg,
                              uint8_t out[PLUNG_HMAC_LEN]);
+/** SHA-256 (FIPS 180-4). On failure out is zeroed. */
+int plung_crypto_sha256(plung_bytes_t msg, uint8_t out[PLUNG_SHA256_LEN]);
 
 #ifdef __cplusplus
 }

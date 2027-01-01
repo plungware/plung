@@ -371,7 +371,7 @@ int plung_dbconn_check_writes(plung_dbconn_t *conn, const plung_policy_t *policy
 int plung_dbconn_write_refused(const plung_dbconn_t *conn) { return conn->write_refused; }
 
 int plung_guard_install(plung_dbconn_t *conn, plung_db_role_t role) {
-  if (role == PLUNG_DB_WRITER) {
+  if (role == PLUNG_DB_WRITER || role == PLUNG_DB_EXCLUSIVE) {
     (void)sqlite3_preupdate_hook(conn->db, before_write, conn);
   }
   return plung_db_status(sqlite3_set_authorizer(conn->db, authorize, &conn->guard));

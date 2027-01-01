@@ -4,6 +4,7 @@
 #ifndef PLUNG_ENGINE_IMPL_H
 #define PLUNG_ENGINE_IMPL_H
 
+#include <plung/plung_auditor.h>
 #include <plung/plung_bytes.h>
 #include <plung/plung_engine.h>
 #include <plung/plung_event.h>
@@ -167,7 +168,10 @@ struct plung_engine {
   void *log_user;
   plung_event_fn event;
   void *event_user;
-  int checkpoint_due; /* writer only */
+  plung_auditor_t *auditor;
+  uint64_t audit_due;      /* writer only: write events even if there is other work */
+  uint64_t audit_idle_due; /* writer only: write events if there is not */
+  int checkpoint_due;      /* writer only */
   uint32_t worker_count;
   runner_t runners[PLUNG_ENGINE_MAX_WORKERS + 1U];
 };
@@ -182,6 +186,8 @@ int engine_emit(runner_t *runner, frame_t *frame, plung_fault_t *fault);
 
 /* ---- engine_run.c ---- */
 
+/* Whether the database still has the policy the engine was given. */
+int run_check_policy(const runner_t *writer, uint64_t version);
 /* Report an event that belongs to no client. */
 void run_report(const plung_engine_t *engine, plung_event_kind_t kind);
 /* Prepare the statements the runner itself needs. */

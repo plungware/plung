@@ -165,6 +165,42 @@ static void test_not_a_database(void) {
 
 /* ---- newer versions ---- */
 
+static int load_from(sqlite3 *db, const uint8_t *key, const plung_schema_t *schema) {
+  plung_policy_t *policy = NULL;
+  int rc = plung_store_load(db, key, schema, &policy);
+
+  PT_CHECK((rc == PLUNG_OK) == (policy != NULL));
+  plung_policy_destroy(policy);
+  return rc;
+}
+
+/* Loading on an open connection gives the same answers as opening, but never
+ * upgrades anything. */
+static void test_load(void) {
+  static const uint8_t other_key[PLUNG_KEY_LEN] = {1U};
+  sqlite3 *db = NULL;
+  image_t before;
+
+  pt_db_remove(DB);
+  PT_CHECK_EQ_INT(0, pt_db_run(DB, "CREATE TABLE mine(a)"));
+  PT_CHECK_EQ_INT(PLUNG_OK, plung_db_open(DB, PLUNG_DB_INSPECT, &db));
+  PT_CHECK_EQ_INT(PLUNG_ERR_NOT_FOUND, load_from(db, pt_master_key, plung_schema_current()));
+  plung_db_close(db);
+
+  pt_db_remove(DB);
+  PT_CHECK_EQ_INT(PLUNG_OK, plung_store_create(DB, pt_master_key));
+  before = take_image();
+  db = NULL;
+  PT_CHECK_EQ_INT(PLUNG_OK, plung_db_open(DB, PLUNG_DB_INSPECT, &db));
+  PT_CHECK_EQ_INT(PLUNG_OK, plung_db_run(db, "BEGIN"));
+  PT_CHECK_EQ_INT(PLUNG_OK, load_from(db, pt_master_key, plung_schema_current()));
+  PT_CHECK_EQ_INT(PLUNG_ERR_TAMPERED, load_from(db, other_key, plung_schema_current()));
+  PT_CHECK_EQ_INT(PLUNG_ERR_STATE, load_from(db, pt_master_key, newer(2U)));
+  plung_db_close(db);
+  check_same_image(&before);
+  PT_CHECK(!pt_file_exists(BACKUP));
+}
+
 static void test_newer_is_refused(void) {
   image_t before;
 
@@ -319,6 +355,7 @@ int main(void) {
   PT_RUN(test_create);
   PT_RUN(test_create_in_existing);
   PT_RUN(test_not_a_database);
+  PT_RUN(test_load);
   PT_RUN(test_newer_is_refused);
   PT_RUN(test_upgrade);
   PT_RUN(test_backup_includes_wal);

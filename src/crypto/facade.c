@@ -34,7 +34,8 @@ static int keeps_promises(const plung_crypto_backend_t *backend) {
   return ((caps & CAPS_AEAD) == 0U || (backend->seal != NULL && backend->open != NULL)) &&
          ((caps & PLUNG_CAP_RNG) == 0U || backend->random_bytes != NULL) &&
          ((caps & PLUNG_CAP_HKDF) == 0U || backend->hkdf_sha256 != NULL) &&
-         ((caps & PLUNG_CAP_HMAC) == 0U || backend->hmac_sha256 != NULL);
+         ((caps & PLUNG_CAP_HMAC) == 0U || backend->hmac_sha256 != NULL) &&
+         ((caps & PLUNG_CAP_SHA256) == 0U || backend->sha256 != NULL);
 }
 
 int plung_crypto_register_backend(const plung_crypto_backend_t *backend) {
@@ -327,6 +328,24 @@ int plung_crypto_hmac_sha256(const uint8_t *key, size_t key_len, plung_bytes_t m
   }
   if (rc != PLUNG_OK) {
     plung_memzero(out, PLUNG_HMAC_LEN);
+  }
+  return rc;
+}
+
+int plung_crypto_sha256(plung_bytes_t msg, uint8_t out[PLUNG_SHA256_LEN]) {
+  const plung_crypto_backend_t *backend = plung_crypto_backend_with(PLUNG_CAP_SHA256);
+  int rc;
+
+  if (out == NULL) {
+    return PLUNG_ERR_ARG;
+  }
+  if (!is_valid(msg)) {
+    rc = PLUNG_ERR_ARG;
+  } else {
+    rc = (backend != NULL) ? backend->sha256(msg, out) : PLUNG_ERR_NO_BACKEND;
+  }
+  if (rc != PLUNG_OK) {
+    plung_memzero(out, PLUNG_SHA256_LEN);
   }
   return rc;
 }

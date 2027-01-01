@@ -3,9 +3,8 @@
 This page takes you from nothing to a running daemon on Linux or Windows.
 
 **plung is in development and not ready for real data.** There is no release to
-download yet, so you build it from source, and there is no command yet to say
-which columns are protected. The [status](development.md#status) lists what
-works. Use this guide to try plung, not to protect anything.
+download yet, so you build it from source. The [status](development.md#status)
+lists what works. Use this guide to try plung, not to protect anything.
 
 | You want to | Go to |
 | --- | --- |
@@ -42,7 +41,7 @@ your own checkout stays as it is. Then build:
 
 ```sh
 cmake --preset openssl-linux
-cmake --build build/openssl-linux --target plung
+cmake --build build/openssl-linux --target plung plungctl
 build/openssl-linux/src/core/plung --version
 ```
 
@@ -72,7 +71,7 @@ your own checkout stays as it is. Then build:
 
 ```powershell
 cmake --preset openssl-windows
-cmake --build build/openssl-windows --config Release --target plung
+cmake --build build/openssl-windows --config Release --target plung plungctl
 .\build\openssl-windows\src\core\Release\plung.exe --version
 ```
 
@@ -163,12 +162,159 @@ It listens on loopback only, so clients have to run on the same machine.
 `--bind ::1` uses IPv6 loopback instead, and `--port 0` picks a free port.
 `plung --help` lists all options.
 
+Next, [choose the columns to protect](#choose-the-columns-to-protect).
+
 Stop it with Ctrl+C, on Linux also with SIGTERM and on Windows also with
 Ctrl+Break or by closing the console. Open transactions are rolled back.
 
 While the daemon runs, no other program should write to the database. plung
 notices a changed policy, but not a value that was replaced by another valid
 one of the same column.
+
+## Choose the columns to protect
+
+The daemon encrypts what the policy names. `plungctl`, which was built together
+with the daemon, sets it. The examples run in the directory of the database:
+
+```sh
+plungctl=<directory of plung>/build/openssl-linux/src/ctl/plungctl
+$plungctl policy set users.ssn random --database data.db --master-key-file plung.key
+```
+
+On Windows the program is `build\openssl-windows\src\ctl\Release\plungctl.exe`.
+The table has to exist. Values that are in the column already are encrypted in
+the same step; if anything fails, nothing is changed.
+
+| Mode | Use it for |
+| --- | --- |
+| `random` | everything that nobody has to search for; equal values look different |
+| `deterministic` | values that applications look up with `=`; **experimental**, and everybody who sees the database sees which values are equal |
+| `plaintext` | columns that are not protected |
+
+To remove the protection of a column, add `--allow-plaintext`: this decrypts
+all its values. The option is there so that it cannot happen by mistake.
+A change does not reach copies: a backup from before a column was protected still
+holds its plaintext.
+
+These commands work on the file itself and have no connection to the daemon:
+
+| Command | The daemon |
+| --- | --- |
+| `policy set TABLE.COLUMN MODE` | must be stopped |
+| `rotate --add TABLE.COLUMN` | must be stopped |
+| `rotate --retire` | must be stopped |
+| `doctor --restore --from PATH` | must be stopped |
+| `inspect` | may run |
+| `rotate --check` | may run |
+| `audit --verify`, `audit --list` | may run |
+| `doctor` | may run |
+
+plungctl makes sure of that: while the daemon or any other program has the
+database open, the first four refuse to work, and while one of them works, the
+daemon does not start. This is a file lock, so keep the database on a local
+disk. Network file systems do not lock reliably.
+
+`plungctl inspect` shows the policy and the keys, but only after it has verified
+them. All commands but `audit` need `--database` and `--master-key-file`;
+`audit` needs only `--database`.
+
+## Change the keys
+
+Each protected column has a key of its own, wrapped by the master key. To give a
+column a new one:
+
+1. Stop the daemon and run `plungctl rotate --add users.ssn`. From now on new
+   values get the new key; old ones stay readable.
+2. Start the daemon and let your application write the old values again, for
+   example read each row and update it with the same value.
+3. `plungctl rotate --check` counts the values under each key. It looks only at
+   their headers and decrypts nothing. Exit code 3 means that some values still
+   use an old key.
+4. When it reports none, stop the daemon and run `plungctl rotate --retire`. It
+   counts again, refuses while any value needs an old key, and removes the old
+   keys for good. Backups from before that can still be read, because each
+   backup contains its keys.
+
+The master key itself cannot be changed yet.
+
+## Audit log
+
+The daemon and `plungctl` write security events into the database: logins,
+failed logins, changes of the policy, refused statements, values that could not
+be decrypted, and work on the keys. Entries have names of columns and numbers,
+never a value, SQL or a key.
+
+```sh
+$plungctl audit --list --last 20 --database data.db
+$plungctl audit --verify --database data.db
+```
+
+Every entry contains a hash over the one before it. `--verify` computes them
+all again and names the first entry that does not fit.
+
+**What this shows and what not.** It finds entries that were changed, removed or
+put in between. But the hashes need no key, so whoever can write to the
+database and knows plung can also compute a new chain, or cut off the end
+together with its hash, and `--verify` accepts that. To notice this as well,
+note down the hash of the last entry regularly, somewhere those people cannot
+write to. `--verify` prints it, and `--list` shows the hash of every entry: the
+one you noted must still be there, with the same number.
+
+The log keeps 100,000 entries or 64 MiB. Then the oldest 1 % is deleted, and an
+entry `AUDIT_OVERFLOW` says how many were deleted and up to which number.
+
+Statements never wait for the log. Events are collected in memory and written in
+between, usually within a fraction of a second, but not while a client has a
+transaction open. This has three consequences:
+
+- If the daemon is killed or the machine stops, the last events may be missing.
+  At a normal stop they are written.
+- If the log cannot be written, for example because the disk is full or another
+  program locks the database, the daemon goes on, prints a warning and keeps up
+  to 10,000 events until it works again. Then the oldest ones are dropped, and
+  an entry `AUDIT_OVERFLOW` says how many.
+- If they still cannot be written when the daemon stops, it says that they are
+  lost.
+
+A daemon that refuses to start because the policy was changed says so on the
+console only. It does not write to a database that failed verification.
+
+## Check and repair
+
+`plungctl doctor` checks the key file, the database file, the signed policy, the
+protected values and the audit log. With `--port 7000 --token-file plung.token`
+it also logs in to the running daemon, once. After five failed logins the daemon
+refuses all logins for a second; `doctor` then ends with exit code 6 and does not
+try again. Wait, and find out who fails.
+
+Keep copies of the database: stop the daemon and copy the file, or use the
+`.backup` command of the `sqlite3` program while it runs. If plung's own data is
+damaged, a copy can help:
+
+```sh
+$plungctl doctor --restore --from copy.db --database data.db --master-key-file plung.key
+```
+
+This puts the policy and the keys of the copy back, and the recorded end of the
+audit log. It verifies the copy first, and it refuses if the policy has changed
+since the copy was made or if the values do not belong to these keys. Then
+restore the complete copy as in [Going back](upgrade.md#going-back-to-an-older-version).
+Entries of the audit log are never repaired. A break in it is evidence, so keep
+a copy of the damaged file before you repair anything.
+
+### Exit codes of plungctl
+
+| Code | Meaning |
+| --- | --- |
+| 0 | done |
+| 1 | failed; the message says why |
+| 2 | wrong arguments, or `--allow-plaintext` is missing |
+| 3 | values still use an old key |
+| 4 | the policy, the values or the audit log failed verification |
+| 5 | another program uses the database |
+| 6 | the daemon refuses logins for a while |
+
+Messages never repeat an argument, in case a secret got there by mistake.
 
 ## If it does not start
 
@@ -181,6 +327,8 @@ plung refuses to start, and says why, if
   was signed with,
 - the database is from an older version and the
   [backup before the upgrade](upgrade.md) fails,
+- `plungctl` is changing the database,
+- the end of the audit log is not recorded,
 - another program uses the port.
 
 It warns, and starts, if the master key could not be locked in memory or if a

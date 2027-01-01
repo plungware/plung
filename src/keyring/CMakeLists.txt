@@ -1,5 +1,4 @@
-# src/keyring - master-key source and the keyring derived from it. Rotation
-# inventory (--check/--retire) arrives in Phase 5.
+# src/keyring - master-key source and the keyring derived from it.
 add_library(plung_keyring STATIC
   key_source_file.c
   keyring.c

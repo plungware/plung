@@ -81,6 +81,13 @@ static int fake_hmac(const uint8_t *mac_key, size_t key_len, plung_bytes_t msg,
   return fake_result;
 }
 
+static int fake_sha256(plung_bytes_t msg, uint8_t out[PLUNG_SHA256_LEN]) {
+  (void)msg;
+  backend_calls++;
+  memset(out, 0x77, PLUNG_SHA256_LEN);
+  return fake_result;
+}
+
 static plung_crypto_backend_t fake(const char *name, uint32_t caps) {
   plung_crypto_backend_t backend;
 
@@ -93,12 +100,13 @@ static plung_crypto_backend_t fake(const char *name, uint32_t caps) {
   backend.random_bytes = fake_random;
   backend.hkdf_sha256 = fake_hkdf;
   backend.hmac_sha256 = fake_hmac;
+  backend.sha256 = fake_sha256;
   return backend;
 }
 
 #define ALL_CAPS                                                                                   \
   (PLUNG_CAP_AES_GCM | PLUNG_CAP_CHACHA | PLUNG_CAP_DET | PLUNG_CAP_RNG | PLUNG_CAP_HKDF |         \
-   PLUNG_CAP_HMAC)
+   PLUNG_CAP_HMAC | PLUNG_CAP_SHA256)
 
 /* An empty registry with one fake that can do everything. */
 static void start(int result) {
@@ -212,6 +220,9 @@ static void test_registry_refuses(void) {
   backend = fake("x", PLUNG_CAP_HMAC);
   backend.hmac_sha256 = NULL;
   check_not_registered(PLUNG_ERR_ARG, &backend);
+  backend = fake("x", PLUNG_CAP_SHA256);
+  backend.sha256 = NULL;
+  check_not_registered(PLUNG_ERR_ARG, &backend);
   PT_CHECK_EQ_INT(0, init_calls);
 
   fake_result = PLUNG_ERR_IO; /* the init hook fails */
@@ -299,6 +310,8 @@ static void test_failures_leave_nothing(void) {
   PT_CHECK_EQ_INT(PLUNG_ERR_IO, plung_crypto_hkdf_sha256(&hkdf, small, sizeof(small)));
   PT_CHECK(is_all(0U, plung_bytes(small, sizeof(small))));
   PT_CHECK_EQ_INT(PLUNG_ERR_IO, plung_crypto_hmac_sha256(message, MSG_LEN, hkdf.ikm, small));
+  PT_CHECK(is_all(0U, plung_bytes(small, sizeof(small))));
+  PT_CHECK_EQ_INT(PLUNG_ERR_IO, plung_crypto_sha256(hkdf.ikm, small));
   PT_CHECK(is_all(0U, plung_bytes(small, sizeof(small))));
 }
 
@@ -437,6 +450,8 @@ static void test_primitives(void) {
   PT_CHECK_EQ_INT(PLUNG_ERR_ARG, plung_crypto_hmac_sha256(NULL, 1U, none, mac));
   PT_CHECK_EQ_INT(PLUNG_ERR_ARG, plung_crypto_hmac_sha256(message, 0U, none, mac));
   PT_CHECK_EQ_INT(PLUNG_ERR_ARG, plung_crypto_hmac_sha256(message, MSG_LEN, bad, mac));
+  PT_CHECK_EQ_INT(PLUNG_ERR_ARG, plung_crypto_sha256(none, NULL));
+  PT_CHECK_EQ_INT(PLUNG_ERR_ARG, plung_crypto_sha256(bad, mac));
   PT_CHECK_EQ_INT(0, backend_calls);
 
   PT_CHECK_EQ_INT(PLUNG_OK, plung_crypto_hkdf_sha256(&hkdf, large, PLUNG_HKDF_MAX));
@@ -445,6 +460,8 @@ static void test_primitives(void) {
   PT_CHECK(is_all(0x44U, plung_bytes(large, 7U)));
   PT_CHECK_EQ_INT(PLUNG_OK, plung_crypto_hmac_sha256(message, MSG_LEN, none, mac));
   PT_CHECK(is_all(0x66U, plung_bytes(mac, sizeof(mac))));
+  PT_CHECK_EQ_INT(PLUNG_OK, plung_crypto_sha256(none, mac));
+  PT_CHECK(is_all(0x77U, plung_bytes(mac, sizeof(mac))));
 }
 
 int main(void) {
