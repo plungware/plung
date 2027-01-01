@@ -163,7 +163,10 @@ if(Python3_Interpreter_FOUND)
         plung_add_sdk_test(python.keys keys)
         set(_plung_keys_env "PLUNG_CTL_BIN=$<TARGET_FILE:plungctl>")
         if(PLUNG_SANITIZE OR PLUNG_TSAN)
-          list(APPEND _plung_keys_env "PLUNG_TEST_SANITIZER=1")
+          # plung has all symbols resolved at the start. The libraries of a
+          # sanitizer look them up at the first call, and the loader then saves
+          # the registers to the stack, with what is left of a key in them.
+          list(APPEND _plung_keys_env "PLUNG_TEST_SANITIZER=1" "LD_BIND_NOW=1")
         endif()
         set_tests_properties(python.keys PROPERTIES ENVIRONMENT "${_plung_keys_env}")
       endif()
