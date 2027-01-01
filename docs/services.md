@@ -19,8 +19,9 @@ because every program that runs as the same user can read its keys.
 **Keep a copy of the master key in a safe place.** Without it nothing in the
 protected columns can be read again, by anyone.
 
-An application that runs as another user needs a token file of its own: a copy
-that belongs to that user and that nobody else can read.
+An application needs a token file of its own: a copy that belongs to the user that
+it runs as, and that nobody else can read. It cannot use the file of the service,
+which the account of the service can read, too.
 
 ## systemd
 
@@ -58,6 +59,15 @@ sudo systemctl stop plung
 sudo -u plung /usr/local/bin/plungctl policy set users.ssn random \
   --database /var/lib/plung/plung.db --master-key-file /etc/plung/master_key
 sudo systemctl start plung
+```
+
+### Give an application the token with systemd
+
+For an application that runs as the user who is logged in. For another user, change
+the name and the path:
+
+```sh
+sudo install -m 0600 -o "$(id -un)" /etc/plung/token ~/plung-token
 ```
 
 ### What the unit does
@@ -156,7 +166,21 @@ Stop-Service plung
 Start-Service plung
 ```
 
-What the access lists say:
+### Give an application the token with the Windows service
+
+For an application that runs as the user who is logged in, in an elevated
+PowerShell. For another user, change the name and the path:
+
+```powershell
+$user = "$env:USERDOMAIN\$env:USERNAME"
+$copy = "$env:USERPROFILE\plung-token"
+New-Item -ItemType File $copy | Out-Null
+icacls $copy /inheritance:r /grant:r "${user}:F"
+icacls $copy /setowner $user
+[IO.File]::WriteAllText($copy, [IO.File]::ReadAllText("$env:ProgramData\plung\token"))
+```
+
+### What the access lists say
 
 - plung accepts a key file that only its own account, the system, administrators
   and the service account `NT SERVICE\plung` can read. So the service has to have

@@ -73,9 +73,11 @@ Assert-That ($LASTEXITCODE -eq 0) "the table was not created"
 Assert-That ($LASTEXITCODE -eq 0) "plungctl failed"
 Start-Service plung
 
+# The application has a copy of the token; the SDK refuses the file of the service.
+Invoke-Documented "Give an application the token with the Windows service"
 $env:PYTHONPATH = "$repository\sdk\python\src"
 $env:PLUNG_PORT = "7000"
-$env:PLUNG_TOKEN_FILE = "$data\token"
+$env:PLUNG_TOKEN_FILE = "$env:USERPROFILE\plung-token"
 $output = (python "$repository\sdk\python\examples\quickstart.py") -join ";"
 Assert-That ($output -eq "ada@example.org Turin;NOT_SEARCHABLE") "the application gets '$output'"
 
@@ -101,6 +103,10 @@ Start-Service plung
 Assert-That (!(Select-String -Quiet "warning" $log)) "there is a warning"
 
 Invoke-Documented "Remove the Windows service"
+# Windows deletes a service when the last program has closed it.
+for ($i = 0; $i -lt 20 -and (Get-Service plung -ErrorAction SilentlyContinue); $i++) {
+  Start-Sleep -Milliseconds 500
+}
 Assert-That (!(Get-Service plung -ErrorAction SilentlyContinue)) "the service is still there"
 Assert-That ((Test-Path "$data\master_key") -and (Test-Path "$data\data\plung.db")) "the removal has deleted data"
 Write-Host "windows service: $(Split-Path $Archive -Leaf) OK"

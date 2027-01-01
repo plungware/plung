@@ -49,9 +49,9 @@ store=(--database /var/lib/plung/plung.db --master-key-file /etc/plung/master_ke
 sudo systemctl start plung
 
 # An application of another user, with a token file of its own.
-sudo install -m 0600 -o "$(id -u)" /etc/plung/token token
+documented "Give an application the token with systemd"
 quickstart() {
-  PYTHONPATH="${root}/sdk/python/src" PLUNG_PORT=7000 PLUNG_TOKEN_FILE=token \
+  PYTHONPATH="${root}/sdk/python/src" PLUNG_PORT=7000 PLUNG_TOKEN_FILE=~/plung-token \
     python3 "${root}/sdk/python/examples/quickstart.py"
 }
 [[ "$(quickstart)" == $'ada@example.org Turin\nNOT_SEARCHABLE' ]] || fail "the application gets wrong results"
