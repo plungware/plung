@@ -255,7 +255,11 @@ static int set_access(const unix_listener_t *listener) {
   const mode_t mode = listener->has_group ? (mode_t)0660 : (mode_t)0600;
   struct stat st;
 
-  if (listener->has_group && lchown(path, (uid_t)-1, listener->group) != 0) {
+  /* A service may not be allowed to call chown at all, and does not need it if its
+   * own group is the one. */
+  if (listener->has_group &&
+      (lstat(path, &st) != 0 ||
+       (st.st_gid != listener->group && lchown(path, (uid_t)-1, listener->group) != 0))) {
     return -1;
   }
   if (chmod(path, mode) != 0 || lstat(path, &st) != 0) {

@@ -433,7 +433,11 @@ if WINDOWS:
         ctypes.WinDLL("kernel32").CloseHandle(token)
         return result[0]
 
+    from plung._windows import current_user
+
     OTHER_ACCOUNT = ACCOUNT
+    # The other user cannot ask who runs this process.
+    SERVER = {"server_user": current_user()}
 else:
 
     def need_other_user():
@@ -463,6 +467,7 @@ else:
         return text
 
     OTHER_ACCOUNT = str(OTHER)
+    SERVER = {}  # root, which every user expects
 
 
 @pytest.fixture
@@ -490,9 +495,8 @@ def test_another_user_cannot_connect(start, public_address):
     """Not even with the right token (gate 1)."""
     need_other_user()
     daemon = start("--listen", public_address)
-    user = {} if WINDOWS else {"server_user": "0"}
     said = as_other_user(
-        functools.partial(attempt, public_address, daemon.setup.token, **user)
+        functools.partial(attempt, public_address, daemon.setup.token, **SERVER)
     )
     assert "nothing accepts connections" in said
     daemon.still_works()
@@ -505,8 +509,8 @@ def test_failed_logins_of_one_user_do_not_delay_another(start, public_address):
     right, wrong = daemon.setup.token, bytes(32)
 
     def fail_often():
-        answers = [attempt(public_address, right)]
-        answers += [attempt(public_address, wrong) for _ in range(6)]
+        answers = [attempt(public_address, right, **SERVER)]
+        answers += [attempt(public_address, wrong, **SERVER) for _ in range(6)]
         return " ".join(answers)
 
     assert as_other_user(fail_often) == "welcome " + "AUTH_FAILED " * 5 + "RATE_LIMITED"

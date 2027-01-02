@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the example of docs/container.md, plung with an application in Docker
-# Compose, and looks at who can see which secret. Usage: test-compose.sh IMAGE
+# Compose, and looks at who can see which secret. Then the same with a Unix domain
+# socket. Usage: test-compose.sh IMAGE
 set -euo pipefail
 
 export PLUNG_IMAGE="${1:?usage: test-compose.sh IMAGE}"
@@ -14,12 +15,16 @@ fail() {
 }
 trap 'docker compose --profile setup down --volumes --timeout 30 >/dev/null 2>&1' EXIT
 
+check_application() {
+  local status output
+  status="$(docker wait "$(docker compose ps --all --quiet app)")"
+  output="$(docker compose logs --no-log-prefix app)"
+  [[ "${status}" == 0 && "${output}" == $'ada@example.org Turin\nNOT_SEARCHABLE' ]] ||
+    fail "the application ended with ${status}: ${output}"
+}
 docker compose run --rm protect
 docker compose up --detach
-status="$(docker wait "$(docker compose ps --all --quiet app)")"
-output="$(docker compose logs --no-log-prefix app)"
-[[ "${status}" == 0 && "${output}" == $'ada@example.org Turin\nNOT_SEARCHABLE' ]] ||
-  fail "the application ended with ${status}: ${output}"
+check_application
 
 plung="$(docker compose ps --quiet plung)"
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "${plung}")" == healthy ]] || fail "plung is not healthy"
@@ -58,4 +63,18 @@ print(sum(open(name, 'rb').read().count(b'ada@example.org') for name in glob.glo
 if docker compose run --rm protect >/dev/null 2>&1; then fail "the setup ran twice"; fi
 docker compose stop --timeout 30 plung 2>/dev/null
 [[ "$(docker inspect --format '{{.State.ExitCode}}' "${plung}")" == 0 ]] || fail "plung did not stop cleanly"
+
+# With the socket, the two share a volume and no network, and plung has none.
+docker compose --profile setup down --volumes --timeout 30 >/dev/null 2>&1
+export COMPOSE_FILE=compose.yaml:compose.socket.yaml COMPOSE_PATH_SEPARATOR=:
+docker compose run --rm protect
+docker compose up --detach
+check_application
+plung="$(docker compose ps --quiet plung)"
+[[ "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "${plung}")" == none ]] || fail "plung has a network"
+[[ "$(docker inspect --format '{{.State.Health.Status}}' "${plung}")" == healthy ]] || fail "plung is not healthy"
+if docker compose run --rm --no-deps --user 1000:1000 --entrypoint python app -c \
+  'import socket; socket.socket(socket.AF_UNIX).connect("/run/plung/socket/plung.sock")' 2>/dev/null; then
+  fail "any user can connect to the socket"
+fi
 echo "compose example: ${PLUNG_IMAGE} OK"

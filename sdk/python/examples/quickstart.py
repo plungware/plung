@@ -5,6 +5,8 @@ docs/python.md shows how to get a daemon with the table that this needs:
     CREATE TABLE people(id INTEGER PRIMARY KEY, email TEXT, ssn TEXT, city TEXT)
 
     PLUNG_PORT=7000 PLUNG_TOKEN_FILE=plung.token python quickstart.py
+
+PLUNG_ADDRESS can name another address than a port, as for plung.connect().
 """
 
 import os
@@ -13,9 +15,8 @@ import plung
 
 
 def main() -> None:
-    connection = plung.connect(
-        port=int(os.environ["PLUNG_PORT"]), token_file=os.environ["PLUNG_TOKEN_FILE"]
-    )
+    address = os.environ.get("PLUNG_ADDRESS") or "tcp://127.0.0.1:" + os.environ["PLUNG_PORT"]
+    connection = plung.connect(address, token_file=os.environ["PLUNG_TOKEN_FILE"])
     cursor = connection.cursor()
 
     with connection:  # commits, or rolls back after an exception

@@ -81,6 +81,24 @@ $env:PLUNG_TOKEN_FILE = "$env:USERPROFILE\plung-token"
 $output = (python "$repository\sdk\python\examples\quickstart.py") -join ";"
 Assert-That ($output -eq "ada@example.org Turin;NOT_SEARCHABLE") "the application gets '$output'"
 
+# A named pipe instead of the port. The service has an account of its own, which the
+# SDK must be told.
+Invoke-Documented "Listen on a named pipe with the Windows service"
+$login = @'
+import sys, plung
+try:
+    c = plung.connect("pipe://plung", token_file=sys.argv[1], server_user=sys.argv[2] if len(sys.argv) > 2 else None)
+    print(c.cursor().execute("SELECT 7").fetchone()[0])
+except plung.Error as error:
+    print(error)
+'@
+$output = $login | python - $env:PLUNG_TOKEN_FILE "NT SERVICE\plung"
+Assert-That ($output -eq "7") "the application gets '$output' over the pipe"
+$output = $login | python - $env:PLUNG_TOKEN_FILE
+Assert-That ($output -match "belongs to another user") "the SDK accepts any server: '$output'"
+$output = (Get-Content $log)[-1]
+Assert-That ($output -match "listening on pipe:plung$") "the log does not name the pipe: '$output'"
+
 # It comes back after a crash.
 $first = (Get-CimInstance Win32_Service -Filter "Name='plung'").ProcessId
 Stop-Process -Id $first -Force

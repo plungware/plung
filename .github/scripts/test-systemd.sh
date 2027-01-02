@@ -58,6 +58,39 @@ quickstart() {
 if [[ "$(id -u)" != 0 ]] && cat /etc/plung/master_key 2>/dev/null; then fail "anyone can read the master key"; fi
 if sudo journalctl --no-pager -u plung | grep warning; then fail "there is a warning"; fi
 
+# A Unix domain socket instead of the port: for members of the group, and with the
+# token only for the right server.
+documented "Listen on a Unix domain socket with systemd"
+over_socket() { # over_socket USER SERVER_USER: log in as USER, who has a token of its own
+  sudo install -m 0600 -o "$1" /etc/plung/token "/tmp/plung-token-$1"
+  sudo -u "$1" env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="${sdk}" python3 -c "import plung
+c = plung.connect('unix:///run/plung/plung.sock', token_file='/tmp/plung-token-$1',
+                  server_user='$2', connect_timeout=5)
+print(c.cursor().execute('SELECT 7').fetchone()[0])"
+}
+sdk="$(mktemp -d)" # which every user can read
+cp -r "${root}/sdk/python/src/plung" "${sdk}"
+chmod -R a+rX "${sdk}"
+for ((i = 0; i < 50; i++)); do
+  if sudo test -S /run/plung/plung.sock; then break; fi
+  sleep 0.1
+done
+[[ "$(over_socket "$(id -un)" plung)" == 7 ]] || fail "a member of the group cannot use the socket"
+if over_socket "$(id -un)" daemon 2>refused.txt; then fail "the SDK accepts a server of any user"; fi
+grep -F "belongs to another user" refused.txt || fail "the SDK has another reason: $(<refused.txt)"
+if over_socket nobody plung 2>refused.txt; then fail "every user can use the socket"; fi
+grep -F "nothing accepts connections" refused.txt || fail "nobody has another reason: $(<refused.txt)"
+if quickstart >/dev/null 2>&1; then fail "the port is still there"; fi
+[[ "$(sudo journalctl --no-pager -u plung | grep -c 'listening on unix:/run/plung/plung.sock')" == 1 ]] ||
+  fail "the journal does not name the socket"
+sudo rm -r /etc/systemd/system/plung.service.d "${sdk}" /tmp/plung-token-*
+sudo systemctl daemon-reload
+sudo systemctl restart plung
+for ((i = 0; i < 50; i++)); do
+  if quickstart >/dev/null 2>&1; then break; fi
+  sleep 0.1
+done
+
 # What the unit says, seen from the process.
 pid="$(systemctl show --property MainPID --value plung)"
 [[ "$(ps -o user= -p "${pid}")" == plung ]] || fail "it runs as another user"
@@ -76,6 +109,7 @@ quickstart >/dev/null || fail "it does not come back after a crash"
 sudo systemctl stop plung
 [[ "$(systemctl show --property Result --value plung)" == success ]] || fail "it does not stop cleanly"
 sudo chmod 0644 /etc/plung/master_key
+sudo systemctl reset-failed plung || true # so many starts in a short time have a limit
 sudo systemctl start plung || true
 reason='refusing to start: the master key file'
 for ((i = 0; i < 50; i++)); do

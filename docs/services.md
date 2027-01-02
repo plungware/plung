@@ -72,6 +72,43 @@ the name and the path:
 sudo install -m 0600 -o "$(id -un)" /etc/plung/token ~/plung-token
 ```
 
+### Listen on a Unix domain socket with systemd
+
+With the unit as it is, every local user can connect to the port, and only the token
+keeps them out. With a [Unix domain socket](transports.md#unix-domain-socket), the
+system lets nobody else connect: only root, the user `plung` and the members of its
+group. The group gives access to the socket and to nothing else, because all files of the
+service have the mode `0600`.
+
+```sh
+sudo usermod --append --groups plung "$(id -un)"
+sudo install -d /etc/systemd/system/plung.service.d
+sudo tee /etc/systemd/system/plung.service.d/socket.conf > /dev/null <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/plung --database /var/lib/plung/plung.db \
+  --master-key-file /etc/plung/master_key --token-file /etc/plung/token \
+  --listen unix:/run/plung/plung.sock --allow plung
+RuntimeDirectory=plung
+RuntimeDirectoryMode=0755
+RestrictAddressFamilies=
+RestrictAddressFamilies=AF_UNIX
+# Otherwise plung cannot see which user connects.
+PrivateUsers=no
+EOF
+sudo systemctl daemon-reload
+sudo systemctl restart plung
+```
+
+A user gets the new group with the next login. The application names the user of the
+daemon, and the SDK sends the token to nobody else:
+
+```python
+plung.connect("unix:///run/plung/plung.sock", token_file="plung-token", server_user="plung")
+```
+
+To go back to the port, delete `socket.conf`, and then run the last two commands again.
+
 ### Configuration and restrictions of the unit
 
 To change the port or a path, run `sudo systemctl edit plung` and give a new
@@ -94,7 +131,7 @@ This leaves the secrets and the database where they are.
 
 ```sh
 sudo systemctl disable --now plung
-sudo rm /etc/systemd/system/plung.service
+sudo rm -rf /etc/systemd/system/plung.service /etc/systemd/system/plung.service.d
 sudo systemctl daemon-reload
 ```
 
@@ -180,6 +217,32 @@ New-Item -ItemType File $copy | Out-Null
 icacls $copy /inheritance:r /grant:r "${user}:F"
 icacls $copy /setowner $user
 [IO.File]::WriteAllText($copy, [IO.File]::ReadAllText("$env:ProgramData\plung\token"))
+```
+
+### Listen on a named pipe with the Windows service
+
+With the service as it is, every local user can connect to the port, and only the token
+keeps them out. With a [named pipe](transports.md#named-pipe), Windows lets nobody else
+connect: only the account of the service, the system, administrators and the accounts
+after `--allow`. For the user who is logged in, in an elevated PowerShell:
+
+```powershell
+$program = "$env:ProgramFiles\plung\plung.exe"
+$root = "$env:ProgramData\plung"
+$command = "`"$program`" --database `"$root\data\plung.db`"" +
+  " --master-key-file `"$root\master_key`" --token-file `"$root\token`"" +
+  " --listen pipe:plung --allow `"$env:USERDOMAIN\$env:USERNAME`"" +
+  " --service-log `"$root\data\plung.log`""
+Stop-Service plung
+Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\plung ImagePath $command
+Start-Service plung
+```
+
+The application names the account of the service, and the SDK sends the token to nobody
+else:
+
+```python
+plung.connect("pipe://plung", token_file="plung-token", server_user="NT SERVICE\\plung")
 ```
 
 ### Access control lists

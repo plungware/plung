@@ -167,9 +167,15 @@ jobs:
       fail-fast: false
       matrix:
         target: [frame_parser, sql_parser, policy_loader, audit_log]
+        preset: [fuzz]
+        include:
+          # TLS needs the real OpenSSL.
+          - target: tls
+            preset: fuzz-openssl
     runs-on: ubuntu-latest
     env:
       TARGET: ${{ matrix.target }}
+      BUILD: build/${{ matrix.preset }}
       FUZZ_SECONDS: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '1800' || '60' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,50 +187,54 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y "libclang-rt-$(clang -dumpversion | cut -d. -f1)-dev"
+      - uses: ./.github/actions/setup-vcpkg
+        if: matrix.preset == 'fuzz-openssl'
+        with:
+          triplet: x64-linux
       - name: Configure
-        run: cmake --preset fuzz
+        run: cmake --preset ${{ matrix.preset }}
       - name: Build
-        run: cmake --build --preset fuzz
+        run: cmake --build --preset ${{ matrix.preset }}
       - name: Replay the committed corpus
-        run: ctest --preset fuzz -R '^fuzz\.' --no-tests=error
+        run: ctest --preset ${{ matrix.preset }} -R '^fuzz\.' --no-tests=error
       - name: Restore the inputs of the last nightly run
         # Saved at the end of the job, and only if it succeeds.
         if: github.event_name == 'schedule'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/fuzz/work
+          path: build/${{ matrix.preset }}/work
           key: fuzz-${{ matrix.target }}-${{ github.run_id }}
           restore-keys: fuzz-${{ matrix.target }}-
       - name: Fuzz
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p build/fuzz/work build/fuzz/artifacts
-          "build/fuzz/tests/fuzz/fuzz_${TARGET}" -max_total_time="${FUZZ_SECONDS}" -timeout=10 \
+          mkdir -p "${BUILD}/work" "${BUILD}/artifacts"
+          "${BUILD}/tests/fuzz/fuzz_${TARGET}" -max_total_time="${FUZZ_SECONDS}" -timeout=10 \
             -malloc_limit_mb=2 -max_len=4096 -print_final_stats=1 \
-            -dict="tests/fuzz/${TARGET}.dict" -artifact_prefix=build/fuzz/artifacts/ \
-            build/fuzz/work "tests/fuzz/corpus/${TARGET}"
+            -dict="tests/fuzz/${TARGET}.dict" -artifact_prefix="${BUILD}/artifacts/" \
+            "${BUILD}/work" "tests/fuzz/corpus/${TARGET}"
       - name: Keep the inputs that are worth keeping
         if: github.event_name == 'schedule'
         shell: bash
         run: |
           set -euo pipefail
-          mkdir build/fuzz/merged
-          "build/fuzz/tests/fuzz/fuzz_${TARGET}" -merge=1 -timeout=10 -max_len=4096 \
-            -artifact_prefix=build/fuzz/artifacts/ build/fuzz/merged build/fuzz/work
-          rm -r build/fuzz/work
-          mv build/fuzz/merged build/fuzz/work
+          mkdir "${BUILD}/merged"
+          "${BUILD}/tests/fuzz/fuzz_${TARGET}" -merge=1 -timeout=10 -max_len=4096 \
+            -artifact_prefix="${BUILD}/artifacts/" "${BUILD}/merged" "${BUILD}/work"
+          rm -r "${BUILD}/work"
+          mv "${BUILD}/merged" "${BUILD}/work"
       - name: Upload the failing input
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-${{ matrix.target }}
-          path: build/fuzz/artifacts/**
+          path: build/${{ matrix.preset }}/artifacts/**
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  # The same on Windows, with the libFuzzer and the ASan of MSVC. The targets
-  # run at the same time, one per core.
+  # The same on Windows, with the libFuzzer and the ASan of MSVC, but without the
+  # target for TLS. The targets run at the same time, one per core.
   # ---------------------------------------------------------------------------
   fuzz-windows:
     name: fuzz (windows)
@@ -322,10 +332,27 @@ jobs:
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
         run: cmake --build build/${{ matrix.preset }} --config Release
+      - name: Make a second account for the tests of named pipes
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "plung-other"
+          $password = "Aa1-" + [Guid]::NewGuid()
+          New-LocalUser $name -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member $name
+          echo "::add-mask::${password}"
+          "PLUNG_TEST_OTHER_ACCOUNT=${name}", "PLUNG_TEST_OTHER_PASSWORD=${password}" >> $env:GITHUB_ENV
       - name: Test
         env:
           PLUNG_REQUIRE_ALL: '1'
         run: ctest --test-dir build/${{ matrix.preset }} --build-config Release --output-on-failure
+      - name: Test the access to sockets with two users
+        # Only root can become another user. The tests above ran as an ordinary one.
+        if: runner.os == 'Linux'
+        run: >-
+          sudo env "PATH=${PATH}" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" PLUNG_REQUIRE_ALL=1
+          ctest --test-dir build/${{ matrix.preset }} --no-tests=error --output-on-failure
+          -R '^(integration\.test_local_posix|python\.transports)$'
       - name: Upload the results of the golden suite
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
