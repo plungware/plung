@@ -1,13 +1,13 @@
 # Reproducible builds
 
-If two people build the same source and get the same bytes, neither has to trust the
-machine of the other. This page shows how to build the programs of a release again, and
-says what has been compared.
+A build is reproducible if independent builds of the same source produce identical bytes.
+Neither party then has to trust the machine of the other. This guide describes how to
+rebuild the programs of a release, and states which builds have been compared.
 
-To find out where a file comes from, you do not need this: the
-[installation guide](installation.md#use-a-release) shows how to verify its provenance.
+Verification of the origin of a file does not require a rebuild: the
+[installation guide](installation.md#use-a-release) describes how to verify its provenance.
 
-## What was compared
+## Comparison results
 
 | File | Result |
 | --- | --- |
@@ -19,11 +19,11 @@ To find out where a file comes from, you do not need this: the
 Builds on two different machines have not been compared, and no check in CI compares two
 builds.
 
-## What the bytes depend on
+## Factors that affect the output
 
 - **Linux.** The Dockerfile names the base image by its digest and OpenSSL by the
-  baseline of vcpkg. But the compiler comes from the Debian 12 archive, which changes
-  now and then. A later build gets another version of it, and then other bytes.
+  baseline of vcpkg. But the compiler comes from the Debian 12 archive, which is
+  updated from time to time. A later build may use another version and produce other bytes.
 - **Windows.** The compiler, the linker and the Windows SDK are those of the machine. The
   path of vcpkg is in the programs, because OpenSSL stores the names of some source files.
   The log of the pipeline shows both, as long as GitHub keeps it.

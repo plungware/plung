@@ -1,13 +1,14 @@
-# Running plung as a service
+# Service installation
 
-This page installs plung so that it starts with the machine: with systemd on
-Linux, and as a Windows service. Use the
-[installation guide](installation.md) first if you have never started plung.
+This guide describes how to install plung as a service that starts with the operating
+system: under systemd on Linux, and as a Windows service. The
+[installation guide](installation.md) introduces the programs, the files and the options
+that are used here.
 
-You need `plung` and `plungctl`, built or from the archive of a
-[release](installation.md#use-a-release), and administrator rights. Both installations
-give the daemon an account of its own, because every program that runs as the same user
-can read its keys.
+The installation requires `plung` and `plungctl`, built from source or taken from the
+archive of a [release](installation.md#use-a-release), and administrator rights. Both
+installations give the daemon a dedicated account, because every program that runs as the
+same user can read its keys.
 
 | | Linux | Windows |
 | --- | --- | --- |
@@ -71,7 +72,7 @@ the name and the path:
 sudo install -m 0600 -o "$(id -un)" /etc/plung/token ~/plung-token
 ```
 
-### What the unit does
+### Configuration and restrictions of the unit
 
 To change the port or a path, run `sudo systemctl edit plung` and give a new
 `ExecStart=`, after an empty one.
@@ -181,7 +182,7 @@ icacls $copy /setowner $user
 [IO.File]::WriteAllText($copy, [IO.File]::ReadAllText("$env:ProgramData\plung\token"))
 ```
 
-### What the access lists say
+### Access control lists
 
 - plung accepts a key file that only its own account, the system, administrators
   and the service account `NT SERVICE\plung` can read. So the service has to have
@@ -201,5 +202,5 @@ sc.exe delete plung
 ## Updating the programs
 
 Stop the service, replace the two programs and start it again. Read
-[Upgrading and going back](upgrade.md) first: a new version can change the
+[Upgrade and restoration](upgrade.md) first: a new version can change the
 database, and the way back is a backup.

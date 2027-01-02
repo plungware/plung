@@ -1,9 +1,9 @@
-# Upgrading and going back
+# Upgrade and restoration
 
-A new version of plung may need other tables in the database. This page says
-what plung does then, and how to return to the version before.
+A new version of plung may require a different database schema. This guide describes how
+plung upgrades the database, and how to restore an earlier version.
 
-## What happens at an upgrade
+## Upgrade behavior
 
 The database holds the number of its schema. At the start plung compares it
 with its own:
@@ -23,9 +23,9 @@ before a column was protected still holds the old plaintext of that column.
 
 The first schema has number 1, and there is no other yet.
 
-## Going back to an older version
+## Restore an earlier version
 
-There are no steps that turn a database back. Restore the backup instead:
+A database cannot be converted back to an earlier schema. Restore the backup instead:
 
 1. Stop the daemon.
 2. Move the database away. Keep it until you are sure that you do not need it.

@@ -175,7 +175,7 @@ instead of answering wrongly. In `data.db` neither value can be read.
 ### v1.1.0
 
 - `plungctl rotate --reencrypt` lets the daemon
-  [encrypt old values again](docs/installation.md#encrypt-old-values-again) after a key
+  [encrypt old values again](docs/installation.md#re-encryption-of-existing-values) after a key
   change, while applications go on. `--dry-run`, `--status` and `--stop` belong to it.
 - Protocol version 1.1, with two messages that only `plungctl` uses. SDKs for version 1.0
   work as before.

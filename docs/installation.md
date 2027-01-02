@@ -1,21 +1,23 @@
-# Installing plung
+# Installation and operation
 
-This page takes you from nothing to a running daemon on Linux or Windows.
+This guide describes how to install, configure and operate the daemon on Linux and
+Windows: obtaining the programs, the initial setup, the selection of protected columns,
+key rotation, the audit log, and diagnosis and repair.
 
-Get the programs in one of two ways: download a [release](#use-a-release), which is
-quicker, or build them from source. Everything after that is the same.
+The programs are available as a [release](#use-a-release) or can be built from source. The
+subsequent steps are the same in both cases.
 
-Before you trust plung with real data, read what
-[stays visible](v1/security.md#11-disclosure-rules-principle-classified) in a protected
-database and which [risks are known](v1/decisions.md#16-accepted-risks-of-v1). Nobody
-independent has reviewed plung.
+Before plung is used with production data, read which information
+[remains visible](v1/security.md#11-disclosure-rules-principle-classified) in a protected
+database and which [risks are accepted](v1/decisions.md#16-accepted-risks-of-v1). plung has
+not been reviewed by an independent party.
 
-| You want to | Go to |
+| Objective | Sections |
 | --- | --- |
-| run plung on Linux | [Use a release](#use-a-release) or [Build on Linux](#build-on-linux), then [Set up and start on Linux](#set-up-and-start-on-linux) |
-| run plung on Windows | [Use a release](#use-a-release) or [Build on Windows](#build-on-windows), then [Set up and start on Windows](#set-up-and-start-on-windows) |
-| run plung in a container | [Container image](container.md) |
-| start plung with the machine | [Running plung as a service](services.md) |
+| Run plung on Linux | [Use a release](#use-a-release) or [Build on Linux](#build-on-linux), then [Set up and start on Linux](#set-up-and-start-on-linux) |
+| Run plung on Windows | [Use a release](#use-a-release) or [Build on Windows](#build-on-windows), then [Set up and start on Windows](#set-up-and-start-on-windows) |
+| Run plung in a container | [Container image](container.md) |
+| Start plung with the operating system | [Service installation](services.md) |
 
 ## Use a release
 
@@ -82,7 +84,7 @@ The programs carry no Windows signature, so Windows may warn you when you start 
 Continue in this directory with
 [Set up and start on Windows](#set-up-and-start-on-windows).
 
-### What the checksums show
+### Scope of the checksums
 
 `sha256sum --check --ignore-missing SHA256SUMS` only finds a damaged download: whoever
 can replace a file can replace the checksums as well. On Windows, compare with
@@ -172,9 +174,9 @@ cd build\programs
 Continue in this directory with
 [Set up and start on Windows](#set-up-and-start-on-windows).
 
-## What the daemon needs
+## Required files
 
-Three files, which belong to the user that runs the daemon:
+The daemon requires three files, which must belong to the user that runs it:
 
 | File | Contents |
 | --- | --- |
@@ -205,7 +207,7 @@ environment variable, a command line or a repository.
 
 To replace the token, write a new one, restart the daemon and give the copies to
 the applications. The keys of the columns are replaced with `plungctl`, see
-[Change the keys](#change-the-keys).
+[Key rotation](#key-rotation).
 
 `--init` creates the database, or adds plung's own tables to an existing SQLite
 database and leaves everything else in it alone. It is the only way to do this:
@@ -233,7 +235,7 @@ Then start the daemon:
 plung --database data.db --master-key-file plung.key --token-file plung.token --port 7000
 ```
 
-Continue with [Check that it runs](#check-that-it-runs).
+Continue with [Verify the operation](#verify-the-operation).
 
 ## Set up and start on Windows
 
@@ -266,7 +268,7 @@ Then start the daemon:
 plung --database data.db --master-key-file plung.key --token-file plung.token --port 7000
 ```
 
-## Check that it runs
+## Verify the operation
 
 The daemon prints one line and keeps running in the foreground:
 
@@ -278,7 +280,7 @@ It listens on loopback only, so clients have to run on the same machine.
 `--bind ::1` uses IPv6 loopback instead, and `--port 0` picks a free port.
 `plung --help` lists all options.
 
-Next, [choose the columns to protect](#choose-the-columns-to-protect).
+Next, [select the protected columns](#select-the-protected-columns).
 
 Stop it with Ctrl+C, on Linux also with SIGTERM and on Windows also with
 Ctrl+Break or by closing the console. Open transactions are rolled back.
@@ -287,7 +289,7 @@ While the daemon runs, no other program should write to the database. plung
 notices a changed policy, but not a value that was replaced by another valid
 one of the same column.
 
-## Choose the columns to protect
+## Select the protected columns
 
 The daemon encrypts the columns that the policy names, and no others. `plungctl` sets the
 policy, while the daemon is stopped. The table has to exist: a new database has none
@@ -305,8 +307,8 @@ the same step; if anything fails, nothing is changed.
 
 | Mode | Use it for |
 | --- | --- |
-| `random` | everything that nobody has to search for; equal values look different (AES-256-GCM) |
-| `deterministic` | values that applications look up with `=`; **experimental**, and everybody who sees the database sees which values are equal (AES-256-SIV) |
+| `random` | values that applications do not search for; equal values have different ciphertexts (AES-256-GCM) |
+| `deterministic` | values that applications look up with `=`; **experimental**, and anyone who can read the database can see which values are equal (AES-256-SIV) |
 | `plaintext` | columns that are not protected |
 
 To remove the protection of a column, add `--allow-plaintext`: this decrypts
@@ -328,7 +330,7 @@ A `CHECK` constraint sees the ciphertext. If that breaks it, the change fails.
 
 **A database has room for 64 keys**, old ones included, and every protected column has at
 least one. So at most 64 columns can be protected. Leave room for one more key, or you
-cannot [change the keys](#change-the-keys).
+cannot [rotate the keys](#key-rotation).
 
 ### Commands and the daemon
 
@@ -364,7 +366,7 @@ of `--database`:
 them. All commands of the first table but `audit` need `--database` and
 `--master-key-file`; `audit` needs only `--database`.
 
-## Change the keys
+## Key rotation
 
 Each protected column has a key of its own, wrapped by the master key. To give a
 column a new one:
@@ -381,7 +383,7 @@ column a new one:
    ```
 
    The first command returns at once. Repeat the second until it says `done`.
-   Applications go on meanwhile; see [below](#encrypt-old-values-again).
+   Applications go on meanwhile; see [below](#re-encryption-of-existing-values).
 3. `plungctl rotate --check` counts the values under each key. It looks only at
    their headers and decrypts nothing. Exit code 3 means that some values still
    use an old key.
@@ -395,7 +397,7 @@ plung does not count them. At 1,000 values per second that takes seven weeks.
 
 The master key itself cannot be changed yet.
 
-### Encrypt old values again
+### Re-encryption of existing values
 
 `rotate --reencrypt` starts a job in the daemon. It works through all `random` columns,
 or with `--column users.ssn` through one, in small steps between the statements of the
@@ -437,7 +439,7 @@ plungctl audit --verify --database data.db
 Every entry contains a hash over the one before it. `--verify` computes them
 all again and names the first entry that does not fit.
 
-**What this shows and what not.** It finds entries that were changed, removed or
+**Scope of the verification.** It detects entries that were changed, removed or
 put in between. But the hashes need no key, so whoever can write to the
 database and knows plung can also compute a new chain, or cut off the end
 together with its hash, and `--verify` accepts that. To notice this as well,
@@ -464,13 +466,13 @@ transaction open. This has three consequences:
 A daemon that refuses to start because the policy was changed says so on the
 console only. It does not write to a database that failed verification.
 
-## Check and repair
+## Diagnosis and repair
 
 `plungctl doctor` checks the key file, the database file, the signed policy, the
 protected values and the audit log. With `--port 7000 --token-file plung.token`
 it also logs in to the running daemon, once. After five failed logins the daemon
 refuses all logins for a second; `doctor` then ends with exit code 6 and does not
-try again. Wait, and find out who fails.
+try again. Wait, and identify the client that fails.
 
 Keep copies of the database: stop the daemon and copy the file, or use the
 `.backup` command of the `sqlite3` program while it runs. If plung's own data is
@@ -483,7 +485,7 @@ plungctl doctor --restore --from copy.db --database data.db --master-key-file pl
 This puts the policy and the keys of the copy back, and the recorded end of the
 audit log. It verifies the copy first, and it refuses if the policy has changed
 since the copy was made or if the values do not belong to these keys. Then
-restore the complete copy as in [Going back](upgrade.md#going-back-to-an-older-version).
+restore the complete copy as in [Restore an earlier version](upgrade.md#restore-an-earlier-version).
 Entries of the audit log are never repaired. A break in it is evidence, so keep
 a copy of the damaged file before you repair anything.
 
@@ -501,9 +503,9 @@ a copy of the damaged file before you repair anything.
 
 Messages never repeat an argument, in case a secret got there by mistake.
 
-## If it does not start
+## Startup failures
 
-plung refuses to start, and says why, if
+plung refuses to start, and reports the reason, if
 
 - it was built without OpenSSL, as with the presets `debug` and `release`,
 - a secret file is missing, malformed or accessible to other users,
@@ -519,15 +521,12 @@ plung refuses to start, and says why, if
 It warns, and starts, if the master key could not be locked in memory or if a
 column uses the experimental deterministic mode.
 
-## Next steps
+## Related documents
 
-- [Running plung as a service](services.md): with systemd or as a Windows
-  service, under an account of its own.
-- [Upgrading and going back](upgrade.md): what happens to the database when you
-  install another version.
-- [Withdrawn releases](rollback.md): how to pin a version, and what happens if a
-  release turns out to be bad.
-- [What clients can do](development.md#what-clients-can-do): supported
-  statements and limits.
-- [Python SDK](python.md): connect an application.
-- [Security model](v1/security.md): what plung protects against and what not.
+- [Service installation](services.md): operation under systemd or as a Windows service,
+  with a dedicated account.
+- [Upgrade and restoration](upgrade.md): effect of a new version on the database.
+- [Withdrawn releases](rollback.md): version pinning and the withdrawal of a release.
+- [Supported statements and limits](statements.md): SQL that the daemon accepts.
+- [Python SDK](python.md): connection of an application.
+- [Security model](v1/security.md): protection that plung provides, and its boundaries.

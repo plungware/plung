@@ -1,7 +1,7 @@
 /**
  * @file
  * Platform I/O shim — the ONLY place POSIX sockets / poll() and WinSock /
- * WSAPoll() appear (docs/v1/architecture.md §2, roadmap phase-1 risk table).
+ * WSAPoll() appear (docs/v1/architecture.md §2).
  *
  * Known deltas, hidden behind this header:
  *  - WSAPoll uses different event bit values (POLLRDNORM/POLLWRNORM); the

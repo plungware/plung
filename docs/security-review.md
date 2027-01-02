@@ -1,13 +1,13 @@
 # Security review
 
-This page checks the promises of the [security model](v1/security.md) against the
-code. For each promise it names the code that keeps it and the test that fails
-when it is broken. It also lists what plung does not protect against.
+This document verifies the guarantees of the [security model](v1/security.md) against the
+code. For each guarantee it names the code that implements it and the test that fails
+when it is violated. It also lists the threats against which plung does not protect.
 
 The review was done by the project itself before v1.0.0, and extended for
 [what v1.1.0 adds](#what-v110-adds). It does not replace one by somebody independent.
 
-How to read it:
+The document uses the following classifications:
 
 - **Holds**: kept by the code and checked by the named test.
 - **Argued**: follows from reading the code, but no test would notice if it changed.
@@ -136,7 +136,7 @@ decimal number in its own types, as the [guide](python.md) explains.
 **Holds** as far as it can be checked on one machine: see the
 [checklist](#memory-safety-checklist).
 
-## Other promises
+## Other guarantees
 
 | Promise | Verdict and code | Test |
 | --- | --- | --- |
@@ -204,7 +204,7 @@ audit log in another place: `plungctl audit --verify` prints it.
 to 2^32 values (4 billion) under one key, a repeated nonce has a probability below
 2^-32. plung does not count. Each column has its own key, and at 7,500 rows per
 second, the highest rate measured with encrypted values, one column needs more than
-six days without a pause. The [guide](installation.md#change-the-keys) says to add a key before that.
+six days without a pause. The [guide](installation.md#key-rotation) says to add a key before that.
 
 ### Risk 4: permissions of directories
 

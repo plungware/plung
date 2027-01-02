@@ -1,10 +1,10 @@
 # Container image
 
-Every release has an image for `linux/amd64` with the two programs `plung` and
-`plungctl`: `ghcr.io/plungware/plung`. To see it work with an application, run the
-[example](#example-with-an-application).
+Every release includes an image for `linux/amd64` with the two programs `plung` and
+`plungctl`: `ghcr.io/plungware/plung`. This guide describes how to verify, configure and
+run it. The [example](#example-with-an-application) runs it together with an application.
 
-## Get and check the image
+## Obtain and verify the image
 
 ```sh
 image=ghcr.io/plungware/plung:1.1.0
@@ -29,7 +29,7 @@ The last three move: forward with a new release, and back if one is withdrawn. W
 need to know what runs, use the tag of a version, or better its digest.
 [Pin a version](rollback.md#pin-a-version) shows how to get it.
 
-## What is inside
+## Image contents
 
 - `/usr/bin/plung` (the entry point) and `/usr/bin/plungctl`: Release builds,
   position independent. OpenSSL and SQLite are linked into them; the only library
@@ -66,7 +66,7 @@ done
 ```
 
 **Keep a copy of the master key in a safe place**, as the
-[installation guide](installation.md#what-the-daemon-needs) explains. Running these
+[installation guide](installation.md#required-files) explains. Running these
 commands again replaces the keys, and the old database can then not be read.
 
 In the shell in which you have set `image`, set the database up once, then start the
@@ -88,7 +88,7 @@ Mount the directory of a database, not the file alone: SQLite keeps two more
 files next to it, and plung puts the backups before an upgrade there.
 
 `plungctl` is in the same image and uses the same volumes. This protects a column. The
-table has to exist already; see [the guide](installation.md#choose-the-columns-to-protect)
+table has to exist already; see [the guide](installation.md#select-the-protected-columns)
 for all commands:
 
 ```sh
@@ -116,7 +116,7 @@ docker compose up
 ```
 
 The demo stores a person, finds it again and prints `ada@example.org Turin`. It then
-searches by a column that nobody can search, and prints `NOT_SEARCHABLE`. plung goes on
+searches by a column that cannot be searched, and prints `NOT_SEARCHABLE`. plung goes on
 running until you press Ctrl+C.
 
 `protect` is the setup, and runs once: it creates the two secrets in volumes of
@@ -167,7 +167,8 @@ Keep a copy of the master key in a safe place, and delete the two files here.
 
 Kubernetes gives the files of a secret to root, which plung does not accept. So another
 container copies them into memory first, with the right owner and mode. Kubernetes keeps
-its secrets unencrypted unless the cluster is configured otherwise; look at that first.
+its secrets unencrypted unless the cluster is configured otherwise. Check this
+configuration first.
 
 ## Networking
 
@@ -184,7 +185,7 @@ is the container's own. This has two consequences:
 Every process in that shared namespace can reach the listener, and the token is
 what separates them. Do not put unrelated containers into it.
 
-## Build and check it locally
+## Local build and test
 
 In a clone of the repository:
 
@@ -209,7 +210,7 @@ the names of secrets in the source tree and checks that none reaches the build
 (`.github/scripts/check-build-context.sh`), and it runs the
 [example](#example-with-an-application).
 
-## When images are published
+## Publication rules
 
 The [pipeline](../.github/workflows/pipeline.yml) publishes stable releases only: a tag
 `vMAJOR.MINOR.PATCH` with `MAJOR` 1 or higher, on `main`, whose version matches

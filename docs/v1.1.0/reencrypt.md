@@ -158,7 +158,7 @@ ciphertext can still survive
 - in database backups, file-system snapshots and replicas;
 - on the disk below the file system, for example on an SSD.
 
-This matters if the old DEK leaked. The [operator guide](../installation.md#change-the-keys)
+This matters if the old DEK leaked. The [operator guide](../installation.md#key-rotation)
 has the steps. A backup contains its own keyring, so it can be restored for as long as
 the master key it was made with exists.
 

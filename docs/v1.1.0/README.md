@@ -13,7 +13,7 @@
 
 - [reencrypt.md](reencrypt.md): what the job does, and what happens when something fails.
 - [control.md](control.md): the messages between `plungctl` and the daemon.
-- [Change the keys](../installation.md#change-the-keys): the guide for operators.
+- [Key rotation](../installation.md#key-rotation): the guide for operators.
 
 ## Decision 17 — Re-encryption runs in the daemon, on operator request
 

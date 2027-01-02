@@ -65,9 +65,9 @@ connection.close()
 
 ### 4. Protect columns
 
-Until a column has a rule, its values are stored as they are. Stop the daemon and
-set the rules with
-[`plungctl`](installation.md#choose-the-columns-to-protect), which comes with it:
+Until a column has a rule, its values are stored in plaintext. Stop the daemon and
+set the rules with `plungctl`, which comes with it, as described under
+[Select the protected columns](installation.md#select-the-protected-columns):
 
 ```sh
 plungctl policy set people.email random --database data.db --master-key-file plung.key
@@ -160,8 +160,8 @@ example one with an open string. Use one form at a time; `??`, `@name` and
 `$name` are not supported with a mapping.
 
 The daemon decides which statements it accepts;
-[What clients can do](development.md#what-clients-can-do) has the rules. In
-short: a value for a protected column must be a parameter, and a protected
+[Supported statements and limits](statements.md) specifies the rules. In
+summary: a value for a protected column must be a parameter, and a protected
 column can be searched for equal values if it is deterministic, and for `NULL`.
 
 ### Column maps
@@ -218,12 +218,13 @@ not one unit: if a row fails, those before it are stored.
 
 `with connection:` commits or rolls back; it does not close the connection.
 
-### What you can rely on
+### Commit guarantees
 
 - If `commit()` returns, the data is stored.
 - If it raises, nothing is stored, except after `OutcomeUnknownError`. That one
   means that the connection broke after the commit was sent and before the answer
-  came. Nobody can know whether the data is stored. Look before you repeat it.
+  came. The client cannot determine whether the data is stored. Check the stored data
+  before you repeat the write.
 - The same is true for each write with autocommit.
 
 The SDK never repeats anything on its own.
@@ -253,8 +254,8 @@ The exceptions are those of PEP 249, with these attributes:
 | `InterfaceError` | wrong use, closed connection, broken protocol |
 
 No message contains a value, a statement or the token, and the SDK writes no
-log. What your own code logs is up to you: a traceback that shows local
-variables shows the values, too.
+log. The application is responsible for its own log: a traceback that shows local
+variables also shows the values.
 
 After the schema of a table changed, a statement that was used before can fail
 once with `INTERNAL`, without having run. The next call works.
@@ -303,8 +304,8 @@ DATABASES = {
 `PASSWORD` stay empty. Queries on several tables get their column map by
 themselves. Parameters do not appear in `connection.queries` or in the log.
 `transaction.atomic()` takes the writer with its first write, or at once if it
-is inside another `atomic()`; do nothing slow in it, and think twice before you
-set `ATOMIC_REQUESTS`.
+is inside another `atomic()`. Avoid slow operations in it, and assess the effect on
+other clients before you set `ATOMIC_REQUESTS`.
 
 These raise `NotSupportedError`, because Django implements them with Python
 functions inside SQLite or because the daemon has one fixed database:
@@ -329,6 +330,6 @@ daemon, because Django's own SQLite backend adds a check that only JSON passes.
 
 ## FastAPI
 
-There is nothing special to install or to set: use the SQLAlchemy dialect as in
+FastAPI requires no integration of its own. Use the SQLAlchemy dialect as in
 [fastapi_app.py](../sdk/python/examples/fastapi_app.py). Write endpoints that
 use the database as `def`, not `async def`, so that FastAPI runs them in threads.

@@ -1,18 +1,19 @@
 # Versions and compatibility
 
-From v1.0.0 on, plung follows [Semantic Versioning](https://semver.org). A version
-is `MAJOR.MINOR.PATCH`:
+From v1.0.0 on, plung follows [Semantic Versioning](https://semver.org). This page
+specifies which interfaces the compatibility policy covers. A version has the form
+`MAJOR.MINOR.PATCH`:
 
-| Part | Goes up when | You have to |
+| Part | Incremented when | Required action |
 | --- | --- | --- |
-| `PATCH` | something is repaired | nothing |
-| `MINOR` | something is added, and what worked before still works | nothing |
-| `MAJOR` | something that is listed below stops working | read the notes first |
+| `PATCH` | a defect is repaired | none |
+| `MINOR` | a function is added and existing functions continue to work | none |
+| `MAJOR` | an interface that is listed below becomes incompatible | read the release notes before the upgrade |
 
 All parts of a release have the same version: the daemon, `plungctl`, the image and the
 Python SDK.
 
-## What the promise covers
+## Covered interfaces
 
 | Interface | Stays the same within a major version |
 | --- | --- |
@@ -21,11 +22,11 @@ Python SDK.
 | [Database](upgrade.md) | A newer version opens the database of every older one, and upgrades it if necessary after a backup. |
 | Python SDK | Everything that [its guide](python.md) describes: the names that `plung` exports, the dialect and the backend. |
 
-## What it does not cover
+## Exclusions
 
 - **The database in an older version of plung.** A minor version may change the
   database, and the older version then refuses to open it. The way back is the
-  [backup](upgrade.md#going-back-to-an-older-version). Patch versions do not change
+  [backup](upgrade.md#restore-an-earlier-version). Patch versions do not change
   the database.
 - **Deterministic encryption**, as long as it is experimental. A minor version may
   change it, with a way to take the data along.

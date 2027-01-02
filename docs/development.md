@@ -1,117 +1,55 @@
-# Status, usage and development
+# Development
 
-## Status
+This guide describes the components of plung, the repository layout, and the procedures
+for building, testing and releasing it. The [installation guide](installation.md) covers
+the setup and operation of the daemon, and [CONTRIBUTING.md](../CONTRIBUTING.md) the
+requirements for a change.
 
-plung has the daemon, its tool `plungctl` and the Python SDK. This is what each phase has
-built for v1.0.0. v1.1.0 adds [re-encryption after a key change](v1.1.0/README.md). The
-[backlog](backlog.md) says what may come next.
+## Components
 
-- **Phase 0 (foundation)**: build system, CI, coding standards and test
-  harness, and the pipeline for the API documentation and the container image,
-  which publishes stable releases only.
-- **Phase 1 (wire protocol)**: loopback listener, version negotiation,
-  authentication with rate limiting, and error frames.
-- **Phase 2 (crypto and keys)**: AES-256-GCM, ChaCha20-Poly1305 and the
-  experimental deterministic mode (AES-256-SIV) through OpenSSL, type
-  serialization, the key file loader, and the keyring with rotation and export.
-  `plungctl` uses AES-256-GCM for the mode `random` and has no option for
-  ChaCha20-Poly1305.
-- **Phase 3 (policy and transform)**: the daemon keeps its data in an SQLite
-  database, verifies the signed policy at the start, runs the statements of its
-  clients on worker threads, encrypts parameters and decrypts results of
-  protected columns, and refuses every statement whose use of a protected
-  column it cannot tell for certain.
-- **Phase 4 (Python SDK)**: a PEP 249 driver, SQLAlchemy and Django support, and
-  test vectors of the protocol for every later SDK. The
-  [guide](python.md) shows how to use it.
-- **Phase 5 (audit log and plungctl)**: security events in a hash-chained log
-  in the database, and the commands for operators: `policy`, `rotate`, `audit`,
-  `inspect` and `doctor`.
-- **Phase 6 (hardening and conformance)**: a suite that compares every byte
-  between the SDK and the daemon on Linux and Windows, fuzzing on both, tests of
-  load and isolation, and a [security review](security-review.md).
-- **Phase 7 (release)**: archives for Linux and Windows, [services](services.md),
-  an [example with containers](container.md#example-with-an-application), the
-  [withdrawal of a release](rollback.md) and the checks before one.
+A release contains the following components:
 
-## Running the daemon
-
-The [installation guide](installation.md) creates the secrets and the database
-and starts the daemon, on Linux and Windows. It also describes `plungctl`.
-[Running plung as a service](services.md) is about systemd and Windows services.
-
-### What clients can do
-
-Clients speak the [wire protocol](v1/wire-spec.md). Statements that touch no
-protected column run as SQLite has them. On a table with protected columns:
-
-- INSERT, UPDATE, DELETE and SELECT on that one table work without a column
-  map. Every value for a protected column has to be a parameter or `NULL`.
-- `INSERT ... SELECT` and `ON CONFLICT` on such a table are refused.
-  `INSERT OR REPLACE` works.
-- Other queries, such as joins, need a column map that names the protected
-  columns among the results.
-- `=`, `<>`, `IN (?, ?)` and `IS` with a parameter work on deterministic
-  columns; on randomly encrypted ones only `IS NULL` does. Anything else is
-  answered with `NOT_SEARCHABLE` or `POLICY_MAP_UNAVAILABLE`.
-- Dropping, renaming or rebuilding a protected table or column is refused.
-
-Clients cannot reach plung's own tables, attach other databases, load
-extensions or change settings of the database.
-
-Limits, so that one client cannot block the others:
-
-| What | Limit |
+| Component | Description |
 | --- | --- |
-| computing time of a statement | 30 s |
-| transaction without a statement | 5 s, then it is rolled back |
-| transaction in total | 30 s, then it is rolled back |
-| waiting for the writer or a worker | 30 s, then `DB_ERROR`, which may be retried |
-| one row, encoded | 1 MiB |
-| rows returned by one INSERT, UPDATE or DELETE | 1 MiB |
-| connections | 64; others wait until one is free |
-| connection without a request | 30 s, then it is closed |
-| memory of SQLite, for all clients together | 1 GiB, then `DB_ERROR` |
-| prepared statements per connection | 256; the one used least recently goes first |
+| Transport | Listener on the loopback interface, version negotiation, token authentication with rate limiting, error frames, and the [control messages](v1.1.0/control.md) of `plungctl` |
+| Cryptography | AES-256-GCM, ChaCha20-Poly1305 and the experimental deterministic mode (AES-256-SIV) through OpenSSL, and the serialization of typed values. `plungctl` uses AES-256-GCM for the mode `random` and has no option for ChaCha20-Poly1305. |
+| Key management | Loader for the master key file, the keyring with key rotation, and the [re-encryption](v1.1.0/reencrypt.md) of stored values after a key change. Re-encryption runs in the daemon while clients are connected. |
+| Policy | Signed policy in the SQLite database, verified at every start |
+| Statement processing | Execution of client statements on worker threads, encryption of parameters and decryption of results of protected columns. A statement whose use of a protected column cannot be determined with certainty is refused. |
+| Audit log | Security events in a hash-chained log in the database |
+| `plungctl` | Operator commands `policy`, `rotate`, `audit`, `inspect` and `doctor` |
+| [Python SDK](python.md) | PEP 249 driver, SQLAlchemy dialect and Django backend |
+| Conformance suite | [Protocol test vectors](../tests/conformance/README.md) for every SDK, and a byte-level comparison of the SDK and the daemon on Linux and Windows |
+| Packaging | Archives for Linux and Windows, [service installation](services.md), and a [container image](container.md) with examples for Docker Compose and Kubernetes |
 
-There is one writer. `BEGIN` of any kind takes it until the end of the
-transaction, so other clients can read meanwhile but not write.
+[Supported statements and limits](statements.md) specifies the SQL that the daemon
+accepts.
 
-### Events
+## Repository layout
 
-Every part of the daemon reports security events through a `plung_event_fn`
-([plung_event.h](../include/plung/plung_event.h)). It puts them into a queue in
-memory ([plung_auditor.h](../include/plung/plung_auditor.h)) and returns at
-once. The writer thread takes them out between two statements of clients, never
-during a client's transaction, and appends them to the chain in a transaction of
-their own ([plung_audit.h](../include/plung/plung_audit.h) describes its format).
-`plungctl` appends to the same chain. Both read the last hash inside the
-transaction that writes the next one, so they can work side by side.
-
-An event has no field for a value.
-[tests/python/test_canary.py](../tests/python/test_canary.py) searches
-everything that plung prints, answers and logs for values it was given.
-
-### A daemon for tests
-
-[tests/python/plung_daemon.py](../tests/python/plung_daemon.py) creates the
-secrets and the database, sets the policy and starts the daemon, always in the
-same way. Tests of an SDK should use it, too. It finds the programs through
-environment variables; to use it outside CTest:
-
-```sh
-export PLUNG_DAEMON_BIN=$PWD/build/openssl-linux/src/core/plung
-export PLUNG_POLICY_BIN=$PWD/build/openssl-linux/tests/plung_test_policy
-```
-
-`plung_test_policy DATABASE MASTER_KEY_FILE TABLE.COLUMN MODE` sets the rule of
-one column (`random`, `deterministic` or `plaintext`) and encrypts or decrypts
-the values that are there. It is for tests; operators use `plungctl policy set`.
-The table and the column must exist, and the daemon must be stopped.
+| Path | Contents |
+| --- | --- |
+| `src/core` | Daemon entry point, reactor, worker threads and writer, queue of the audit log, re-encryption, error model, threads, version + alloc helpers |
+| `src/transform` | SQL parser, check of statements, encryption of parameters and decryption of rows, policy changes |
+| `src/policy` | Signed policy and its storage, snapshots, setting up and upgrading the database |
+| `src/crypto/backends` | OpenSSL + DET backends behind a facade vtable |
+| `src/keyring` | Master key source, HKDF keyring |
+| `src/db` | SQLite connections, meta tables, audit log, backup |
+| `src/transport` | Loopback sockets, frame codec, token auth, connection state machine |
+| `src/ctl` | `plungctl`: one file per group of commands, and `options.c` for the command line |
+| `include/plung` | Public headers |
+| `sdk/python` | Python SDK: PEP 249 driver, SQLAlchemy dialect, Django backend |
+| `tests` | CTest unit/integration, conformance, fuzz, perf |
+| `docs` | Guides, release notes, and the sources of the documentation site |
+| `docs/v1` | Normative v1 documents |
+| `docs/v1.1.0` | Design of re-encryption and specification of the control messages |
+| `packaging` | systemd unit, examples for Docker Compose and Kubernetes, text in the archives |
+| `.github` | Workflows and their scripts, list of withdrawn releases |
 
 ## Building
 
-You need CMake ≥ 3.25 and a C11 compiler (MSVC 2022+, GCC, or Clang).
+Building plung requires CMake 3.25 or newer and a C11 compiler: GCC, Clang, or MSVC from
+Visual Studio 2022 or newer.
 
 ```sh
 # configure + build + test (works on Windows and Linux)
@@ -180,8 +118,9 @@ cd sdk/python && mypy --platform linux && mypy --platform win32
 
 ### API documentation
 
-The site is generated with [Doxygen](https://www.doxygen.nl) from the public
-headers, the README and `docs/`:
+The documentation site is generated with [Doxygen](https://www.doxygen.nl) from the
+public headers in `include/plung`, the guides, the normative v1 documents and the pages
+in [docs/doxygen](doxygen):
 
 ```sh
 mkdir -p build/docs
@@ -191,9 +130,90 @@ python3 docs/doxygen/check_links.py build/docs/html
 
 Any undocumented public item, malformed comment or broken link is an error.
 
+The start page and the landing page of each section are Markdown files in `docs/doxygen`.
+To add a document to the site:
+
+1. Add the file to `INPUT` in [Doxyfile](doxygen/Doxyfile) and to `PAGES` in
+   [md_filter.py](doxygen/md_filter.py). Links to files that are not in `PAGES` are
+   rewritten to the repository on GitHub.
+2. Add an entry to the table on the landing page of exactly one section, in the form of
+   the existing entries. It determines the position of the document in the navigation tree.
+
+Planning documents are not part of the site.
+
 ### Container image
 
 See [container.md](container.md).
+
+## Testing
+
+### A daemon for tests
+
+[tests/python/plung_daemon.py](../tests/python/plung_daemon.py) creates the
+secrets and the database, sets the policy and starts the daemon, always in the
+same way. Tests of an SDK should use it, too. It finds the programs through
+environment variables; to use it outside CTest:
+
+```sh
+export PLUNG_DAEMON_BIN=$PWD/build/openssl-linux/src/core/plung
+export PLUNG_POLICY_BIN=$PWD/build/openssl-linux/tests/plung_test_policy
+```
+
+`plung_test_policy DATABASE MASTER_KEY_FILE TABLE.COLUMN MODE` sets the rule of
+one column (`random`, `deterministic` or `plaintext`) and encrypts or decrypts
+the values that are there. It is for tests; operators use `plungctl policy set`.
+The table and the column must exist, and the daemon must be stopped.
+
+### Sanitizers (Linux)
+
+```sh
+cmake --preset sanitize-asan-ubsan   # AddressSanitizer + UndefinedBehaviorSanitizer
+cmake --preset sanitize-tsan         # ThreadSanitizer (reactor/worker suite)
+```
+
+They run with the real crypto in the presets `openssl-asan-ubsan` and
+`openssl-tsan`; `openssl-debug` is the build for valgrind. All three need
+`VCPKG_ROOT`.
+
+Zero sanitizer findings are required to merge
+([release-clearance gate 6](v1/release-clearance.md)).
+
+### Fuzzing (Linux, Clang)
+
+```sh
+cmake --preset fuzz && cmake --build --preset fuzz
+mkdir -p build/fuzz/work
+build/fuzz/tests/fuzz/fuzz_frame_parser -max_total_time=60 \
+  -dict=tests/fuzz/frame_parser.dict build/fuzz/work tests/fuzz/corpus/frame_parser
+```
+
+The other targets are `sql_parser`, `policy_loader` and `audit_log`. CI runs each
+of them for every change. All other builds replay the committed corpus with CTest.
+[tests/fuzz/README.md](../tests/fuzz/README.md) shows how to run them on Windows and
+what to do when one fails.
+
+## Audit events
+
+Every part of the daemon reports security events through a `plung_event_fn`
+([plung_event.h](../include/plung/plung_event.h)). It puts them into a queue in
+memory ([plung_auditor.h](../include/plung/plung_auditor.h)) and returns at
+once. The writer thread takes them out between two statements of clients, never
+during a client's transaction, and appends them to the chain in a transaction of
+their own ([plung_audit.h](../include/plung/plung_audit.h) describes its format).
+`plungctl` appends to the same chain. Both read the last hash inside the
+transaction that writes the next one, so they can work side by side.
+
+An event has no field for a value.
+[tests/python/test_canary.py](../tests/python/test_canary.py) searches
+everything that plung prints, answers and logs for values it was given.
+
+## Security review
+
+The [security review](security-review.md) states, for each guarantee of the
+security model, the code that implements it and the test that verifies it, and lists the
+remaining risks. A change to that code or to those tests must keep the review accurate.
+
+## Release process
 
 ### Archives of a release
 
@@ -232,7 +252,7 @@ The last two refuse to run unless `PLUNG_THROWAWAY_MACHINE=1` is set.
 
 ### Making a release
 
-Only a maintainer does this. The pipeline publishes as soon as the tag is there, and
+Only a maintainer performs this procedure. The pipeline publishes as soon as the tag is there, and
 nothing that it has published is replaced later.
 
 1. In one change, set the version, also in the commands of the documentation, and
@@ -244,62 +264,9 @@ nothing that it has published is replaced later.
    [release clearance](v1/release-clearance.md) for it, with links to the runs, and sign.
    Only this file may change between the commit that was checked and the tag.
 3. Make the signed tag `vMAJOR.MINOR.PATCH` on `main` and push it. The pipeline runs
-   all checks again, then the [gate](container.md#when-images-are-published), and
+   all checks again, then the [gate](container.md#publication-rules), and
    publishes the documentation, the image and the files.
-4. Check the release as its users do: [verify the files](installation.md#use-a-release)
+4. Verify the release in the same way as its users: [verify the files](installation.md#use-a-release)
    and the image, and follow the quickstart.
 
-If it turns out to be bad: [Withdrawn releases](rollback.md).
-
-### Security review
-
-The [security review](security-review.md) says for each promise of the security
-model which code keeps it and which test checks it, and which risks stay. A change
-of that code or of those tests has to keep it true.
-
-### Sanitizers (Linux)
-
-```sh
-cmake --preset sanitize-asan-ubsan   # AddressSanitizer + UndefinedBehaviorSanitizer
-cmake --preset sanitize-tsan         # ThreadSanitizer (reactor/worker suite)
-```
-
-They run with the real crypto in the presets `openssl-asan-ubsan` and
-`openssl-tsan`; `openssl-debug` is the build for valgrind. All three need
-`VCPKG_ROOT`.
-
-Zero sanitizer findings are required to merge
-([release-clearance gate 6](v1/release-clearance.md)).
-
-### Fuzzing (Linux, Clang)
-
-```sh
-cmake --preset fuzz && cmake --build --preset fuzz
-mkdir -p build/fuzz/work
-build/fuzz/tests/fuzz/fuzz_frame_parser -max_total_time=60 \
-  -dict=tests/fuzz/frame_parser.dict build/fuzz/work tests/fuzz/corpus/frame_parser
-```
-
-The other targets are `sql_parser`, `policy_loader` and `audit_log`. CI runs each
-of them for every change. All other builds replay the committed corpus with CTest.
-[tests/fuzz/README.md](../tests/fuzz/README.md) shows how to run them on Windows and
-what to do when one fails.
-
-## Repository layout
-
-| Path | Contents |
-| --- | --- |
-| `src/core` | Daemon entry point, reactor, worker threads and writer, queue of the audit log, error model, threads, version + alloc helpers |
-| `src/transform` | SQL parser, check of statements, encryption of parameters and decryption of rows, policy changes |
-| `src/policy` | Signed policy and its storage, snapshots, setting up and upgrading the database |
-| `src/crypto/backends` | OpenSSL + DET backends behind a facade vtable (Phase 2) |
-| `src/keyring` | Master key source, HKDF keyring (Phase 2) |
-| `src/db` | SQLite connections, meta tables, audit log, backup |
-| `src/transport` | Loopback sockets, frame codec, token auth, connection state machine (Phase 1) |
-| `src/ctl` | `plungctl`: one file per group of commands, and `options.c` for the command line |
-| `include/plung` | Public headers |
-| `sdk/python` | Python SDK: PEP 249 driver, SQLAlchemy dialect, Django backend (Phase 4) |
-| `tests` | CTest unit/integration, conformance, fuzz, perf |
-| `packaging` | systemd unit, examples for Docker Compose and Kubernetes, text in the archives |
-| `.github` | Workflows and their scripts, list of withdrawn releases |
-| `docs/v1` | Normative v1 documentation and roadmap |
+To withdraw a defective release, follow [Withdrawn releases](rollback.md).

@@ -4,36 +4,40 @@
 # Only settings that differ from the Doxygen defaults are listed.
 
 PROJECT_NAME           = plung
-PROJECT_BRIEF          = "Field-level-encryption middleware between an application and SQLite"
+PROJECT_BRIEF          = "Field-level encryption middleware for SQLite"
 PROJECT_NUMBER         = $(PLUNG_DOCS_VERSION)
 OUTPUT_DIRECTORY       = build/docs
 OPTIMIZE_OUTPUT_FOR_C  = YES
 MARKDOWN_ID_STYLE      = GITHUB
 
-# Public surface only: headers, README, the guides, the v1 documents and the
-# proposals for later releases. Nothing from src/ or third_party/.
+# Public surface only: the start page, the section pages, the documents that they
+# list, and the headers. Nothing from src/ or third_party/. PAGES in md_filter.py
+# has to name the same Markdown files.
 INPUT                  = docs/doxygen/mainpage.md \
-                         README.md \
+                         docs/doxygen/backend-guide.md \
+                         docs/doxygen/developer-guide.md \
+                         docs/doxygen/reference.md \
                          docs/installation.md \
+                         docs/python.md \
+                         docs/statements.md \
                          docs/services.md \
                          docs/container.md \
                          docs/upgrade.md \
                          docs/rollback.md \
                          docs/versioning.md \
-                         docs/python.md \
                          docs/development.md \
-                         docs/security-review.md \
+                         CONTRIBUTING.md \
+                         docs/coding-standard.md \
+                         docs/v1/architecture.md \
+                         docs/v1/decisions.md \
+                         docs/v1/integration.md \
+                         docs/v1.1.0/reencrypt.md \
                          docs/reproducible-builds.md \
-                         docs/backlog.md \
-                         docs/v1 \
-                         docs/v1.1.0 \
-                         docs/v1.2.0 \
-                         docs/v1.3.0 \
-                         docs/v1.4.0 \
-                         docs/v1.5.0 \
-                         docs/v1.6.0 \
-                         docs/v1.7.0 \
-                         docs/v1.8.0 \
+                         docs/v1/wire-spec.md \
+                         docs/v1.1.0/control.md \
+                         docs/v1/security.md \
+                         docs/security-review.md \
+                         SECURITY.md \
                          include/plung
 RECURSIVE              = YES
 FILE_PATTERNS          = *.h *.md
@@ -68,6 +72,20 @@ WARN_AS_ERROR          = FAIL_ON_WARNINGS
 
 GENERATE_HTML          = YES
 GENERATE_LATEX         = NO
-GENERATE_TREEVIEW      = YES
+
+# Appearance. The colours are in plung.css, which follows the system setting;
+# plung.js adds the switch between light and dark. header.html replaces the tabs
+# that DISABLE_INDEX removes. Compare header.html and DoxygenLayout.xml with the
+# output of `doxygen -w html` and `doxygen -l` after an upgrade of Doxygen.
+LAYOUT_FILE            = docs/doxygen/DoxygenLayout.xml
+HTML_HEADER            = docs/doxygen/header.html
+HTML_EXTRA_STYLESHEET  = docs/doxygen/plung.css
+HTML_EXTRA_FILES       = docs/doxygen/plung.js
+PROJECT_LOGO           = docs/doxygen/logo.svg
+PROJECT_ICON           = docs/doxygen/logo.svg
 HTML_COLORSTYLE        = AUTO_LIGHT
+DISABLE_INDEX          = YES
+GENERATE_TREEVIEW      = YES
+TREEVIEW_WIDTH         = 300
+
 HAVE_DOT               = NO
