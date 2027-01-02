@@ -172,6 +172,16 @@ instead of answering wrongly. In `data.db` neither value can be read.
 
 ## Changelog
 
+### Not released yet
+
+- The daemon can listen on a [Unix domain socket](docs/transports.md#unix-domain-socket),
+  a [named pipe](docs/transports.md#named-pipe) or with [TLS 1.3](docs/transports.md#tls),
+  with `--listen` and also on several addresses. The port on loopback stays the default.
+- Over a socket or a pipe, the system lets only the users connect that you name. Failed
+  logins of one user do not delay another.
+- `plung.connect()` and `plungctl --connect` take the same addresses. They check who the
+  daemon is before they send the token.
+
 ### v1.1.0
 
 - `plungctl rotate --reencrypt` lets the daemon

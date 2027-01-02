@@ -3,8 +3,8 @@
 A [PEP 249](https://peps.python.org/pep-0249/) driver for
 [plung](https://github.com/plungware/plung), the daemon that encrypts selected
 columns of an SQLite database, with a dialect for SQLAlchemy and a backend for
-Django. The package speaks the daemon's protocol on loopback and contains no
-cryptography. It needs a running daemon.
+Django. The package speaks the daemon's protocol on the same machine and encrypts no data
+itself. It needs a running daemon.
 
 The package is a file of every [release](https://github.com/plungware/plung/releases);
 the project does not publish on PyPI:
@@ -35,8 +35,9 @@ with connection, connection.cursor() as cursor:
 | --- | --- |
 | `src/plung/_wire.py`, `_types.py` | frames and values, written from the [wire specification](https://github.com/plungware/plung/blob/main/docs/v1/wire-spec.md) |
 | `src/plung/_connection.py` | connections, cursors, transactions |
+| `src/plung/_address.py`, `_links.py`, `_pipe_windows.py`, `_tls.py` | addresses and the connections to them |
 | `src/plung/_sql.py` | finds named parameters and statements that write |
-| `src/plung/_token.py`, `_token_windows.py` | reads and checks the token file |
+| `src/plung/_token.py`, `_token_windows.py`, `_windows.py` | reads and checks the token file and the files of TLS |
 | `src/plung/sqlalchemy.py`, `src/plung/django/` | the frameworks |
 | `requirements/` | pinned tools for tests, checks and the build; the `.in` files are the input, the first lines of the `.txt` files the command |
 

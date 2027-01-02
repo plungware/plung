@@ -1,8 +1,7 @@
 # plung v1.2.0 — Transport hardening
 
-> **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 18 below
-> is accepted.
+> **Status: implemented, not released yet.** Decision 18 is accepted. The v1.0
+> documents in [docs/v1](../v1/README.md) stay in force for everything else.
 
 ## Scope
 
@@ -13,7 +12,8 @@
 | TLS 1.3 with client certificates on the TCP listener, optional | TLS 1.2 or older, public certificate authorities |
 | Python SDK support for all three | Removing loopback TCP with a token |
 
-The design is in [transport.md](transport.md).
+- [transport.md](transport.md): the design, and what was decided on the way.
+- [Connections](../transports.md): the guide for operators and applications.
 
 ## Decision 18 — Local sockets first, TLS as an option
 
@@ -58,8 +58,8 @@ stays, including loopback only for TCP and the mandatory token.
 - *TLS with a server certificate only.* It would not add any client authentication
   to the token.
 - *`AF_UNIX` on Windows instead of named pipes.* It fits the existing poll loop, but
-  gives weaker peer identity and has patchy support in language runtimes. It is the
-  fallback if the spike in the task list fails.
+  gives weaker peer identity and has patchy support in language runtimes. The spike with
+  named pipes [went well](transport.md#result-of-the-spike), so there was no need for it.
 
 ## Compatibility
 
@@ -71,15 +71,15 @@ stays, including loopback only for TCP and the mandatory token.
 
 ## Tasks
 
-- [ ] Spike: named pipes in the reactor (transport.md §3.2). Decide before anything
-  else is built.
-- [ ] Listener abstraction; several listeners at once.
-- [ ] Unix domain socket with peer check.
-- [ ] Named pipe with access list and peer check.
-- [ ] Rate limit per user on local sockets.
-- [ ] TLS facade in `src/crypto/backends`, handshakes on the worker pool.
-- [ ] Python SDK: `unix`, `pipe` and `tls` addresses.
-- [ ] Guides: certificates, socket permissions, containers, systemd.
+- [x] Spike: named pipes in the reactor
+  ([result](transport.md#result-of-the-spike)).
+- [x] Listener abstraction; several listeners at once.
+- [x] Unix domain socket with peer check.
+- [x] Named pipe with access list and peer check.
+- [x] Rate limit per user on local sockets.
+- [x] TLS facade in `src/crypto/backends`, handshakes on threads of the listener.
+- [x] Python SDK: `unix`, `pipe` and `tls` addresses.
+- [x] Guides: certificates, socket permissions, containers, systemd.
 
 ## Release gates
 
@@ -97,11 +97,21 @@ conformance suite run over **every** transport, plus:
 6. Slow or abandoned TLS handshakes do not delay established connections.
 7. The TLS record and handshake input is fuzzed through the daemon's own adapter.
 
-## Open questions
+| Gate | Checked by |
+| --- | --- |
+| all suites over every transport | `integration.*.local` and `.tls`, `python.golden`, `python.keys` and `python.sdk_daemon` with the same endings. The frames of the conformance vectors do not depend on the transport; the golden suite compares them with what the real daemon sends. |
+| 1 | `integration.test_local_posix`: `test_other_users_connect`; `integration.test_local_win`: `test_strangers_cannot_connect`; `python.transports`: `test_another_user_cannot_connect`, with a second user on Linux and a second account on Windows |
+| 2 | `integration.test_local_posix`: `test_something_else_at_the_path`, `test_directory_that_others_can_change`, `test_things_of_other_users`; `integration.test_local_win`: `test_name_is_taken`; `python.transports`: `test_an_address_that_another_daemon_uses`, `test_a_path_that_others_can_change` |
+| 3 | `python.transports`: `test_the_user_of_the_server`, `test_a_wrong_server_gets_not_one_byte`, `test_the_daemon_runs_as_another_user`, `test_wrong_servers` |
+| 4 | `python.transports`: `test_client_certificates_that_are_refused`, `test_no_client_certificate`, `test_an_old_version_of_tls`, `test_plaintext_on_the_port_of_tls` |
+| 5 | `python.transports`: `test_failed_logins_of_one_user_do_not_delay_another`; `unit.test_auth` |
+| 6 | `python.transports`: `test_slow_handshakes_do_not_delay_others`; `integration.test_tls` |
+| 7 | the fuzz target `fuzz_tls` |
 
-1. **Should TLS allow access from other machines?** This proposal says no. It would
-   change the threat model, which today assumes that nothing outside the host can
-   reach the daemon ([security.md §9](../v1/security.md#9-operational-security-notes)).
-   Without it, TLS adds little on a single host, so it could also wait until remote
-   access is decided.
-2. Should the local socket become the default in a later release?
+## Left for later
+
+1. **Access from other machines over TLS.** v1.2.0 does not allow it. It would change the
+   threat model, which assumes that nothing outside the host can reach the daemon
+   ([security.md §9](../v1/security.md#9-operational-security-notes)).
+2. Whether the local socket becomes the default. In v1.2.0 the port on loopback stays it,
+   so that nothing changes for existing installations.

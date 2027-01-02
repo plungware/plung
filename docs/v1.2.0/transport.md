@@ -1,6 +1,7 @@
 # Transport design (v1.2.0)
 
-> **Status: proposed.** See [README.md](README.md) for scope, decision and gates.
+> **Status: implemented, not released yet.** See [README.md](README.md) for scope,
+> decision and gates, and [Connections](../transports.md) for how to use it.
 
 ## 1. What each transport protects against
 
@@ -25,7 +26,11 @@ plung --token-file PATH --listen tls:127.0.0.1:7443 \
 ```
 
 An address the build or the operating system does not support is an error at start.
-The daemon starts all listeners or none.
+The daemon starts all listeners or none. Accounts that may use a local socket are named
+with `--allow`.
+
+After the scheme, two slashes are optional: `unix:/a` and `unix:///a` are the same.
+`plungctl` takes an address with `--connect`.
 
 ## 3. Local sockets
 
@@ -34,12 +39,12 @@ The daemon starts all listeners or none.
 | Topic | Rule |
 | --- | --- |
 | Path | Absolute, at most 107 bytes (the limit of `sockaddr_un`). |
-| Directory | Must exist, belong to the daemon's user or root, and not be writable by others. |
-| Socket mode | `0660`. The group decides who may connect. |
-| Creation | Bind under a restrictive `umask`, so the socket is never open to others for a moment. |
+| Directory | Must exist, belong to the daemon's user or root, and not be writable by others. The same goes for all directories above it, except that one of them may be sticky, like `/tmp`. |
+| Socket mode | `0600`, or `0660` with one group after `--allow`. |
+| Creation | Owner, group and mode are set between `bind()` and `listen()`. Before `listen()`, nobody can connect. |
 | Leftover socket | A lock file next to it shows whether a daemon is running. Only with the lock held, and only if the path is a socket owned by the daemon's user, is it removed. |
-| Peer check | `SO_PEERCRED` on every accepted connection. The user or one of the configured groups must be allowed. |
-| Client side | The SDK checks that the socket belongs to the expected user before it sends the token. |
+| Peer check | `SO_PEERCRED` on every accepted connection. The user or one of the configured groups must be allowed. Root and the daemon's own user always are. |
+| Client side | The SDK asks with `SO_PEERCRED` who called `listen()`, before it sends the token. The owner of the file at the path would say less: another process may listen on it. |
 
 The existing `poll()` loop handles these sockets without change.
 
@@ -54,19 +59,40 @@ The existing `poll()` loop handles these sockets without change.
 | Peer check | The daemon reads the client's identity from the pipe and compares it with the configured accounts. |
 | Client side | The SDK opens the pipe at identification level, so a false server cannot act as the client, and checks the pipe's owner before it sends the token. |
 
-**Main risk.** The reactor waits with `WSAPoll()`, which works only for sockets.
-Named pipes need overlapped I/O. The proposal is one extra thread that owns all
-pipe I/O and exchanges bytes with the reactor through bounded buffers. The
-connection state machine stays on the reactor and does not change. A spike must
-show that this keeps backpressure, idle timeouts and clean shutdown. If not, the
-fallback is `AF_UNIX` on Windows.
+A client gets `GENERIC_READ | FILE_WRITE_DATA`. `GENERIC_WRITE` would include the right to
+create further server ends of the pipe, and so to pose as the daemon.
+
+The reactor waits with `WSAPoll()`, which works only for sockets. So the operations on
+pipes are overlapped, and the reactor starts and collects them itself. One more thread
+waits for their completion. It only notes the result and wakes the reactor, and never
+touches the data. An operation that is done at once does not pass through that thread. The
+connection state machine did not change.
+
+16 server ends wait for clients. The next one is created before one is handed over, so the
+name always belongs to the daemon while it runs.
+
+#### Result of the spike
+
+| Question | Answer |
+| --- | --- |
+| Is a name that is taken refused? | Yes, with "access denied". |
+| Who connects? | Known before anything is read, with a client at identification level. A client that hides its identity is refused. |
+| Backpressure | A write stays pending while nobody reads. |
+| Idle timeout | A pending read is cancelled in 0.01 ms. |
+| Clean shutdown | After the server has closed its end, the client still gets everything that was written. |
+| Speed | 71 µs for a round trip, 1.5 GB/s in one direction. |
+
+One difference to a socket is left: a pipe cannot be closed for one direction only. What
+the daemon wrote still arrives, but a client that goes on writing after that gets an error.
 
 ### 3.3 Rate limit
 
 On a local socket the failure counter is kept per user (Linux user id, Windows
 account), in a table of fixed size. When the table is full, the oldest entry that is
 not blocked makes room; if all are blocked, new users are refused. TCP keeps the one
-counter per listener of v1.0.
+counter per listener of v1.0, and so does TLS.
+
+The table has room for 64 users.
 
 ## 4. TLS
 
@@ -86,9 +112,16 @@ counter per listener of v1.0.
 - **Structure.** A facade like the crypto one, for example `plung_tls.h`, takes and
   returns bytes through memory buffers. The reactor still owns every socket, and no
   OpenSSL type leaves `src/crypto/backends`.
-- **Handshakes** cost public-key operations, so they run on the worker pool. Their
-  number at any one time is limited, and the v1.0 handshake deadline covers TLS and
-  login together.
+- **Handshakes** cost public-key operations, so they run on two threads that belong to the
+  listener, and not on the workers of the engine: a handshake cannot wait for a slow
+  statement, and no statement for a handshake. At most 16 run at the same time. With 16
+  that are not done, the daemon accepts no others on this listener. A local client can
+  cause that until the v1.0 handshake deadline, which covers TLS and login together, has
+  passed.
+- **Certificate files.** Others may read them, but nobody except the daemon's user and the
+  administrator may be able to change them. The key has the rules of a master key file.
+  OpenSSL keeps it in ordinary memory, which is not locked.
+- **Revocation.** There are no lists. A stolen client key means a new authority.
 - **Limits.** The 1 MiB frame cap applies after decryption. Buffered TLS data per
   connection has its own fixed cap.
 - **After the handshake** the client still sends `HELLO` and `AUTH`. The token is
@@ -97,14 +130,19 @@ counter per listener of v1.0.
 ## 5. SDKs
 
 ```python
-plung.connect("unix:///run/plung/plung.sock", token_file=...)
-plung.connect("pipe://plung", token_file=...)
+plung.connect("unix:///run/plung/plung.sock", token_file=..., server_user=...)
+plung.connect("pipe://plung", token_file=..., server_user=...)
 plung.connect("tls://127.0.0.1:7443", token_file=..., ca_file=..., cert_file=..., key_file=...)
 ```
 
 - Python uses the `ssl` module of its standard library. The rule that an SDK holds no
   data keys and does no field encryption is unchanged. The v1.0 check for crypto
   imports must allow `ssl` and nothing else.
+- Without `server_user`, the daemon has to run as the user of the application, or as the
+  administrator of the system.
+- The package loads `ssl` only for an address with `tls:`.
+- Other SDKs must open a pipe with `GENERIC_READ | FILE_WRITE_DATA`. The functions of some
+  runtimes ask for `GENERIC_WRITE` and will be refused.
 - An address has one transport. If it fails, the SDK reports an error and never tries
   another.
 

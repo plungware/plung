@@ -36,6 +36,7 @@ requirements.
 | \subpage md_docs_2v1_2decisions | Design decisions with rationale and rejected alternatives, and the accepted risks |
 | \subpage md_docs_2v1_2integration | Requirements for an SDK, column-map declaration and conformance testing |
 | \subpage md_docs_2v1_81_80_2reencrypt | Design of re-encryption after a key change: algorithm, load limits, failure handling and audit |
+| \subpage md_docs_2v1_82_80_2transport | Design of the connections: threats, local sockets, TLS and the tests |
 | \subpage md_docs_2reproducible-builds | Procedure for rebuilding the programs of a release, and the comparison results |
 
 ## C API

@@ -18,6 +18,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -709,6 +710,39 @@ def test_slow_handshakes_do_not_delay_others(start):
             for raw in idle:
                 raw.close()
     daemon.still_works()
+
+
+@needs_tls
+@pytest.mark.skipif(
+    WINDOWS or not shutil.which("openssl"), reason="needs the program openssl and a shell"
+)
+def test_the_certificates_of_the_guide(start, tmp_path):
+    """docs/transports.md: made with its commands, used by the daemon and the SDK."""
+    page = transports.ROOT / "docs/transports.md"
+    extract = [sys.executable, transports.ROOT / ".github/scripts/doc_commands.py", page]
+    commands = subprocess.run(
+        [*extract, "Make the certificates", "sh"], capture_output=True, text=True, check=True
+    ).stdout
+    subprocess.run(
+        ["bash", "-euc", commands], cwd=tmp_path, check=True, capture_output=True, text=True
+    )
+    for file in tmp_path.glob("*.pem"):
+        file.chmod(0o644)
+    daemon = start(
+        *("--listen", "tls:127.0.0.1:0", "--tls-client-ca", tmp_path / "ca.pem"),
+        *("--tls-cert", tmp_path / "server.pem", "--tls-key", tmp_path / "server.key"),
+    )
+
+    def files(name):
+        return {
+            "ca_file": tmp_path / "ca.pem",
+            "cert_file": tmp_path / f"{name}.pem",
+            "key_file": tmp_path / f"{name}.key",
+        }
+
+    daemon.still_works(**files("client"))
+    refused(lambda: daemon.connect(**files("server")), "")  # not for a client
+    refused(lambda: daemon.connect(), "certificate of the server is not accepted")
 
 
 # ---- TLS: what the SDK refuses ----

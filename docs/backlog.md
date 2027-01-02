@@ -1,11 +1,10 @@
-# Backlog after v1.1
+# Backlog after v1.2
 
-What is planned after v1.1.0, and where it is described. v1.1.0 has none of it, and the
+What is planned after v1.2.0, and where it is described. v1.2.0 has none of it, and the
 order can change.
 
 | Proposal | In one line |
 | --- | --- |
-| [v1.2.0](v1.2.0/README.md) | Other ways to connect on the same machine: Unix domain sockets, named pipes, and optional TLS |
 | [v1.3.0](v1.3.0/README.md) | The conditions under which deterministic encryption stops being experimental, or is given up |
 | [v1.4.0](v1.4.0/README.md) | More SDKs, one after the other: Go, Node, Dart, PHP |
 | [v1.5.0](v1.5.0/README.md) | A master key that is stored encrypted under a key in a PKCS#11 device or a cloud KMS |
@@ -20,6 +19,9 @@ Smaller things without a proposal of their own:
 - room for more than 64 keys in a database
 - a clearer message of `plungctl` if a `CHECK` constraint refuses an encrypted value
 - `--version` in the help of `plungctl`
+- access from other machines over TLS, and a local socket as the default
+  ([v1.2.0](v1.2.0/README.md#left-for-later))
+- new TLS certificates without a restart of the daemon
 
 What v1.0 leaves open on purpose is in
 [decision 16](v1/decisions.md#16-accepted-risks-of-v1) and in the [security review](security-review.md).

@@ -185,6 +185,27 @@ is the container's own. This has two consequences:
 Every process in that shared namespace can reach the listener, and the token is
 what separates them. Do not put unrelated containers into it.
 
+### A socket instead of the network
+
+With a [Unix domain socket](transports.md#unix-domain-socket) the two containers share a
+volume and no network. plung then needs no network at all, and the application has one of
+its own. [compose.socket.yaml](../packaging/container/compose.socket.yaml) changes the
+[example](#example-with-an-application) accordingly:
+
+```sh
+export COMPOSE_FILE=compose.yaml:compose.socket.yaml COMPOSE_PATH_SEPARATOR=:
+docker compose run --rm protect
+docker compose up
+```
+
+- Both containers run as the user 65532, and only this user can connect.
+- The volume is in memory and belongs to this user. plung refuses a directory that others
+  can write to, or that belongs to somebody else.
+- The application mounts the volume read-only, so it cannot put another socket there.
+
+In Kubernetes, an `emptyDir` with the same mount in both containers does not work as it is:
+Kubernetes lets every user write to it. Use the port there.
+
 ## Local build and test
 
 In a clone of the repository:

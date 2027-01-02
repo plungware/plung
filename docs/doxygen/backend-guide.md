@@ -39,6 +39,7 @@ who deploy and maintain it.
 | Document | Contents |
 | --- | --- |
 | \subpage md_docs_2installation | Download, build, initial setup, protected columns, key rotation, audit log and repair |
+| \subpage md_docs_2transports | Port, Unix domain socket, named pipe and TLS: choice, access rules and certificates |
 | \subpage md_docs_2python | Driver interface, value types, transactions, errors, SQLAlchemy, Django and FastAPI |
 | \subpage md_docs_2statements | Statements that the daemon accepts on protected tables, and its resource limits |
 | \subpage md_docs_2services | Installation under systemd and as a Windows service |

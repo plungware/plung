@@ -188,6 +188,8 @@ connections and hold each for 30 seconds without logging in.
 - Left: loopback connections have no sender that could be blocked alone. A connection
   without a request for 30 seconds is closed and has to log in again, so a lasting
   attack reaches every client in the end.
+- From v1.2 on: over a Unix domain socket or a named pipe, only users who were let in can
+  connect, and failed logins count for each of them ([below](#what-v120-adds)).
 
 ### Risk 2: an older database is accepted
 
@@ -251,7 +253,8 @@ statements of others fail with `DB_ERROR` until its own has ended.
 machine can listen on its port, and a client sends it the token. So does
 `plungctl doctor --port`. On Linux a port below 1024 helps, because only
 programs with that privilege can listen there. If such a program was found, replace
-the token.
+the token. From v1.2 on, a socket, a pipe or TLS closes this gap
+([below](#what-v120-adds)).
 
 A result is complete in the memory of the application before the SDK returns it. The
 [guide](python.md) advises to use `LIMIT`. Argued, not tested.
@@ -326,6 +329,33 @@ client can read the tables anyway.
 One more defect was found and fixed: a statement that arrived at the moment its transaction
 passed a time limit never got an answer. Nothing was written wrongly, but the client waited
 until it gave up (`integration.test_engine`: `test_late_statement`).
+
+## What v1.2.0 adds
+
+Three new ways to connect ([Connections](transports.md)). Nothing changes for a daemon that
+listens on a port only.
+
+| Promise | Verdict and code | Test |
+| --- | --- | --- |
+| Only users who were let in reach a local socket | Holds. The system checks the mode of the socket or the access list of the pipe, and the daemon checks the user again (`src/transport/local_posix.c`, `local_win.c`). | `integration.test_local_posix`: `test_other_users_connect`; `integration.test_local_win`: `test_access_list`, `test_strangers_cannot_connect`; `python.transports`: `test_another_user_cannot_connect` |
+| Nobody can take the place of the daemon while it runs, or make it delete a file | Holds. The daemon does not start if the path, its directory or the name of the pipe is in the hands of somebody else. It removes only a socket of its own user that nobody answers. | `integration.test_local_posix`: `test_something_else_at_the_path`, `test_directory_that_others_can_change`; `integration.test_local_win`: `test_name_is_taken` |
+| A false daemon does not get the token | Holds over a socket, a pipe and TLS. The client checks the user or the certificate first (`sdk/python/src/plung/_links.py`, `src/ctl/probe.c`). Over a port, risk 9 remains. | `python.transports`: `test_the_user_of_the_server`, `test_a_wrong_server_gets_not_one_byte`, `test_wrong_servers` |
+| The daemon cannot act as a client, nor a server as the SDK | Holds. Both open and use the pipe at identification level. | `integration.test_local_win`: `test_client_without_a_name`; argued for the SDK |
+| TLS 1.3 only, with a certificate of the configured authority on both sides | Holds. There is no option to weaken it, no early data and no session tickets (`src/crypto/backends/tls_openssl.c`). | `python.transports`: `test_client_certificates_that_are_refused`, `test_an_old_version_of_tls`, `test_plaintext_on_the_port_of_tls`; `integration.test_tls` |
+| Input before the handshake harms nothing | Holds. It goes only through memory buffers with a fixed size. | the fuzz target `fuzz_tls`; `integration.test_tls`, which cuts a handshake at every byte |
+| No data keys in new places | Holds. | `python.keys.local`, `python.keys.tls` |
+
+**Accepted:**
+
+- A user who was let in can use up all 64 connections, or, over TLS, hold all 16
+  handshakes for 30 seconds.
+- While the daemon is down, another program can take the name of a pipe. The SDK sends it
+  nothing, but the daemon does not start until that program ends.
+- The TLS key of the daemon is in ordinary memory, not in locked memory. It protects
+  connections and no stored data.
+- There is no list of revoked certificates.
+- The check of a key file and its use by Python's `ssl` are two steps. Somebody who could
+  exchange the file in between could also do so before.
 
 ## Results on GitHub
 

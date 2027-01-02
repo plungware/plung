@@ -11,7 +11,7 @@ A release contains the following components:
 
 | Component | Description |
 | --- | --- |
-| Transport | Listener on the loopback interface, version negotiation, token authentication with rate limiting, error frames, and the [control messages](v1.1.0/control.md) of `plungctl` |
+| Transport | Listeners on loopback, Unix domain sockets and named pipes, TLS, version negotiation, token authentication with rate limiting, error frames, and the [control messages](v1.1.0/control.md) of `plungctl` |
 | Cryptography | AES-256-GCM, ChaCha20-Poly1305 and the experimental deterministic mode (AES-256-SIV) through OpenSSL, and the serialization of typed values. `plungctl` uses AES-256-GCM for the mode `random` and has no option for ChaCha20-Poly1305. |
 | Key management | Loader for the master key file, the keyring with key rotation, and the [re-encryption](v1.1.0/reencrypt.md) of stored values after a key change. Re-encryption runs in the daemon while clients are connected. |
 | Policy | Signed policy in the SQLite database, verified at every start |
@@ -35,7 +35,7 @@ accepts.
 | `src/crypto/backends` | OpenSSL + DET backends behind a facade vtable |
 | `src/keyring` | Master key source, HKDF keyring |
 | `src/db` | SQLite connections, meta tables, audit log, backup |
-| `src/transport` | Loopback sockets, frame codec, token auth, connection state machine |
+| `src/transport` | Listeners and connections of every kind, frame codec, token auth, connection state machine |
 | `src/ctl` | `plungctl`: one file per group of commands, and `options.c` for the command line |
 | `include/plung` | Public headers |
 | `sdk/python` | Python SDK: PEP 249 driver, SQLAlchemy dialect, Django backend |
@@ -43,6 +43,7 @@ accepts.
 | `docs` | Guides, release notes, and the sources of the documentation site |
 | `docs/v1` | Normative v1 documents |
 | `docs/v1.1.0` | Design of re-encryption and specification of the control messages |
+| `docs/v1.2.0` | Design of Unix domain sockets, named pipes and TLS |
 | `packaging` | systemd unit, examples for Docker Compose and Kubernetes, text in the archives |
 | `.github` | Workflows and their scripts, list of withdrawn releases |
 
@@ -100,6 +101,13 @@ cmake --preset openssl-linux -DPython3_EXECUTABLE="$(which python)"
 cmake --build build/openssl-linux
 PLUNG_REQUIRE_ALL=1 ctest --test-dir build/openssl-linux -R '^python\.'
 ```
+
+The suites that need a daemon run once for each way to connect: `python.golden`,
+`python.keys` and `python.sdk_daemon` over a port, and with `.local` and `.tls` at the end
+over a socket or pipe and over TLS. So do the integration tests in C. `python.transports`
+tests the connections themselves. Two of its tests need another user: on Linux they run if
+you are root, on Windows with an account in `PLUNG_TEST_OTHER_ACCOUNT` and
+`PLUNG_TEST_OTHER_PASSWORD`. CI does both.
 
 `PLUNG_REQUIRE_ALL=1` turns a missing package into a failure, as in CI. The
 checks that CI runs besides:

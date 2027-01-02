@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
+ROOT = Path(__file__).parents[2]
 WINDOWS = sys.platform == "win32"
 TRANSPORT = os.environ.get("PLUNG_TEST_TRANSPORT", "tcp")
 assert TRANSPORT in ("tcp", "local", "tls")

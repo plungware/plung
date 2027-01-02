@@ -82,6 +82,8 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 
 **Decision.** Transport is loopback TCP on `127.0.0.1` / `::1` only. Connections authenticate with a 256-bit token file (`0600` / Windows DACL); the token comparison is constant-time and rate-limited. Messages are versioned frames. **TLS and named pipes are deferred to v1.x.**
 
+[Decision 18](../v1.2.0/README.md#decision-18--local-sockets-first-tls-as-an-option) adds Unix domain sockets, named pipes and TLS 1.3 in v1.2. Loopback TCP stays the default.
+
 **Rationale.**
 - Loopback traffic never leaves the host, so the network threat is limited to local processes, and the token file already gates those.
 - A 256-bit random token gives ~128-bit security against guessing. Constant-time comparison removes timing side channels, and the rate limit bounds online guessing regardless.
@@ -352,6 +354,7 @@ Accepted on 2027-01-02.
 **Rationale.**
 - All but 16.7 need a program on the same machine, or access to the files, the memory or copies of them. 16.7 concerns only columns with billions of values.
 - Closing the main ones needs TLS (16.2), a new storage format (16.4), or a trusted place outside the database (16.3, 16.5).
+- From v1.2 on, a Unix domain socket or a named pipe closes 16.2 and most of 16.1, see [decision 18](../v1.2.0/README.md#decision-18--local-sockets-first-tls-as-an-option).
 - An operator can limit most of them. The [installation guide](../installation.md) has the steps.
 
 **Rejected alternatives.**

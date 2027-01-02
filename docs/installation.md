@@ -280,6 +280,10 @@ It listens on loopback only, so clients have to run on the same machine.
 `--bind ::1` uses IPv6 loopback instead, and `--port 0` picks a free port.
 `plung --help` lists all options.
 
+Every program on the machine can connect to this port, and only the token keeps it out. A
+Unix domain socket or a named pipe lets only the users connect that you name:
+[Connections](transports.md).
+
 Next, [select the protected columns](#select-the-protected-columns).
 
 Stop it with Ctrl+C, on Linux also with SIGTERM and on Windows also with
@@ -354,7 +358,8 @@ daemon does not start. This is a file lock, so keep the database on a local
 disk. Network file systems do not lock reliably.
 
 These ask the daemon, so it must run, and they need `--port` and `--token-file` in place
-of `--database`:
+of `--database`. For a daemon that does not listen on a port, `--connect` takes its
+[address](transports.md#addresses):
 
 | Command | Also needs |
 | --- | --- |

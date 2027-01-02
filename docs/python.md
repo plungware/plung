@@ -4,7 +4,7 @@
 daemon, with a dialect for SQLAlchemy and a backend for Django. It replaces
 `sqlite3`: the application sends the same statements, and the daemon encrypts
 and decrypts the columns that its policy protects. The package contains no
-cryptography and never sees a key.
+cryptography for your data and never sees a key of it.
 
 It runs on Linux and Windows with Python 3.11 or newer and needs nothing but
 the standard library. The SDK is MIT licensed, the daemon Apache-2.0.
@@ -87,12 +87,17 @@ package.
 ## Connecting
 
 ```python
-plung.connect(*, port, host="127.0.0.1", token_file=None, token=None,
-              autocommit=False, connect_timeout=10.0, timeout=90.0)
+plung.connect(address=None, *, port=None, host=None, token_file=None, token=None,
+              autocommit=False, connect_timeout=10.0, timeout=90.0, server_user=None,
+              ca_file=None, cert_file=None, key_file=None, server_name=None)
 ```
 
-- The host is `127.0.0.1` or `::1`. The connection is not encrypted, so the SDK
-  refuses every other address, as the daemon does.
+- Give either an address, such as `unix:///run/plung/plung.sock`, `pipe://plung`,
+  `tls://127.0.0.1:7443` or `tcp://127.0.0.1:7000`, or only the port. All of them are on
+  this machine. [Connections](transports.md) says how they differ, and what the last five
+  options are for.
+- Without an address, the host is `127.0.0.1`, which is the default, or `::1`. This
+  connection is not encrypted, so the SDK refuses every other host, as the daemon does.
 - Give the token as a file or as 32 bytes, for example from a secret store.
   There is no way to put it into a URL, because URLs end up in logs.
 - The token file has to belong to the user that runs the application, or to
@@ -107,10 +112,10 @@ plung.connect(*, port, host="127.0.0.1", token_file=None, token=None,
 The daemon closes a connection that sends no request for 30 s. With a pool of
 SQLAlchemy, `create_engine(..., pool_recycle=25)` replaces connections before that.
 
-The token proves to the daemon who the client is. Nothing proves to the client
-that it talks to the daemon: while the daemon is stopped, another local program
-could open its port and receive the token and the data. Keep untrusted programs
-off the machine.
+The token proves to the daemon who the client is. Over a port, nothing proves to the client
+that it talks to the daemon: while the daemon is stopped, another local program could open
+its port and receive the token and the data. Over a [socket, a pipe or
+TLS](transports.md), the SDK checks that first and sends nothing to anybody else.
 
 A connection belongs to one thread at a time. Using it from two threads at once
 or in a forked process is an error. Open one connection for each thread, or use

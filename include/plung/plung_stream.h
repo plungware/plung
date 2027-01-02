@@ -91,7 +91,7 @@ typedef struct plung_listen_opts {
 
 /** Why a listener or a connection could not be opened. */
 typedef enum plung_open_result {
-  PLUNG_OPEN_OK = 0,
+  PLUNG_OPEN_OK = 0,      /**< it is open */
   PLUNG_OPEN_UNSUPPORTED, /**< this system or build does not have it */
   PLUNG_OPEN_ACCOUNT,     /**< an account that should have access does not exist */
   PLUNG_OPEN_DIRECTORY,   /**< the directory is missing or others can change it */

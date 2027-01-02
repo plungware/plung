@@ -1,6 +1,6 @@
 # Fuzzing
 
-Four targets, one for each parser that reads data from outside:
+Five targets, one for each parser that reads data from outside:
 
 | Target | Reads | Also checked |
 | --- | --- | --- |
@@ -8,6 +8,11 @@ Four targets, one for each parser that reads data from outside:
 | `fuzz_sql_parser` | SQL text and column maps | protected columns only ever hold ciphertext or NULL; no row contains stored ciphertext; every error is a fixed text |
 | `fuzz_policy_loader` | the tables with the policy and the keys | only an unchanged or a correctly signed policy is accepted |
 | `fuzz_audit_log` | the audit log | only an unchanged or a recomputed chain is intact |
+| `fuzz_tls` | the bytes of a client on a TLS address, before, during and after a handshake | nobody without a certificate gets past the handshake; limits hold |
+
+`fuzz_tls` needs the real OpenSSL: use the preset `fuzz-openssl`, with `VCPKG_ROOT` set as in
+the [installation guide](../../docs/installation.md#build-on-linux), and `build/fuzz-openssl`
+in place of `build/fuzz`. Windows runs the other four.
 
 The comment at the top of each file describes its input. Targets never print
 what they read.

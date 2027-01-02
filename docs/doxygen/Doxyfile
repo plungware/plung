@@ -21,6 +21,7 @@ INPUT                  = docs/doxygen/mainpage.md \
                          docs/python.md \
                          docs/statements.md \
                          docs/services.md \
+                         docs/transports.md \
                          docs/container.md \
                          docs/upgrade.md \
                          docs/rollback.md \
@@ -32,6 +33,7 @@ INPUT                  = docs/doxygen/mainpage.md \
                          docs/v1/decisions.md \
                          docs/v1/integration.md \
                          docs/v1.1.0/reencrypt.md \
+                         docs/v1.2.0/transport.md \
                          docs/reproducible-builds.md \
                          docs/v1/wire-spec.md \
                          docs/v1.1.0/control.md \
