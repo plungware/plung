@@ -252,7 +252,18 @@ class DatabaseClient(SQLiteClient):
 # Wrapper
 # --------------------------------------------------------------------------
 
-_OPTIONS = ("token_file", "token", "connect_timeout", "timeout")
+_OPTIONS = (
+    "token_file",
+    "token",
+    "connect_timeout",
+    "timeout",
+    "address",
+    "server_user",
+    "server_name",
+    "ca_file",
+    "cert_file",
+    "key_file",
+)
 _NO_REGEX = {
     lookup: sql
     for lookup, sql in sqlite.DatabaseWrapper.operators.items()
@@ -298,10 +309,18 @@ class DatabaseWrapper(sqlite.DatabaseWrapper):
         options = dict(given["OPTIONS"])
         if not set(options) <= set(_OPTIONS):
             raise ImproperlyConfigured("OPTIONS can have these keys: " + ", ".join(_OPTIONS))
+        if "address" in options:
+            if given["HOST"] or given["PORT"]:
+                raise ImproperlyConfigured(
+                    'the plung backend takes either a PORT or an "address" in OPTIONS'
+                )
+            return options
         try:
             port = int(given["PORT"])
         except ValueError:
-            raise ImproperlyConfigured("the plung backend needs a PORT") from None
+            raise ImproperlyConfigured(
+                'the plung backend needs a PORT, or an "address" in OPTIONS'
+            ) from None
         return {"host": given["HOST"] or "127.0.0.1", "port": port, **options}
 
     def get_new_connection(self, conn_params: dict[str, Any]) -> plung.Connection:

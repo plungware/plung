@@ -100,19 +100,34 @@ class Peer:
 
 
 class FakeDaemon:
-    """Runs `play(peer)` for one connection. What fails there fails the test."""
+    """Runs `play(peer)` for one connection. What fails there fails the test.
+    It listens on loopback, if `tls` is a context with TLS, or at the path `unix`."""
 
-    def __init__(self, play):
+    def __init__(self, play, tls=None, unix=None):
         self.play = play
         self.failure = None
-        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.tls = tls
+        self.unix = unix
+        if unix:
+            self.listener = socket.socket(socket.AF_UNIX)
+            self.listener.bind(str(unix))
+            self.listener.listen()
+        else:
+            self.listener = socket.create_server(("127.0.0.1", 0))
+            self.port = self.listener.getsockname()[1]
         self.listener.settimeout(LIMIT)
-        self.port = self.listener.getsockname()[1]
         self.thread = threading.Thread(target=self.run, daemon=True)
 
     def run(self):
         try:
             connected, _ = self.listener.accept()
+            connected.settimeout(LIMIT)
+            if self.tls:
+                try:
+                    connected = self.tls.wrap_socket(connected, server_side=True)
+                except OSError:  # the client has refused
+                    connected.close()
+                    return
             with connected:
                 self.play(Peer(connected))
         except BaseException as error:
@@ -125,6 +140,8 @@ class FakeDaemon:
     def __exit__(self, kind, error, trace):
         self.thread.join(LIMIT)
         self.listener.close()
+        if self.unix:
+            self.unix.unlink()
         if kind is None:
             assert not self.thread.is_alive(), "the client left the connection open"
             if self.failure:

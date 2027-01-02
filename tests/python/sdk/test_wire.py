@@ -308,8 +308,8 @@ def test_an_answer_before_the_request(together):
         assert bool(channel._received) is together
         connected.set()
         if not together:
-            channel._socket.settimeout(LIMIT)
-            assert channel._socket.recv(1, socket.MSG_PEEK)
+            channel._link.settimeout(LIMIT)
+            assert channel._link.recv(1, socket.MSG_PEEK)
         with pytest.raises(plung.InterfaceError, match="without a request"):
             connection.cursor().execute("SELECT 1")
         assert connection.closed

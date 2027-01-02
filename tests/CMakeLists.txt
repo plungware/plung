@@ -154,7 +154,16 @@ if(Python3_Interpreter_FOUND)
     # frameworks are optional unless PLUNG_REQUIRE_ALL is in the environment.
     if(Python3_VERSION VERSION_GREATER_EQUAL 3.11)
       set(_plung_sdk_tests "${CMAKE_CURRENT_SOURCE_DIR}/python/sdk")
+      # The suites that need a daemon run once per transport (python/transports.py).
+      set(_plung_transports local)
+      set(_plung_certs_env "")
+      if(PLUNG_WITH_OPENSSL)
+        list(APPEND _plung_transports tls)
+        set(_plung_certs_env "PLUNG_CERTS_BIN=$<TARGET_FILE:plung_test_certs>")
+      endif()
       function(plung_add_sdk_test name)
+        cmake_parse_arguments(PARSE_ARGV 1 _arg "" "TRANSPORT" "")
+        set(ARGN ${_arg_UNPARSED_ARGUMENTS})
         list(TRANSFORM ARGN PREPEND "${_plung_sdk_tests}/test_")
         list(TRANSFORM ARGN APPEND ".py")
         add_test(NAME ${name}
@@ -164,6 +173,8 @@ if(Python3_Interpreter_FOUND)
                   "PLUNG_POLICY_BIN=$<TARGET_FILE:plung_test_policy>"
                   "PLUNG_CODEC_BIN=$<TARGET_FILE:plung_test_codec>"
                   "PLUNG_SDK_DIST=${PLUNG_SDK_PYTHON_DIST}"
+                  "PLUNG_TEST_TRANSPORT=$<IF:$<BOOL:${_arg_TRANSPORT}>,${_arg_TRANSPORT},tcp>"
+                  ${_plung_certs_env}
                   "PYTHONDONTWRITEBYTECODE=1"
                   "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider ${ARGN}
           WORKING_DIRECTORY "${_plung_sdk_tests}")
@@ -186,9 +197,23 @@ if(Python3_Interpreter_FOUND)
           list(APPEND _plung_keys_env "PLUNG_TEST_SANITIZER=1" "LD_BIND_NOW=1")
         endif()
         set_tests_properties(python.keys PROPERTIES ENVIRONMENT "${_plung_keys_env}")
+        foreach(_transport IN LISTS _plung_transports)
+          plung_add_sdk_test(python.golden.${_transport} golden TRANSPORT ${_transport})
+          plung_add_sdk_test(python.keys.${_transport} keys TRANSPORT ${_transport})
+          set_tests_properties(python.keys.${_transport} PROPERTIES
+            ENVIRONMENT "${_plung_keys_env}")
+        endforeach()
       endif()
       plung_add_sdk_test(python.sdk connection package sql token types wire)
-      plung_add_sdk_test(python.sdk_daemon statements demo sqlalchemy fastapi django)
+      set(_plung_daemon_suites statements demo sqlalchemy fastapi django)
+      plung_add_sdk_test(python.sdk_daemon ${_plung_daemon_suites})
+      plung_add_sdk_test(python.transports transports)
+      set_tests_properties(python.transports PROPERTIES
+        ENVIRONMENT "PLUNG_CTL_BIN=$<TARGET_FILE:${_plung_ctl}>")
+      foreach(_transport IN LISTS _plung_transports)
+        plung_add_sdk_test(python.sdk_daemon.${_transport} ${_plung_daemon_suites}
+          TRANSPORT ${_transport})
+      endforeach()
     else()
       message(STATUS "plung: the Python SDK needs Python 3.11; its tests are not registered")
     endif()

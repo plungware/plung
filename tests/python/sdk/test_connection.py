@@ -270,8 +270,8 @@ def test_connection_lost_before_commit_is_certain():
         connection.cursor().execute("BEGIN")
         connection.cursor().execute("DELETE FROM t")
         gone.set()
-        connection._channel._socket.settimeout(30)
-        assert connection._channel._socket.recv(1, socket.MSG_PEEK) == b""
+        connection._channel._link.settimeout(30)
+        assert connection._channel._link.recv(1, socket.MSG_PEEK) == b""
         with pytest.raises(plung.OperationalError) as caught:
             connection.commit()
         assert not caught.value.outcome_unknown and connection.closed
@@ -307,7 +307,7 @@ def test_interrupted_while_waiting():
 
     with connected(reader()) as connection:
         channel = connection._channel
-        channel._socket = Interrupted(channel._socket)
+        channel._link = Interrupted(channel._link)
         with pytest.raises(KeyboardInterrupt):
             connection.cursor().execute(SELECT)
         assert connection.closed

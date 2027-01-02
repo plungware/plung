@@ -57,7 +57,9 @@ ALLOWED = {
     "datetime",
     "decimal",
     "enum",
+    "math",
     "os",
+    "pwd",
     "re",
     "socket",
     "stat",
@@ -68,7 +70,9 @@ ALLOWED = {
     "types",
     "typing",
 }
-INTEGRATIONS = {
+EXTRA = {
+    # For the connection to the daemon, and for nothing that is stored.
+    "_tls.py": {"ssl"},
     "sqlalchemy.py": {"sqlalchemy", "plung", "weakref"},
     "django": {"django", "plung"},
 }
@@ -91,9 +95,9 @@ def files():
 @pytest.mark.parametrize("path", files())
 def test_no_cryptography_and_no_surprises_are_imported(path):
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    allowed = ALLOWED | INTEGRATIONS.get(path.relative_to(SOURCE).parts[0], set())
+    allowed = ALLOWED | EXTRA.get(path.relative_to(SOURCE).parts[0], set())
     assert set(imports(tree)) <= allowed
-    assert not allowed & CRYPTO
+    assert allowed & CRYPTO <= ({"ssl"} if path.name == "_tls.py" else set())
     called = {
         node.func.id
         for node in ast.walk(tree)
@@ -137,20 +141,24 @@ def with_path():
 
 
 def test_windows_functions_come_from_two_libraries():
-    source = (SOURCE / "_token_windows.py").read_text(encoding="utf-8")
-    assert set(re.findall(r'WinDLL\("(\w+)"', source)) == {"advapi32", "kernel32"}
+    found = {
+        (path.name, library)
+        for path in SOURCE.rglob("*.py")
+        for library in re.findall(r"(?:Win|O|C)DLL\(([^,)]*)", path.read_text("utf-8"))
+    }
+    assert found == {("_windows.py", '"advapi32"'), ("_windows.py", '"kernel32"')}
 
 
 def test_sockets_are_made_in_one_place_and_for_loopback_only():
-    from plung import _wire
+    from plung import _links
 
     made = [
         path.name
         for path in SOURCE.rglob("*.py")
         if re.search(r"socket\.(socket|create_connection)\(", path.read_text("utf-8"))
     ]
-    assert made == ["_wire.py"]
-    assert set(_wire.LOOPBACK) == {"127.0.0.1", "::1"}
+    assert made == ["_links.py"]
+    assert set(_links.LOOPBACK) == {"127.0.0.1", "::1"}
 
 
 # ---- Metadata ----

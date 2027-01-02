@@ -1,6 +1,7 @@
 """SQLAlchemy dialect.
 
     create_engine("plung://127.0.0.1:7000/?token_file=/run/secrets/plung.token")
+    create_engine("plung:///?address=unix:///run/plung/plung.sock&token_file=...")
 
 The URL names the token file, never the token: URLs end up in logs. A token
 that is in memory goes into `connect_args={"token": ...}`.
@@ -155,6 +156,12 @@ _URL_OPTIONS: dict[str, Callable[[str], Any]] = {
     "token_file": str,
     "connect_timeout": float,
     "timeout": float,
+    "address": str,
+    "server_user": str,
+    "server_name": str,
+    "ca_file": str,
+    "cert_file": str,
+    "key_file": str,
 }
 
 
@@ -205,9 +212,14 @@ class PlungDialect(SQLiteDialect):
             raise exc.ArgumentError(
                 "a plung URL has no database name: the daemon has only one"
             )
-        if url.port is None:
-            raise exc.ArgumentError("a plung URL needs a port, as in plung://127.0.0.1:7000/")
-        options: dict[str, Any] = {"host": url.host or "127.0.0.1", "port": url.port}
+        if (url.port is None) != ("address" in url.query) or (url.port is None and url.host):
+            raise exc.ArgumentError(
+                "a plung URL needs either a port, as in plung://127.0.0.1:7000/, or an "
+                "address, as in plung:///?address=unix:///run/plung/plung.sock"
+            )
+        options: dict[str, Any] = {}
+        if url.port is not None:
+            options = {"host": url.host or "127.0.0.1", "port": url.port}
         for name, value in url.query.items():
             convert = _URL_OPTIONS.get(name)
             if convert is None or not isinstance(value, str):

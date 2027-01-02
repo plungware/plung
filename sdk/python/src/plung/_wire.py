@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import contextlib
 import enum
-import socket
 import struct
 import time
 from collections.abc import Iterator
@@ -25,6 +24,7 @@ from ._errors import (
     OperationalError,
     error_from_daemon,
 )
+from ._links import Link, Target, open_link
 from ._types import STRING, Malformed, decode_text, decode_value, decode_values
 
 MAX_FRAME = 1024 * 1024
@@ -35,8 +35,6 @@ NO_STATEMENT = 0xFFFFFFFF
 #: Protocol versions this SDK speaks, as major << 8 | minor.
 VERSION_MIN = 0x0100
 VERSION_MAX = 0x0100
-
-LOOPBACK = {"127.0.0.1": socket.AF_INET, "::1": socket.AF_INET6}
 
 _head = struct.Struct(">IBB")
 _hello = struct.Struct(">HH")
@@ -184,7 +182,7 @@ def decode_error(payload: bytes) -> tuple[Error, int]:
 
 
 # --------------------------------------------------------------------------
-# The socket
+# The channel
 # --------------------------------------------------------------------------
 
 
@@ -192,6 +190,15 @@ def _lost(text: str) -> OperationalError:
     error = OperationalError(text)
     error.connection_closed = True
     return error
+
+
+def _describe(error: OSError) -> str:
+    if "ALERT" in str(getattr(error, "reason", "")):  # only an error of TLS has it
+        return (
+            "the daemon has refused the TLS connection; is the certificate of this client "
+            "valid, and from the authority that the daemon knows?"
+        )
+    return "the connection to the daemon is lost"
 
 
 def violation(text: str) -> InterfaceError:
@@ -204,16 +211,16 @@ def violation(text: str) -> InterfaceError:
 class Channel:
     """Sends and receives frames. The first failure of any kind closes it."""
 
-    def __init__(self, connected: socket.socket) -> None:
-        self._socket = connected
+    def __init__(self, link: Link) -> None:
+        self._link = link
         self._received = bytearray()
         self.closed = False
 
     def close(self) -> None:
-        """Close the socket and forget what it had received."""
+        """Close the link and forget what it had received."""
         self.closed = True
         self._received.clear()
-        self._socket.close()
+        self._link.close()
 
     @contextlib.contextmanager
     def closing_on_failure(self) -> Iterator[None]:
@@ -232,7 +239,7 @@ class Channel:
             ) from None
         except OSError as error:
             self.close()
-            raise _lost("the connection to the daemon is lost") from error
+            raise _lost(_describe(error)) from error
         except BaseException:
             self.close()
             raise
@@ -241,9 +248,9 @@ class Channel:
         """Notice a connection that has ended, or data that nobody asked for,
         while it is still certain that the next request was not sent."""
         with self.closing_on_failure():
-            self._socket.settimeout(0)
+            self._link.settimeout(0)
             try:
-                more = self._socket.recv(1)
+                more = self._link.recv(1)
             except BlockingIOError:
                 more = None
             if more == b"":
@@ -254,16 +261,16 @@ class Channel:
     def send(self, frame: bytes, timeout: float) -> None:
         """Send one frame."""
         with self.closing_on_failure():
-            self._socket.settimeout(timeout)
-            self._socket.sendall(frame)
+            self._link.settimeout(timeout)
+            self._link.sendall(frame)
 
     def _receive_until(self, length: int, deadline: float) -> None:
         while len(self._received) < length:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise TimeoutError
-            self._socket.settimeout(left)
-            piece = self._socket.recv(_PIECE)
+            self._link.settimeout(left)
+            piece = self._link.recv(_PIECE)
             if not piece:
                 raise ConnectionResetError
             self._received += piece
@@ -303,7 +310,24 @@ def _expect(channel: Channel, expected: Message, timeout: float) -> bytes:
     return payload
 
 
-def open_channel(host: str, port: int, token: bytes, timeout: float) -> tuple[Channel, int]:
+def _open(target: Target, timeout: float) -> Channel:
+    try:
+        return Channel(open_link(target, timeout))
+    except Error as error:
+        error.connection_closed = True
+        raise
+    except TimeoutError:
+        raise _lost("the daemon did not answer in time; the connection is closed") from None
+    except OSError as error:
+        where = (
+            "this address and port"
+            if target.address.port
+            else "this address, or they do not accept this user"
+        )
+        raise _lost(f"nothing accepts connections at {where}") from error
+
+
+def open_channel(target: Target, token: bytes, timeout: float) -> tuple[Channel, int]:
     """Connect and log in. Returns the channel and the number that the daemon gave
     to the connection. The time limit is for everything together."""
     deadline = time.monotonic() + timeout
@@ -311,18 +335,8 @@ def open_channel(host: str, port: int, token: bytes, timeout: float) -> tuple[Ch
     def left() -> float:
         return max(deadline - time.monotonic(), 0.001)
 
-    raw = socket.socket(LOOPBACK[host], socket.SOCK_STREAM)
-    channel = Channel(raw)
+    channel = _open(target, timeout)
     with channel.closing_on_failure():
-        raw.settimeout(timeout)
-        try:
-            raw.connect((host, port))
-        except OSError as error:
-            if isinstance(error, TimeoutError):
-                raise
-            channel.close()
-            raise _lost("nothing accepts connections at this address and port") from error
-        raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         channel.send(encode_frame(Message.HELLO, encode_hello()), left())
         low, high = decode_hello(_expect(channel, Message.HELLO, left()))
         version = choose_version(low, high)

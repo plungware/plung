@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 if "PLUNG_SDK_INSTALLED" not in os.environ:
     sys.path.insert(0, str(ROOT / "sdk/python/src"))
 
+import transports
+
 import plung
 from plung_daemon import AVAILABLE, Daemon, Setup
 
@@ -26,6 +28,9 @@ if "PLUNG_SDK_INSTALLED" not in os.environ and importlib.util.find_spec("sqlalch
     from sqlalchemy.dialects import registry
 
     registry.register("plung", "plung.sqlalchemy", "PlungDialect")
+
+if transports.TRANSPORT != "tcp":
+    plung.connect = transports.translate(plung.connect)
 
 REQUIRE_ALL = bool(os.environ.get("PLUNG_REQUIRE_ALL"))
 
@@ -75,6 +80,8 @@ class Server(Setup):
 
 def run_example(server, name):
     """Run a program of sdk/python/examples, or another one, as a user would."""
+    if transports.TRANSPORT != "tcp":
+        pytest.skip("the examples use TCP")
     environment = {
         **os.environ,
         "PLUNG_PORT": str(server.port),

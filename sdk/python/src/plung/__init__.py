@@ -16,6 +16,9 @@ import datetime as _dt
 import os as _os
 from decimal import Decimal as _Decimal
 
+from ._address import Address as _Address
+from ._address import Kind as _Kind
+from ._address import parse_address as _parse_address
 from ._connection import ColumnMap, Connection, Cursor, Parameters
 from ._errors import (
     DatabaseError,
@@ -32,9 +35,10 @@ from ._errors import (
     TransactionLostError,
     Warning,
 )
+from ._links import LOOPBACK as _LOOPBACK
+from ._links import Target as _Target
 from ._token import TOKEN_LENGTH as _TOKEN_LENGTH
 from ._token import read_token as _read_token
-from ._wire import LOOPBACK as _LOOPBACK
 from ._wire import open_channel as _open_channel
 
 __version__ = "1.1.0"
@@ -83,18 +87,28 @@ __all__ = [
 
 
 def connect(
+    address: str | None = None,
     *,
-    port: int,
-    host: str = "127.0.0.1",
+    port: int | None = None,
+    host: str | None = None,
     token_file: str | _os.PathLike[str] | None = None,
     token: bytes | None = None,
     autocommit: bool = False,
     connect_timeout: float = 10.0,
     timeout: float = 90.0,
+    server_user: str | int | None = None,
+    ca_file: str | _os.PathLike[str] | None = None,
+    cert_file: str | _os.PathLike[str] | None = None,
+    key_file: str | _os.PathLike[str] | None = None,
+    server_name: str | None = None,
 ) -> Connection:
     """Connect to a daemon on this machine.
 
-    host             "127.0.0.1" or "::1"; plung is reachable on loopback only
+    address          where the daemon listens, as for its option --listen:
+                     "unix:///run/plung/plung.sock" on Linux, "pipe://plung" on
+                     Windows, "tls://127.0.0.1:7443" or "tcp://127.0.0.1:7000"
+    port, host       instead of an address of the last kind; the host is
+                     "127.0.0.1", which is the default, or "::1"
     token_file       the token file of the daemon, or a copy that this user owns
     token            the 32 bytes themselves, instead of a file
     autocommit       store every write on its own, without commit()
@@ -102,11 +116,31 @@ def connect(
     timeout          seconds to wait for each part of an answer. A statement may
                      wait 30 s for its turn and then run for 30 s, so a much
                      lower limit gives up on statements that are still running
+
+    Only for unix and pipe:
+
+    server_user      the user that the daemon runs as: a name or number on Linux, a
+                     name or SID on Windows. Without it, the daemon must run as
+                     this user or as the administrator of the system
+
+    Only for tls, where the first three are necessary:
+
+    ca_file          the authority that the certificate of the daemon comes from
+    cert_file        the certificate of this client
+    key_file         its key, in a file that only this user has access to
+    server_name      the name in the certificate of the daemon, if it is not the
+                     address
+
+    The token is sent only after the daemon was recognised. If the connection
+    cannot be made, no other kind of connection is tried.
     """
-    if host not in _LOOPBACK:
-        raise InterfaceError('the host must be "127.0.0.1" or "::1"')
-    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-        raise InterfaceError("the port must be a number from 1 to 65535")
+    if address is not None:
+        if port is not None or host is not None:
+            raise InterfaceError("give either an address, or a port and a host")
+        where = _parse_address(address)
+    else:
+        where = _loopback_address(host, port)
+    target = _Target(where, server_user, server_name, ca_file, cert_file, key_file)
     for limit in (connect_timeout, timeout):
         if not 0 < limit <= 86_400:
             raise InterfaceError("a time limit must be above 0 and at most a day")
@@ -118,8 +152,18 @@ def connect(
         secret = bytes(token)
     else:
         raise InterfaceError("the token must be 32 bytes; decode the base64 of a token file")
-    channel, number = _open_channel(host, port, secret, connect_timeout)
+    channel, number = _open_channel(target, secret, connect_timeout)
     return Connection(channel, number, timeout, autocommit)
+
+
+def _loopback_address(host: str | None, port: int | None) -> _Address:
+    if host is None:
+        host = "127.0.0.1"
+    if host not in _LOOPBACK:
+        raise InterfaceError('the host must be "127.0.0.1" or "::1"')
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise InterfaceError("the port must be a number from 1 to 65535")
+    return _Address(_Kind.TCP, host=host, port=port)
 
 
 # --------------------------------------------------------------------------

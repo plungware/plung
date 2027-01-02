@@ -12,7 +12,7 @@ PLUNGCTL_BIN are the ones that are shipped. PLUNG_DAEMON_BIN is the daemon to
 run, which is another one in a build without OpenSSL, because the shipped one
 refuses to start there. PLUNG_POLICY_BIN sets the rule of a column, as
 `plungctl policy set` does. PLUNG_TEST_WRAPPER may hold a command to
-run them all under, for example valgrind.
+run them all under, for example valgrind. transports.py says how the daemon listens.
 """
 
 import base64
@@ -22,9 +22,10 @@ import shlex
 import signal
 import sqlite3
 import subprocess
-import sys
 
-WINDOWS = sys.platform == "win32"
+import transports
+from transports import WINDOWS, restrict
+
 LIMIT = 120  # seconds until a hanging daemon fails the test
 AVAILABLE = "PLUNG_DAEMON_BIN" in os.environ
 WRAPPER = shlex.split(os.environ.get("PLUNG_TEST_WRAPPER", ""))
@@ -35,16 +36,6 @@ def run(*args, program="PLUNG_DAEMON_BIN"):
         [*WRAPPER, os.environ[program], *map(str, args)],
         capture_output=True, text=True, timeout=LIMIT, stdin=subprocess.DEVNULL,
     )
-
-
-def restrict(path, everyone=False):
-    """Give the file the permissions plung wants, or ones it must refuse."""
-    if WINDOWS:
-        grants = ["*S-1-3-4:F"] + (["*S-1-1-0:R"] if everyone else [])
-        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", *grants],
-                       check=True, capture_output=True)
-    else:
-        path.chmod(0o644 if everyone else 0o600)
 
 
 def write_secret(path, value):
@@ -65,7 +56,8 @@ class Setup:
         self.store = ["--database", self.database, "--master-key-file", self.key_file]
 
     def args(self, port=0):
-        return [*self.store, "--token-file", self.token_file, "--port", port]
+        return [*self.store, "--token-file", self.token_file,
+                *transports.listen_options(port=port)]
 
     def init(self):
         return run("--init", *self.store)
@@ -99,7 +91,7 @@ class Daemon:
         )
         self.banner = self.process.stdout.readline()
         assert self.banner, self.process.communicate(timeout=LIMIT)[1]
-        self.port = int(self.banner.split()[-1])
+        self.port = transports.register(self.banner)
 
     def stop(self, how=None):
         self.process.send_signal(how or (signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGTERM))

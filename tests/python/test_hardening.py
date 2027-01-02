@@ -165,8 +165,8 @@ def test_every_source_file_is_protected():
             assert wanted.items() <= known[path].items(), path.name
     other = re.compile(r"_win\.c$" if os.name == "posix" else r"_posix\.c$")
     missing = {path.name for path in sources() if path not in known and not other.search(path.name)}
-    # Without OpenSSL its two backends are not built, but one that refuses is.
-    assert missing <= {"openssl_backend.c", "det_siv_backend.c", "no_backend.c"}
+    # Without OpenSSL its backends are not built, but one that refuses is.
+    assert missing <= {"openssl_backend.c", "det_siv_backend.c", "tls_openssl.c", "no_backend.c"}
 
 
 if os.name == "posix":  # the compiler of Visual Studio does not know them at all

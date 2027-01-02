@@ -2,7 +2,7 @@
  * TLS handshakes that arrive in pieces, stop halfway or come all at once, and
  * what the files of TLS have to be like (docs/v1.2.0/transport.md §4). What a
  * client gets that TLS refuses, such as one without a certificate, is in
- * tests/python/test_transports.py, which has another implementation of TLS.
+ * tests/python/sdk/test_transports.py, which has another implementation of TLS.
  */
 #include <plung/plung_auth.h>
 #include <plung/plung_bytes.h>

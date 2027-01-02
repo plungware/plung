@@ -369,6 +369,7 @@ def test_migrations_run_on_the_file_before_the_columns_are_protected(server):
         {"PASSWORD": "s3cr3t"},
         {"PORT": ""},
         {"OPTIONS": {"s3cr3t": 1}},
+        {"OPTIONS": {"address": "unix:/s3cr3t"}},  # and a PORT
     ],
 )
 def test_wrong_settings(wrong, monkeypatch):
@@ -378,6 +379,13 @@ def test_wrong_settings(wrong, monkeypatch):
     with pytest.raises(ImproperlyConfigured) as caught:
         connection.connect()
     assert "s3cr3t" not in str(caught.value)
+
+
+def test_an_address_instead_of_a_port(monkeypatch):
+    options = {"address": "unix:/run/plung.sock", "token_file": "a", "server_user": "plung"}
+    monkeypatch.setitem(connection.settings_dict, "PORT", "")
+    monkeypatch.setitem(connection.settings_dict, "OPTIONS", options)
+    assert connection.get_connection_params() == options
 
 
 def test_time_zones_are_required(monkeypatch):

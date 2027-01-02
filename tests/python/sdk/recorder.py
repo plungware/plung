@@ -4,9 +4,20 @@ import contextlib
 import hashlib
 import socket
 import threading
+import time
+
+import transports
 
 LIMIT = 120  # seconds until a hanging test fails
 LONG = 256  # bytes of a payload that are kept as they are
+
+
+def open_link(place):
+    """A connection to the daemon of the kind that the SDK uses."""
+    from plung import _address, _links
+
+    target = _links.Target(_address.parse_address(place.address), **place.options)
+    return _links.open_link(target, LIMIT)
 
 
 class Recorder:
@@ -36,6 +47,9 @@ class Recorder:
             client, _ = self._listener.accept()
         except OSError:
             return
+        if self._daemon_port in transports.LISTENING:
+            self._serve_other(client)
+            return
         with client, socket.create_connection(("127.0.0.1", self._daemon_port)) as daemon:
             self._ends = (client, daemon)
             for end in self._ends:
@@ -58,6 +72,39 @@ class Recorder:
         self.rest[side] = data
         with contextlib.suppress(OSError):
             target.shutdown(socket.SHUT_WR)
+
+    def _serve_other(self, client):
+        """The same for another transport. Only one thread, because a pipe and a TLS
+        connection of the SDK are not for two at a time."""
+        daemon = open_link(transports.LISTENING[self._daemon_port])
+        self._ends = (client,)
+        ends = {"client": client, "daemon": daemon}
+        data = {"client": b"", "daemon": b""}
+        with client, contextlib.closing(daemon):
+            while "client" in ends:
+                moved = False
+                for side, end in list(ends.items()):
+                    end.settimeout(0)
+                    try:
+                        piece = end.recv(1 << 16)
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        piece = b""
+                    moved = True
+                    data[side] = self._keep(side, data[side] + piece)
+                    target = daemon if side == "client" else client
+                    target.settimeout(LIMIT)
+                    with contextlib.suppress(OSError):
+                        if piece:
+                            target.sendall(piece)
+                        elif side == "daemon":
+                            client.shutdown(socket.SHUT_WR)
+                    if not piece:
+                        del ends[side]
+                if not moved:
+                    time.sleep(0.0005)
+        self.rest = data
 
     def _keep(self, side, data):
         """Take the complete frames away."""

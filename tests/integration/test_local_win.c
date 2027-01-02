@@ -2,7 +2,7 @@
  * Named pipes against somebody who got there first, and against clients that are
  * not allowed (docs/v1.2.0/transport.md §3.2). Other users are played by threads
  * with a token that lacks the rights of this one, so no second account is needed;
- * CI runs the daemon against a real one as well (tests/python/test_transports.py).
+ * CI runs the daemon against a real one as well (tests/python/sdk/test_transports.py).
  */
 #include <plung/plung_address.h>
 #include <plung/plung_auth.h>
