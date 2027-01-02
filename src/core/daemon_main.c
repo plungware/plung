@@ -19,6 +19,7 @@
 #include <plung/plung_store.h>
 #include <plung/plung_version.h>
 
+#include "daemon_listen.h"
 #ifdef _WIN32
 #include "service_win.h"
 #endif
@@ -37,10 +38,7 @@ typedef struct daemon_options {
   const char *master_key_file;
   const char *database;
   const char *service_log; /* not NULL: run as a Windows service */
-  plung_loopback_t family;
-  uint16_t port;
-  int port_set;
-  int family_set;
+  listen_options_t listen;
   int init;
 } daemon_options_t;
 
@@ -51,6 +49,7 @@ typedef struct daemon_state {
   plung_policy_t *policy;
   plung_auditor_t *auditor;
   plung_wakeup_t wakeup;
+  listen_state_t listen;
   plung_engine_t *engine;
   plung_reactor_t *reactor;
 } daemon_state_t;
@@ -71,57 +70,35 @@ static int refuse(const char *text) {
 }
 
 static void print_usage(FILE *stream) {
-  (void)fputs("usage: plung --database PATH --master-key-file PATH --token-file PATH --port PORT\n"
-              "             [--bind 127.0.0.1|::1]\n"
+  (void)fputs("usage: plung --database PATH --master-key-file PATH --token-file PATH\n"
+              "             --listen ADDRESS | --port PORT [OPTIONS]\n"
               "       plung --init --database PATH --master-key-file PATH\n"
               "       plung --version | --help\n"
               "\n"
               "  --database PATH         the SQLite database\n"
               "  --master-key-file PATH  file holding the 256-bit master key\n"
               "  --token-file PATH       file holding the 256-bit client token\n"
+              "  --listen ADDRESS        where to listen; can be given more than once:\n"
+              "                            unix:/PATH          Unix domain socket (Linux)\n"
+              "                            pipe:NAME           named pipe (Windows)\n"
+              "                            tcp:127.0.0.1:PORT  the same as --port\n"
+              "                            tls:127.0.0.1:PORT  TCP with TLS 1.3\n"
               "  --port PORT             TCP port to listen on (0 = pick a free one)\n"
-              "  --bind ADDRESS          loopback address to listen on (default 127.0.0.1)\n"
+              "  --bind ADDRESS          loopback address for --port (default 127.0.0.1)\n"
+              "  --allow ACCOUNT         who else may connect to a unix: or pipe: address: a\n"
+              "                          group on Linux, users and groups on Windows\n"
+              "  --tls-cert PATH         certificate of the daemon, in PEM format\n"
+              "  --tls-key PATH          its private key\n"
+              "  --tls-client-ca PATH    authority that issues the certificates of clients\n"
               "  --init                  add plung's tables to the database, which is created if\n"
               "                          it does not exist, and stop\n"
 #ifdef _WIN32
               "  --service-log PATH      run as a Windows service and append all messages to PATH\n"
 #endif
               "\n"
-              "Both files hold the base64 encoding of exactly 32 bytes and nothing else, and are\n"
-              "readable by the owner only.\n",
+              "The token file and the master key file hold the base64 encoding of exactly 32\n"
+              "bytes and nothing else. They and the TLS key are readable by the owner only.\n",
               stream);
-}
-
-/* Strict decimal port, 0..65535. Returns 0 or -1. */
-static int parse_port(const char *text, uint16_t *port) {
-  uint32_t value = 0U;
-  size_t i;
-
-  if (text[0] == '\0') {
-    return -1;
-  }
-  for (i = 0U; text[i] != '\0'; i++) {
-    if (text[i] < '0' || text[i] > '9') {
-      return -1;
-    }
-    value = value * 10U + (uint32_t)(text[i] - '0');
-    if (value > UINT16_MAX) {
-      return -1;
-    }
-  }
-  *port = (uint16_t)value;
-  return 0;
-}
-
-static int parse_bind(const char *text, plung_loopback_t *family) {
-  if (strcmp(text, "127.0.0.1") == 0) {
-    *family = PLUNG_LOOPBACK_V4;
-  } else if (strcmp(text, "::1") == 0) {
-    *family = PLUNG_LOOPBACK_V6;
-  } else {
-    return -1;
-  }
-  return 0;
 }
 
 /* `args` points to the name of an option; behind it is its value, or the NULL
@@ -145,21 +122,13 @@ static int parse_option(char *const *args, daemon_options_t *opts) {
   } else if (strcmp(name, "--service-log") == 0) {
     opts->service_log = value;
 #endif
-  } else if (strcmp(name, "--port") == 0) {
-    if (parse_port(value, &opts->port) != 0) {
-      (void)fputs("plung: --port must be a number from 0 to 65535\n", stderr);
-      return -1;
-    }
-    opts->port_set = 1;
-  } else if (strcmp(name, "--bind") == 0) {
-    if (parse_bind(value, &opts->family) != 0) {
-      (void)fputs("plung: --bind accepts only 127.0.0.1 or ::1\n", stderr);
-      return -1;
-    }
-    opts->family_set = 1;
   } else {
-    (void)fputs("plung: unknown option\n", stderr);
-    return -1;
+    const int known = listen_option(args, &opts->listen);
+
+    if (known == 0) {
+      (void)fputs("plung: unknown option\n", stderr);
+    }
+    return (known > 0) ? 0 : -1;
   }
   return 0;
 }
@@ -168,7 +137,6 @@ static int parse_options(int argc, char **argv, daemon_options_t *opts) {
   int i = 1;
 
   memset(opts, 0, sizeof(*opts));
-  opts->family = PLUNG_LOOPBACK_V4;
   while (i < argc) {
     if (strcmp(argv[i], "--init") == 0) {
       opts->init = 1;
@@ -185,16 +153,17 @@ static int parse_options(int argc, char **argv, daemon_options_t *opts) {
     return -1;
   }
   if (opts->init) {
-    if (opts->token_file != NULL || opts->port_set || opts->family_set ||
-        opts->service_log != NULL) {
+    if (opts->token_file != NULL || listen_any(&opts->listen) || opts->service_log != NULL) {
       (void)fputs("plung: --init only takes --database and --master-key-file\n", stderr);
       return -1;
     }
-  } else if (opts->token_file == NULL || !opts->port_set) {
-    (void)fputs("plung: --token-file and --port are required\n", stderr);
+    return 0;
+  }
+  if (opts->token_file == NULL) {
+    (void)fputs("plung: --token-file is required\n", stderr);
     return -1;
   }
-  return 0;
+  return listen_complete(&opts->listen);
 }
 
 /* ------------------------------------------------------------------ */
@@ -320,10 +289,13 @@ static int start_engine(const daemon_options_t *opts, daemon_state_t *state) {
 static int start_reactor(const daemon_options_t *opts, daemon_state_t *state) {
   plung_reactor_opts_t reactor_opts;
 
+  if (listen_open(&opts->listen, &state->wakeup, &state->listen) != 0) {
+    return -1;
+  }
   memset(&reactor_opts, 0, sizeof(reactor_opts));
   reactor_opts.auth = &state->auth;
-  reactor_opts.bind_family = opts->family;
-  reactor_opts.bind_port = opts->port;
+  reactor_opts.listeners = state->listen.listeners;
+  reactor_opts.listener_count = state->listen.count;
   reactor_opts.ready_handler = plung_engine_submit;
   reactor_opts.ready_pull = plung_engine_pull;
   reactor_opts.closed_handler = plung_engine_closed;
@@ -332,29 +304,20 @@ static int start_reactor(const daemon_options_t *opts, daemon_state_t *state) {
   reactor_opts.event = plung_auditor_report;
   reactor_opts.event_user = state->auditor;
   state->reactor = plung_reactor_create(&reactor_opts);
-  if (state->reactor == NULL) {
-    (void)fputs("plung: cannot listen on the requested loopback address and port\n", stderr);
-    return -1;
-  }
-  return 0;
+  return (state->reactor != NULL) ? 0 : refuse("out of memory");
 }
 
-static int run(const daemon_options_t *opts, plung_reactor_t *reactor) {
-  int rc = 0;
+static int run(daemon_state_t *state) {
+  int rc = listen_announce(state->reactor);
 
-  if (printf("plung %s listening on %s port %u\n", plung_version(),
-             (opts->family == PLUNG_LOOPBACK_V6) ? "::1" : "127.0.0.1",
-             (unsigned int)plung_reactor_port(reactor)) < 0 ||
-      fflush(stdout) != 0) {
-    rc = -1;
-  }
 #ifdef _WIN32
   if (rc == 0) {
     plung_service_ready();
   }
 #endif
   while (rc == 0 && !plung_stop_signal_requested()) {
-    rc = plung_reactor_run_once(reactor, STOP_POLL_MS);
+    listen_check_certificate(&state->listen);
+    rc = plung_reactor_run_once(state->reactor, STOP_POLL_MS);
   }
   if (rc != 0) {
     (void)fputs("plung: stopping after a fatal listener error\n", stderr);
@@ -374,7 +337,10 @@ static int serve(const daemon_options_t *opts) {
     plung_auth_destroy(&state.auth);
     return refuse("cannot create sockets");
   }
-  rc = with_master_key(opts, open_store, &state);
+  rc = listen_load(&opts->listen, &state.listen);
+  if (rc == 0) {
+    rc = with_master_key(opts, open_store, &state);
+  }
   if (rc == 0) {
     rc = start_auditor(opts, &state);
   }
@@ -391,9 +357,10 @@ static int serve(const daemon_options_t *opts) {
     log_warning(NULL, "keys could not be locked in memory and may reach the swap file");
   }
   if (rc == 0) {
-    rc = run(opts, state.reactor);
+    rc = run(&state);
   }
   plung_reactor_destroy(state.reactor);
+  listen_finish(&state.listen);
   plung_engine_destroy(state.engine);
   plung_auditor_destroy(state.auditor); /* writes the last events */
   plung_policy_destroy(state.policy);

@@ -903,7 +903,9 @@ def test_doctor(rows, tmp_path):
         assert (code, out.splitlines()[-1]) == (FAILED, "FAILED  the daemon has another token")
         assert doctor(setup, port, tmp_path / "missing")[0] == FAILED
     code, out, _ = doctor(setup, port)
-    assert (code, out.splitlines()[-1]) == (FAILED, "FAILED  nothing listens on this port")
+    assert (code, out.splitlines()[-1]) == (
+        FAILED, "FAILED  nothing listens at this address, or it does not accept this user: the "
+        "daemon has to run")
 
 
 REFUSES_LOGINS = ("FAILED  after too many failed logins the daemon refuses all of them for a while: "
@@ -945,7 +947,7 @@ def frame(kind, payload):
 
 HELLO = frame(1, bytes([1, 0, 1, 0]))
 LIMITED = HELLO + frame(10, struct.pack(">HBHI", 5, 2, 0, 0xFFFFFFFF))
-NO_DAEMON = "FAILED  what listens on this port does not answer like the daemon"
+NO_DAEMON = "FAILED  what listens at this address does not answer like the daemon"
 
 
 def doctor_with_answer(setup, answer):

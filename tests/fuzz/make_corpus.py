@@ -215,6 +215,63 @@ AUDIT_CHANGES = {
 }
 
 
+# Messages of TLS 1.3 (RFC 8446) for fuzz_tls.c, and changes of a real conversation.
+
+
+def record(kind: int, payload: bytes, version: int = 0x0303) -> bytes:
+    return struct.pack(">BHH", kind, version, len(payload)) + payload
+
+
+def extension(kind: int, payload: bytes) -> bytes:
+    return struct.pack(">HH", kind, len(payload)) + payload
+
+
+def client_hello(*extensions: bytes, suites: bytes = b"\x13\x02\x13\x01") -> bytes:
+    body = b"\x03\x03" + b"R" * 32 + b"\x00" + struct.pack(">H", len(suites)) + suites + b"\x01\x00"
+    joined = b"".join(extensions)
+    body += struct.pack(">H", len(joined)) + joined
+    return b"\x01" + len(body).to_bytes(3, "big") + body
+
+
+VERSIONS = extension(43, b"\x02\x03\x04")
+GROUPS = extension(10, b"\x00\x04\x00\x1d\x00\x17")
+SIGNATURES = extension(13, b"\x00\x04\x04\x03\x08\x04")
+SHARE = extension(51, struct.pack(">HHH", 36, 29, 32) + b"\x09" + b"\x00" * 31)
+GOOD_HELLO = client_hello(VERSIONS, GROUPS, SIGNATURES, SHARE)
+
+TLS_RAW = {
+    "hello": record(22, GOOD_HELLO),
+    "hello-then-garbage": record(22, GOOD_HELLO) + record(23, b"x" * 40),
+    "hello-then-plaintext-finish": record(22, GOOD_HELLO) + record(22, b"\x14\x00\x00\x20" + b"F" * 32),
+    "hello-split-records": record(22, GOOD_HELLO[:50]) + record(22, GOOD_HELLO[50:]),
+    "hello-no-share": record(22, client_hello(VERSIONS, GROUPS, SIGNATURES)),
+    "hello-tls12": record(22, client_hello(GROUPS, SIGNATURES, suites=b"\xc0\x2f\xc0\x2b")),
+    "hello-early-data": record(22, client_hello(VERSIONS, GROUPS, SIGNATURES, SHARE, extension(42, b""))),
+    "hello-long-length": record(22, b"\x01\xff\xff\xff" + GOOD_HELLO[4:]),
+    "record-too-long": struct.pack(">BHH", 22, 0x0301, 0xFFFF) + b"x" * 64,
+    "record-empty": record(22, b"") * 40,
+    "alert": record(21, b"\x02\x28"),
+    "alert-warnings": record(21, b"\x01\x00") * 8,
+    "change-cipher": record(20, b"\x01") * 40,
+    "plung-in-plaintext": HELLO + AUTH,
+    "http": b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+    "sslv2": b"\x80\x2e\x01\x00\x02\x00\x15\x00\x00\x00\x10" + b"\x07\x00\xc0" * 7 + b"C" * 16,
+}
+
+# Offset, what to do (0 = xor, 1 = drop, 2 = insert, 3 = cut), and a value.
+TLS_EDITS = {
+    "untouched": [],
+    "first-byte": [(0, 0, 1)],
+    "hello-random": [(11, 0, 0x80)],
+    "hello-cut": [(100, 3, 0)],
+    "flight-two": [(700, 0, 1)],
+    "flight-two-dropped": [(700, 1, 0)],
+    "flight-two-inserted": [(700, 2, 0x17)],
+    "late": [(1150, 0, 0x40)],
+    "late-cut": [(1150, 3, 0)],
+}
+
+
 def seeds() -> dict[tuple[str, str], bytes]:
     """The content of every file, by target and name."""
     files = {}
@@ -234,6 +291,17 @@ def seeds() -> dict[tuple[str, str], bytes]:
         # First byte: whether the chain is computed again after the changes.
         for suffix, rehash in (("raw", 0), ("hashed", 1)):
             files["audit_log", f"{name}-{suffix}"] = bytes([rehash]) + changes
+    # First byte: what happens, second byte: the size of the pieces.
+    for name, stream in TLS_RAW.items():
+        files["tls", f"{name}-whole"] = b"\x00\x00" + stream
+        files["tls", f"{name}-cut"] = b"\x00\x07" + stream
+    files["tls", "hello-to-client"] = b"\x02\x00" + record(22, b"\x02" + GOOD_HELLO[1:])
+    for name, edits in TLS_EDITS.items():
+        packed = bytes([len(edits)]) + b"".join(struct.pack(">HBB", *edit) for edit in edits)
+        files["tls", f"daemon-{name}"] = b"\x01\x00" + packed + HELLO + AUTH + EXEC
+        files["tls", f"client-{name}"] = b"\x03\x00" + packed + HELLO
+    files["tls", "daemon-single-bytes"] = b"\x01\x01\x00" + HELLO
+    files["tls", "daemon-large"] = b"\x01\x00\x00" + b"abcdefgh" * 500
     return files
 
 

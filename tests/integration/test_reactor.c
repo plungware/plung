@@ -3,12 +3,14 @@
  * thread and the reactor's clock is a variable, so every timeout is reached
  * by assignment and nothing here depends on real time.
  */
+#include <plung/plung_address.h>
 #include <plung/plung_alloc.h>
 #include <plung/plung_auth.h>
 #include <plung/plung_conn.h>
 #include <plung/plung_err.h>
 #include <plung/plung_io.h>
 #include <plung/plung_reactor.h>
+#include <plung/plung_stream.h>
 #include <plung/plung_wire.h>
 
 #include "plung_test.h"
@@ -75,6 +77,7 @@ static void step(void *user) {
 }
 
 static void start(server_t *server) {
+  plung_listener_t *listener;
   plung_reactor_opts_t opts;
   plung_auth_t auth;
   size_t i;
@@ -92,6 +95,10 @@ static void start(server_t *server) {
   opts.ready_handler = stream_or_echo;
   opts.ready_pull = pull_rows;
   opts.wakeup = &wakeup;
+  listener = pt_listen(&wakeup);
+  PT_CHECK(listener != NULL);
+  opts.listeners = &listener;
+  opts.listener_count = 1U;
   opts.now_ms = test_clock;
   opts.now_user = server;
   server->now_ms = 1000000U;
@@ -129,7 +136,8 @@ static void run_some(server_t *server) {
 }
 
 static void connect_client(server_t *server, pt_client_t *client) {
-  PT_CHECK_EQ_INT(0, pt_client_connect(client, plung_reactor_port(server->reactor), step, server));
+  PT_CHECK_EQ_INT(
+      0, pt_client_connect(client, plung_reactor_address(server->reactor, 0U), step, server));
 }
 
 static void login_client(server_t *server, pt_client_t *client) {
@@ -195,7 +203,7 @@ static void test_two_clients(void) {
 
 /* Wait until the server has closed all of these connections but one, and return
  * the index of that one. None of the clients has been sent anything. */
-static int find_open(server_t *server, const pt_client_t *clients, int count) {
+static int find_open(server_t *server, pt_client_t *clients, int count) {
   uint64_t give_up_ms = plung_now_ms() + PT_WAIT_LIMIT_MS;
   int open_count = count;
   int found = 0;
@@ -206,9 +214,7 @@ static int find_open(server_t *server, const pt_client_t *clients, int count) {
     step(server);
     open_count = 0;
     for (i = 0; i < count; i++) {
-      plung_pollfd_t fd = {clients[i].sock, PLUNG_POLLIN, 0U};
-
-      if (plung_poll(&fd, 1U, 0) == 0) {
+      if (!pt_client_wait(&clients[i], 0U)) {
         found = i;
         open_count++;
       }
@@ -321,9 +327,9 @@ static size_t send_until_refused(server_t *server, pt_client_t *client, const ui
 
   while (refused < 50 && total < limit) {
     size_t at = total % frame_len;
-    size_t sent = 0U;
+    const size_t sent = pt_client_send_some(client, frame + at, frame_len - at);
 
-    if (plung_socket_write(client->sock, frame + at, frame_len - at, &sent) == PLUNG_IO_OK) {
+    if (sent > 0U) {
       total += sent;
       refused = 0;
     } else {
@@ -405,7 +411,12 @@ static void test_half_closed_peer_gets_its_answers(void) {
     PT_CHECK_EQ_INT(
         0, pt_client_send_frame(&client, (uint8_t)PLUNG_MSG_EXEC, (const uint8_t *)"last", 4U));
   }
-  plung_socket_shutdown_write(client.sock);
+  if (pt_client_finish(&client) != 0) {
+    pt_client_close(&client); /* a pipe has no half */
+    settle(&server, 0);
+    stop(&server);
+    return;
+  }
   for (i = 0; i < 3; i++) {
     PT_CHECK_EQ_INT(1, pt_client_recv(&client, &frame));
     PT_CHECK_EQ_INT(4, frame.payload_len);
@@ -506,16 +517,19 @@ static void test_rate_limit_and_recovery(void) {
  * client that ignores the close is dropped when the linger time is over. */
 static void test_error_survives_unread_input(void) {
   static uint8_t garbage[200U * 1024U] = {0x00, 0x10, 0x00, 0x01, 0x01, 0x06}; /* cap + 1 */
+  const int halves = pt_transport() != PLUNG_TRANSPORT_PIPE; /* a pipe is closed as a whole */
   server_t server;
   pt_client_t client;
 
   start(&server);
   login_client(&server, &client);
-  PT_CHECK_EQ_INT(0, pt_client_send(&client, garbage, sizeof(garbage)));
+  PT_CHECK(pt_client_send(&client, garbage, sizeof(garbage)) == 0 || !halves);
   PT_CHECK_EQ_INT(PLUNG_ERR_FRAME_TOO_LARGE, recv_error(&client));
   check_closed(&client);
-  run_some(&server);
-  PT_CHECK_EQ_INT(1, open_connections(&server)); /* our side is still open */
+  if (halves) {
+    run_some(&server);
+    PT_CHECK_EQ_INT(1, open_connections(&server)); /* our side is still open */
+  }
   server.now_ms += LINGER_MS;
   settle(&server, 0);
   pt_client_close(&client);
@@ -563,7 +577,7 @@ static void test_stream_leaves_room_for_others(void) {
 /* Send copies of the frame, one after the other, until the socket is full or
  * `limit` bytes are sent. The stream continues after its first `total` bytes;
  * returns the new total. */
-static size_t send_until_blocked(const pt_client_t *client, const uint8_t *frame, size_t frame_len,
+static size_t send_until_blocked(pt_client_t *client, const uint8_t *frame, size_t frame_len,
                                  size_t total, size_t limit) {
   size_t sent = 0U;
 
@@ -571,10 +585,7 @@ static size_t send_until_blocked(const pt_client_t *client, const uint8_t *frame
     size_t at = total % frame_len;
     size_t left = (frame_len - at < limit - total) ? frame_len - at : limit - total;
 
-    sent = 0U;
-    if (left > 0U && plung_socket_write(client->sock, frame + at, left, &sent) != PLUNG_IO_OK) {
-      sent = 0U;
-    }
+    sent = (left > 0U) ? pt_client_send_some(client, frame + at, left) : 0U;
     total += sent;
   } while (sent > 0U);
   return total;
@@ -717,7 +728,8 @@ static void test_no_handle_leak(void) {
 #endif
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  pt_use_transport(argc, argv);
   PT_CHECK_EQ_INT(0, plung_io_init());
   PT_CHECK_EQ_INT(0, plung_wakeup_open(&wakeup));
   PT_RUN(test_two_clients);

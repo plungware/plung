@@ -17,7 +17,7 @@
 #define OUT_CAP 65536U
 
 static plung_auth_t auth;
-static plung_rate_limiter_t limiter;
+static plung_rate_table_t counters;
 static plung_conn_shared_t shared;
 
 /* Everything the daemon wrote so far. */
@@ -54,10 +54,10 @@ static plung_conn_t *start(void) {
   for (i = 0U; i < PLUNG_TOKEN_BYTES; i++) {
     auth.token[i] = (uint8_t)(0xA0U + i);
   }
-  plung_rate_limiter_init(&limiter, &limits);
+  plung_rate_table_init(&counters, &limits);
   memset(&shared, 0, sizeof(shared));
   shared.auth = &auth;
-  shared.limiter = &limiter;
+  shared.limits = &counters;
   shared.proto_min = PLUNG_VER(1, 0);
   shared.proto_max = PLUNG_VER(1, 5);
   shared.ready_handler = echo;
@@ -203,7 +203,7 @@ static void test_handshake_order(void) {
     plung_frame_put_head((uint8_t)type, head, (type == PLUNG_MSG_AUTH) ? 31U : 32U);
     feed_at(conn, 0U, head, sizeof(head));
     check_fatal(conn, PLUNG_ERR_AUTH_FAILED);
-    PT_CHECK_EQ_INT((type == PLUNG_MSG_AUTH) ? 1 : 0, limiter.failures);
+    PT_CHECK_EQ_INT((type == PLUNG_MSG_AUTH) ? 1 : 0, counters.users[0].limiter.failures);
     plung_conn_destroy(conn);
   }
 }
@@ -554,9 +554,9 @@ static void test_create_refuses_bad_setup(void) {
   shared.auth = NULL;
   PT_CHECK(plung_conn_create(&shared, 1U) == NULL);
   shared.auth = &auth;
-  shared.limiter = NULL;
+  shared.limits = NULL;
   PT_CHECK(plung_conn_create(&shared, 1U) == NULL);
-  shared.limiter = &limiter;
+  shared.limits = &counters;
   shared.proto_min = PLUNG_VER(1, 6); /* above proto_max */
   PT_CHECK(plung_conn_create(&shared, 1U) == NULL);
   shared.proto_max = PLUNG_VER(2, 0); /* frames can only say major 1 */

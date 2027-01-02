@@ -24,6 +24,7 @@ struct plung_conn {
   plung_conn_state_t state;
   uint16_t version;
   uint8_t busy;
+  plung_peer_t peer;
   void *context;
   plung_frame_reader_t reader;
   plung_ring_t out;
@@ -124,9 +125,9 @@ static void report(const plung_conn_t *conn, plung_event_kind_t kind) {
 /* Count a failed attempt. RATE_LIMITED is reported when the block begins and
  * not for each refusal, so nobody can fill a log without the token. */
 static void count_failure(const plung_conn_t *conn, uint64_t now_ms) {
-  plung_rate_limiter_fail(conn->shared->limiter, now_ms);
+  plung_rate_table_fail(conn->shared->limits, &conn->peer, now_ms);
   report(conn, PLUNG_EVENT_AUTH_FAIL);
-  if (!plung_rate_limiter_check(conn->shared->limiter, now_ms)) {
+  if (!plung_rate_table_check(conn->shared->limits, &conn->peer, now_ms)) {
     report(conn, PLUNG_EVENT_RATE_LIMITED);
   }
 }
@@ -205,7 +206,7 @@ static void on_auth(plung_conn_t *conn, const plung_frame_view_t *frame, uint64_
   const plung_conn_shared_t *shared = conn->shared;
   uint8_t reply[AUTH_OK_PAYLOAD_LEN];
 
-  if (!plung_rate_limiter_check(shared->limiter, now_ms)) {
+  if (!plung_rate_table_check(shared->limits, &conn->peer, now_ms)) {
     /* RETRYABLE: the connection stays open for a retry after the backoff.
      * The token is not even compared, so a blocked guess learns nothing. */
     if (plung_error_send(conn, PLUNG_ERR_RATE_LIMITED, PLUNG_ERR_STMT_NONE,
@@ -219,7 +220,7 @@ static void on_auth(plung_conn_t *conn, const plung_frame_view_t *frame, uint64_
     reject_conn(conn, PLUNG_ERR_AUTH_FAILED, "authentication failed");
     return;
   }
-  plung_rate_limiter_reset(shared->limiter);
+  plung_rate_table_reset(shared->limits, &conn->peer);
   plung_wire_put_u16(reply, conn->version);
   plung_wire_put_u32(reply + 2, conn->id);
   if (plung_conn_send_frame(conn, (uint8_t)PLUNG_MSG_AUTH_OK, reply, sizeof(reply)) != 0) {
@@ -326,7 +327,7 @@ size_t plung_conn_process(plung_conn_t *conn, uint64_t now_ms) {
 plung_conn_t *plung_conn_create(const plung_conn_shared_t *shared, uint32_t conn_id) {
   plung_conn_t *conn;
 
-  if (shared == NULL || shared->auth == NULL || shared->limiter == NULL ||
+  if (shared == NULL || shared->auth == NULL || shared->limits == NULL ||
       shared->proto_min > shared->proto_max ||
       PLUNG_VER_MAJOR(shared->proto_min) != PLUNG_FRAME_VERSION ||
       PLUNG_VER_MAJOR(shared->proto_max) != PLUNG_FRAME_VERSION) {
@@ -343,6 +344,8 @@ plung_conn_t *plung_conn_create(const plung_conn_shared_t *shared, uint32_t conn
   plung_ring_init(&conn->out, (size_t)PLUNG_CONN_OUTPUT_MAX);
   return conn;
 }
+
+void plung_conn_set_peer(plung_conn_t *conn, const plung_peer_t *peer) { conn->peer = *peer; }
 
 void plung_conn_destroy(plung_conn_t *conn) {
   if (conn == NULL) {

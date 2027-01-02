@@ -37,3 +37,9 @@ plung_add_fuzz_target(fuzz_audit_log CORPUS audit_log LIBS plung_test_db)
 add_custom_target(plung_fuzzers)
 add_dependencies(plung_fuzzers
   fuzz_frame_parser fuzz_sql_parser fuzz_policy_loader fuzz_audit_log)
+if(PLUNG_WITH_OPENSSL)
+  plung_add_fuzz_target(fuzz_tls CORPUS tls LIBS plung_test_pki plung_crypto_openssl)
+  # Half of the inputs cost a complete handshake.
+  target_compile_definitions(fuzz_tls PRIVATE RANDOM_INPUTS=500)
+  add_dependencies(plung_fuzzers fuzz_tls)
+endif()

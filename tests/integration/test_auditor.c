@@ -588,7 +588,8 @@ static void test_latency(void) {
   PT_CHECK(summary.lost > 0U);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  pt_use_transport(argc, argv);
   PT_CHECK_EQ_INT(0, plung_io_init());
   PT_CHECK_EQ_INT(PLUNG_OK, pt_register_crypto());
   PT_RUN(test_order);

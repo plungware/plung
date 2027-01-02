@@ -5,6 +5,7 @@
 #ifndef PLUNG_TEST_SERVER_H
 #define PLUNG_TEST_SERVER_H
 
+#include <plung/plung_address.h>
 #include <plung/plung_auditor.h>
 #include <plung/plung_bytes.h>
 #include <plung/plung_control.h>
@@ -51,7 +52,7 @@ typedef struct pt_server {
   plung_reactor_t *reactor;
   plung_wakeup_t wakeup;
   pt_thread_t *thread;
-  uint16_t port;
+  plung_address_t address;
   int fatal;          /* the reactor reported a broken listener */
   atomic_uint logged; /* texts for the operator */
   pt_gate_t *gate;    /* or NULL */

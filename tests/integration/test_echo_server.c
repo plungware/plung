@@ -7,6 +7,7 @@
 #include <plung/plung_conn.h>
 #include <plung/plung_io.h>
 #include <plung/plung_reactor.h>
+#include <plung/plung_stream.h>
 #include <plung/plung_wire.h>
 
 #include "plung_test.h"
@@ -21,6 +22,7 @@
 static uint8_t token[PLUNG_TOKEN_BYTES];
 
 typedef struct server {
+  plung_wakeup_t wakeup;
   plung_reactor_t *reactor;
   pt_thread_t *thread;
   int rc;
@@ -37,6 +39,7 @@ static void serve(void *arg) {
 }
 
 static void start(server_t *server) {
+  plung_listener_t *listener;
   plung_reactor_opts_t opts;
   plung_auth_t auth;
   char text[45];
@@ -52,6 +55,12 @@ static void start(server_t *server) {
   memset(&opts, 0, sizeof(opts));
   opts.auth = &auth;
   opts.ready_handler = echo;
+  PT_CHECK_EQ_INT(0, plung_wakeup_open(&server->wakeup));
+  listener = pt_listen(&server->wakeup);
+  PT_CHECK(listener != NULL);
+  opts.listeners = &listener;
+  opts.listener_count = 1U;
+  opts.wakeup = &server->wakeup;
   server->rc = -1;
   server->reactor = plung_reactor_create(&opts);
   plung_auth_destroy(&auth);
@@ -65,10 +74,12 @@ static void stop(server_t *server) {
   pt_thread_join(server->thread);
   PT_CHECK_EQ_INT(0, server->rc);
   plung_reactor_destroy(server->reactor);
+  plung_wakeup_close(&server->wakeup);
 }
 
 static void login_client(const server_t *server, pt_client_t *client) {
-  PT_CHECK_EQ_INT(0, pt_client_connect(client, plung_reactor_port(server->reactor), NULL, NULL));
+  PT_CHECK_EQ_INT(
+      0, pt_client_connect(client, plung_reactor_address(server->reactor, 0U), NULL, NULL));
   PT_CHECK_EQ_INT(0, pt_client_login(client, token));
 }
 
@@ -169,7 +180,8 @@ static void work(void *arg) {
   size_t i;
 
   memset(payload, worker->seed, sizeof(payload));
-  if (pt_client_connect(&client, plung_reactor_port(worker->server->reactor), NULL, NULL) == 0) {
+  if (pt_client_connect(&client, plung_reactor_address(worker->server->reactor, 0U), NULL, NULL) ==
+      0) {
     if (pt_client_login(&client, token) == 0) {
       for (i = 0U; i < 100U; i++) {
         worker->good += round_trip(&client, payload, i * 30U);
@@ -199,7 +211,8 @@ static void test_concurrent_clients(void) {
   stop(&server);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  pt_use_transport(argc, argv);
   PT_CHECK_EQ_INT(0, plung_io_init());
   PT_RUN(test_echo);
   PT_RUN(test_oversize_frame);

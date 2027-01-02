@@ -20,6 +20,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Everything but reading the file, its attributes and its access list. */
+#define CHANGE_ACCESS                                                                              \
+  (FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | DELETE |           \
+   WRITE_DAC | WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL | MAXIMUM_ALLOWED)
+#define ANY_ACCESS 0xFFFFFFFFU
+
 typedef union sid_buf {
   SID sid; /* for alignment */
   BYTE raw[SECURITY_MAX_SID_SIZE];
@@ -92,7 +98,8 @@ static int may_access(const trusted_t *trusted, PSID sid) {
                               EqualSid(sid, (PSID)&trusted->service.sid)));
 }
 
-static int dacl_is_private(PACL dacl, const trusted_t *trusted) {
+/* Whether only trusted accounts have any of the rights in `mask`. */
+static int dacl_is_private(PACL dacl, const trusted_t *trusted, DWORD mask) {
   ACL_SIZE_INFORMATION info;
   DWORD i;
 
@@ -112,14 +119,15 @@ static int dacl_is_private(PACL dacl, const trusted_t *trusted) {
     }
     /* Conditional, object and unknown entries are refused unread. */
     if (head->AceType != ACCESS_ALLOWED_ACE_TYPE ||
-        !may_access(trusted, (PSID) & ((ACCESS_ALLOWED_ACE *)entry)->SidStart)) {
+        ((((ACCESS_ALLOWED_ACE *)entry)->Mask & mask) != 0U &&
+         !may_access(trusted, (PSID) & ((ACCESS_ALLOWED_ACE *)entry)->SidStart))) {
       return 0;
     }
   }
   return 1;
 }
 
-int plung_key_descriptor_is_private(void *descriptor) {
+static int descriptor_is_private(void *descriptor, DWORD mask) {
   trusted_t trusted;
   PSID owner = NULL;
   PACL dacl = NULL;
@@ -129,10 +137,14 @@ int plung_key_descriptor_is_private(void *descriptor) {
   return load_trusted(&trusted) && GetSecurityDescriptorOwner(descriptor, &owner, &defaulted) &&
          owner != NULL && may_own(&trusted, owner) &&
          GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted) && present &&
-         dacl_is_private(dacl, &trusted);
+         dacl_is_private(dacl, &trusted, mask);
 }
 
-static int is_private_file(HANDLE file) {
+int plung_key_descriptor_is_private(void *descriptor) {
+  return descriptor_is_private(descriptor, ANY_ACCESS);
+}
+
+static int is_private_file(HANDLE file, DWORD mask) {
   FILE_ATTRIBUTE_TAG_INFO attributes;
   PSECURITY_DESCRIPTOR descriptor = NULL;
   int ok;
@@ -146,7 +158,7 @@ static int is_private_file(HANDLE file) {
                       NULL, NULL, NULL, NULL, &descriptor) != ERROR_SUCCESS) {
     return 0;
   }
-  ok = plung_key_descriptor_is_private(descriptor);
+  ok = descriptor_is_private(descriptor, mask);
   (void)LocalFree(descriptor);
   return ok;
 }
@@ -167,7 +179,7 @@ static int read_all(HANDLE file, plung_buf_t *raw) {
   return PLUNG_ERR_KEY; /* the buffer is full, so the file is too long */
 }
 
-int plung_key_file_read(const char *path, plung_buf_t *raw) {
+static int read_checked(const char *path, DWORD mask, plung_buf_t *raw) {
   /* Opens a link itself instead of its target, and tells the server end that
    * it may not act as us in case the path names a pipe. */
   HANDLE file = CreateFileA(
@@ -178,9 +190,17 @@ int plung_key_file_read(const char *path, plung_buf_t *raw) {
   if (file == INVALID_HANDLE_VALUE) {
     return PLUNG_ERR_IO;
   }
-  rc = is_private_file(file) ? read_all(file, raw) : PLUNG_ERR_PERM;
+  rc = is_private_file(file, mask) ? read_all(file, raw) : PLUNG_ERR_PERM;
   (void)CloseHandle(file);
   return rc;
+}
+
+int plung_key_file_read(const char *path, plung_buf_t *raw) {
+  return read_checked(path, ANY_ACCESS, raw);
+}
+
+int plung_key_public_file_read(const char *path, plung_buf_t *raw) {
+  return read_checked(path, CHANGE_ACCESS, raw);
 }
 
 int plung_key_memory_lock(uint8_t *mem, size_t len) { return VirtualLock(mem, len) != 0; }

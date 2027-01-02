@@ -187,6 +187,89 @@ static void test_limiter_cannot_be_disabled(void) {
   PT_CHECK_EQ_INT(0, plung_rate_limiter_check(NULL, 0U));
 }
 
+/* ---- one counter for each user ---- */
+
+static plung_peer_t user_number(uint32_t number) {
+  plung_peer_t peer;
+
+  memset(&peer, 0, sizeof(peer));
+  peer.len = 4U;
+  peer.id[2] = (uint8_t)(number >> 8);
+  peer.id[3] = (uint8_t)number;
+  return peer;
+}
+
+static void fail_times(uint32_t user, plung_rate_table_t *table, int times) {
+  const plung_peer_t peer = user_number(user);
+  int i;
+
+  for (i = 0; i < times; i++) {
+    plung_rate_table_fail(table, &peer, (uint64_t)user);
+  }
+}
+
+static int may_try(uint32_t user, plung_rate_table_t *table, uint64_t now_ms) {
+  const plung_peer_t peer = user_number(user);
+  return plung_rate_table_check(table, &peer, now_ms);
+}
+
+static void test_users_are_counted_apart(void) {
+  const plung_rate_limits_t limits = {.max_failures = 3, .backoff_ms = 1000};
+  const plung_peer_t unknown = {0};
+  const plung_peer_t first = user_number(1U);
+  plung_rate_table_t table;
+  plung_peer_t longer = first;
+  int i;
+
+  plung_rate_table_init(&table, &limits);
+  PT_CHECK_EQ_INT(1, may_try(1U, &table, 0U));
+  fail_times(1U, &table, 3);
+  PT_CHECK_EQ_INT(0, may_try(1U, &table, 10U));
+  PT_CHECK_EQ_INT(1, may_try(2U, &table, 10U)); /* not delayed by the other one */
+  longer.len = 5U;                              /* begins like the blocked one */
+  PT_CHECK_EQ_INT(1, plung_rate_table_check(&table, &longer, 10U));
+  PT_CHECK_EQ_INT(1, plung_rate_table_check(&table, &unknown, 10U));
+  /* Everybody without an identity shares one counter. */
+  for (i = 0; i < 3; i++) {
+    plung_rate_table_fail(&table, &unknown, 10U);
+  }
+  PT_CHECK_EQ_INT(0, plung_rate_table_check(&table, &unknown, 11U));
+  PT_CHECK_EQ_INT(1, may_try(2U, &table, 11U));
+  /* A success of one user says nothing about the others. */
+  plung_rate_table_reset(&table, &unknown);
+  PT_CHECK_EQ_INT(1, plung_rate_table_check(&table, &unknown, 12U));
+  PT_CHECK_EQ_INT(0, may_try(1U, &table, 12U));
+  PT_CHECK_EQ_INT(1, may_try(1U, &table, 1001U)); /* the time is over */
+}
+
+static void test_full_table(void) {
+  const plung_rate_limits_t limits = {.max_failures = 2, .backoff_ms = 1000};
+  const uint32_t stranger = 1000U;
+  plung_rate_table_t table;
+  uint32_t i;
+
+  plung_rate_table_init(&table, &limits);
+  for (i = 1U; i <= PLUNG_RATE_USERS; i++) {
+    fail_times(i, &table, (i == 5U || i == 9U) ? 1 : 2);
+  }
+  /* The oldest one that is not blocked makes room, not the oldest one. */
+  PT_CHECK_EQ_INT(1, may_try(stranger, &table, 100U));
+  {
+    const plung_peer_t peer = user_number(stranger);
+    plung_rate_table_fail(&table, &peer, 100U);
+    plung_rate_table_fail(&table, &peer, 100U);
+  }
+  PT_CHECK_EQ_INT(0, may_try(stranger, &table, 101U));
+  PT_CHECK_EQ_INT(0, may_try(1U, &table, 101U));
+  fail_times(9U, &table, 1); /* still there: this is the second failure */
+  PT_CHECK_EQ_INT(0, may_try(9U, &table, 101U));
+  /* Now all are blocked, so nobody new may try, until the first block is over. */
+  PT_CHECK_EQ_INT(0, may_try(5U, &table, 101U));
+  PT_CHECK_EQ_INT(0, may_try(stranger + 1U, &table, 101U));
+  PT_CHECK_EQ_INT(1, may_try(stranger + 1U, &table, 1001U));
+  fail_times(stranger + 1U, &table, 1);
+}
+
 int main(void) {
   PT_RUN(test_load);
   PT_RUN(test_load_refuses_bad_content);
@@ -194,5 +277,7 @@ int main(void) {
   PT_RUN(test_verify_every_bit);
   PT_RUN(test_limiter);
   PT_RUN(test_limiter_cannot_be_disabled);
+  PT_RUN(test_users_are_counted_apart);
+  PT_RUN(test_full_table);
   return pt_report();
 }

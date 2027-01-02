@@ -13,17 +13,18 @@
 #ifndef PLUNG_CTL_H
 #define PLUNG_CTL_H
 
+#include <plung/plung_address.h>
 #include <plung/plung_audit.h>
 #include <plung/plung_bytes.h>
 #include <plung/plung_control.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_db.h>
 #include <plung/plung_event.h>
-#include <plung/plung_io.h>
 #include <plung/plung_key_source.h>
 #include <plung/plung_keyring.h>
 #include <plung/plung_policy.h>
 #include <plung/plung_statement.h>
+#include <plung/plung_tls.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -45,8 +46,11 @@ typedef struct ctl_options {
   const char *token_file;
   const char *snapshot;
   plung_policy_entry_t rule; /* table, column and mode of the arguments */
-  plung_loopback_t family;
-  uint16_t port;
+  plung_address_t port;      /* of --port and --bind */
+  plung_address_t address;   /* of the daemon, if there is a token file */
+  const char *server_user;   /* see plung_connect_opts_t */
+  const char *server_name;   /* the same */
+  plung_tls_paths_t tls;
   uint64_t last;
   uint32_t rate; /* values per second, 0 = no limit */
   int allow_plaintext;
@@ -132,11 +136,18 @@ int ctl_count_old(const ctl_store_t *store, const plung_policy_entry_t *rule,
 typedef enum ctl_probe {
   CTL_PROBE_OK = 0,
   CTL_PROBE_ABSENT,  /* nobody listens */
+  CTL_PROBE_SETUP,   /* the options are wrong; the reason is printed already */
+  CTL_PROBE_FOREIGN, /* the daemon belongs to another user */
+  CTL_PROBE_TLS,     /* no TLS connection */
   CTL_PROBE_REFUSED, /* not the right token */
   CTL_PROBE_RATE_LIMITED,
   CTL_PROBE_OLD,    /* the daemon does not know plung_control.h */
   CTL_PROBE_STRANGE /* not the answer of a daemon */
 } ctl_probe_t;
+
+/* What to print about a result, and the exit code. */
+const char *ctl_probe_text(ctl_probe_t result);
+ctl_exit_t ctl_probe_code(ctl_probe_t result);
 
 /* Log in once. Nothing is tried again. */
 ctl_probe_t ctl_probe_daemon(const ctl_options_t *options, const uint8_t *token);

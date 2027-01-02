@@ -180,3 +180,19 @@ void plung_key_source_file_destroy(plung_key_source_t *source) {
     source->destroy(source);
   }
 }
+
+static int read_or_wipe(int rc, plung_buf_t *out) {
+  if (rc != PLUNG_OK) {
+    plung_memzero(out->ptr, out->cap);
+    out->len = 0U;
+  }
+  return rc;
+}
+
+int plung_secret_file_read(const char *path, plung_buf_t *out) {
+  return read_or_wipe(plung_key_file_read(path, out), out);
+}
+
+int plung_trusted_file_read(const char *path, plung_buf_t *out) {
+  return read_or_wipe(plung_key_public_file_read(path, out), out);
+}

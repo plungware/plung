@@ -1,10 +1,16 @@
 /* See test_support.h. */
 #include "test_support.h"
+#ifdef PLUNG_TEST_WITH_OPENSSL
+#include "test_certs.h"
+#endif
 #include "test_native.h"
 
+#include <plung/plung_address.h>
 #include <plung/plung_alloc.h>
 #include <plung/plung_bytes.h>
 #include <plung/plung_io.h>
+#include <plung/plung_stream.h>
+#include <plung/plung_tls.h>
 #include <plung/plung_wire.h>
 
 #include <stddef.h>
@@ -57,8 +63,14 @@ void pt_remove_file(const char *path) { (void)remove(path); }
 
 int pt_write_secret(const char *path, pt_access_t access, const void *data, size_t len) {
   /* Protected DACLs, so nothing is inherited from the test directory. */
-  return pt_write_secret_sddl(
-      path, (access == PT_ACCESS_OWNER_ONLY) ? "D:P(A;;FA;;;OW)" : "D:P(A;;FA;;;WD)", data, len);
+  static const char *const sddl[] = {
+      [PT_ACCESS_OWNER_ONLY] = "D:P(A;;FA;;;OW)",
+      [PT_ACCESS_EVERYONE] = "D:P(A;;FA;;;WD)",
+      [PT_ACCESS_EVERYONE_READS] = "D:P(A;;FA;;;OW)(A;;FR;;;WD)",
+      [PT_ACCESS_EVERYONE_WRITES] = "D:P(A;;FA;;;OW)(A;;FRFW;;;WD)",
+  };
+
+  return pt_write_secret_sddl(path, sddl[access], data, len);
 }
 
 int pt_write_secret_sddl(const char *path, const char *sddl, const void *data, size_t len) {
@@ -130,7 +142,13 @@ static void native_thread_join(pt_thread_t *thread) {
 #else /* POSIX */
 
 int pt_write_secret(const char *path, pt_access_t access, const void *data, size_t len) {
-  mode_t mode = (access == PT_ACCESS_OWNER_ONLY) ? (mode_t)0600 : (mode_t)0644;
+  static const mode_t modes[] = {
+      [PT_ACCESS_OWNER_ONLY] = 0600,
+      [PT_ACCESS_EVERYONE] = 0644,
+      [PT_ACCESS_EVERYONE_READS] = 0644,
+      [PT_ACCESS_EVERYONE_WRITES] = 0666,
+  };
+  const mode_t mode = modes[access];
   int fd;
   int ok;
 
@@ -311,13 +329,152 @@ void pt_thread_join(pt_thread_t *thread) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Loopback client                                                     */
+/* Transports                                                          */
 /* ------------------------------------------------------------------ */
 
-/* Give the server a chance to run, then wait briefly for the socket. */
-static int client_wait(uint16_t events, pt_client_t *client, uint64_t give_up_ms) {
-  plung_pollfd_t fd;
+static const char *chosen_transport;
 
+void pt_use_transport(int argc, char **argv) { chosen_transport = (argc > 1) ? argv[1] : NULL; }
+
+plung_transport_t pt_transport(void) {
+  const char *name = chosen_transport;
+
+  if (name == NULL || strcmp(name, "tcp") == 0) {
+    return PLUNG_TRANSPORT_TCP;
+  }
+  if (strcmp(name, "tls") == 0) {
+    return PLUNG_TRANSPORT_TLS;
+  }
+  if (strcmp(name, "local") != 0) {
+    (void)fputs("PLUNG_TEST_TRANSPORT must be tcp, local or tls\n", stderr);
+    pt_give_up();
+  }
+#ifdef _WIN32
+  return PLUNG_TRANSPORT_PIPE;
+#else
+  return PLUNG_TRANSPORT_UNIX;
+#endif
+}
+
+#ifdef _WIN32
+
+int pt_local_address(plung_address_t *out) {
+  static unsigned int number;
+
+  memset(out, 0, sizeof(*out));
+  out->transport = PLUNG_TRANSPORT_PIPE;
+  number++;
+  return (snprintf(out->name, sizeof(out->name), "plung-test-%lu-%u", GetCurrentProcessId(),
+                   number) > 0)
+             ? 0
+             : -1;
+}
+
+#else
+
+static char socket_directory[32];
+
+/* The sockets are gone by now, their lock files are not. */
+static void remove_directory(void) {
+  char path[sizeof(socket_directory) + 16];
+  unsigned int i;
+
+  for (i = 1U; i <= 1000U; i++) {
+    (void)snprintf(path, sizeof(path), "%s/%u.lock", socket_directory, i);
+    if (remove(path) != 0) {
+      break;
+    }
+  }
+  (void)rmdir(socket_directory);
+}
+
+/* Not in the directory of the test: others may be able to write there, and its path
+ * may be too long. */
+int pt_local_address(plung_address_t *out) {
+  static unsigned int number;
+
+  memset(out, 0, sizeof(*out));
+  out->transport = PLUNG_TRANSPORT_UNIX;
+  if (socket_directory[0] == '\0') {
+    (void)snprintf(socket_directory, sizeof(socket_directory), "/tmp/plung-test-XXXXXX");
+    if (mkdtemp(socket_directory) == NULL || atexit(remove_directory) != 0) {
+      return -1;
+    }
+  }
+  number++;
+  return (snprintf(out->name, sizeof(out->name), "%s/%u", socket_directory, number) > 0) ? 0 : -1;
+}
+
+#endif /* _WIN32 */
+
+#ifdef PLUNG_TEST_WITH_OPENSSL
+
+const plung_tls_context_t *pt_tls_context(plung_tls_role_t role) {
+  static plung_tls_context_t *contexts[2];
+  static pt_pki_t pki;
+
+  if (contexts[0] == NULL) {
+    const plung_bytes_t authority =
+        (pt_make_pki(&pki) == 0)
+            ? plung_bytes(pki.authority.certificate, strlen(pki.authority.certificate))
+            : plung_bytes(NULL, 0U);
+    const plung_tls_files_t server = {
+        plung_bytes(pki.server.certificate, strlen(pki.server.certificate)),
+        plung_bytes(pki.server.key, strlen(pki.server.key)), authority};
+    const plung_tls_files_t client = {
+        plung_bytes(pki.client.certificate, strlen(pki.client.certificate)),
+        plung_bytes(pki.client.key, strlen(pki.client.key)), authority};
+
+    if (plung_tls_context_create(PLUNG_TLS_SERVER, &server, &contexts[PLUNG_TLS_SERVER]) != 0 ||
+        plung_tls_context_create(PLUNG_TLS_CLIENT, &client, &contexts[PLUNG_TLS_CLIENT]) != 0) {
+      (void)fputs("FAIL: cannot make certificates\n", stderr);
+      pt_give_up();
+    }
+  }
+  return contexts[role];
+}
+
+#else
+
+const plung_tls_context_t *pt_tls_context(plung_tls_role_t role) {
+  (void)role;
+  return NULL;
+}
+
+#endif /* PLUNG_TEST_WITH_OPENSSL */
+
+plung_listener_t *pt_listen(const plung_wakeup_t *wakeup) {
+  plung_address_t address;
+  plung_listen_opts_t opts;
+  plung_listener_t *listener = NULL;
+  plung_open_result_t rc;
+
+  memset(&address, 0, sizeof(address));
+  address.transport = pt_transport();
+  address.family = PLUNG_LOOPBACK_V4;
+  if (address.transport != PLUNG_TRANSPORT_TCP && address.transport != PLUNG_TRANSPORT_TLS &&
+      pt_local_address(&address) != 0) {
+    return NULL;
+  }
+  memset(&opts, 0, sizeof(opts));
+  opts.address = &address;
+  opts.wakeup = wakeup;
+  if (address.transport == PLUNG_TRANSPORT_TLS) {
+    opts.tls = pt_tls_context(PLUNG_TLS_SERVER);
+  }
+  rc = plung_listener_open(&opts, &listener);
+  if (rc != PLUNG_OPEN_OK) {
+    (void)fprintf(stderr, "FAIL: cannot listen: %s\n", plung_open_problem(rc));
+  }
+  return listener;
+}
+
+/* ------------------------------------------------------------------ */
+/* Client                                                              */
+/* ------------------------------------------------------------------ */
+
+/* Give the server a chance to run, then wait briefly for the connection. */
+static int client_wait(unsigned int events, pt_client_t *client, uint64_t give_up_ms) {
   if (plung_now_ms() > give_up_ms) {
     (void)fputs("FAIL: gave up waiting for the server\n", stderr);
     return -1;
@@ -325,25 +482,39 @@ static int client_wait(uint16_t events, pt_client_t *client, uint64_t give_up_ms
   if (client->pump != NULL) {
     client->pump(client->pump_user);
   }
-  fd.fd = client->sock;
-  fd.events = events;
-  fd.revents = 0U;
-  return (plung_poll(&fd, 1U, (client->pump != NULL) ? 0 : 50) < 0) ? -1 : 0;
+  return (plung_stream_wait(client->stream, events, &client->wakeup,
+                            (client->pump != NULL) ? 0U : plung_now_ms() + 50U) < 0)
+             ? -1
+             : 0;
 }
 
-int pt_client_connect(pt_client_t *client, uint16_t port, pt_pump_fn pump, void *pump_user) {
+int pt_client_connect(pt_client_t *client, const plung_address_t *address, pt_pump_fn pump,
+                      void *pump_user) {
+  plung_connect_opts_t opts;
+
+  memset(client, 0, sizeof(*client));
   client->pump = pump;
   client->pump_user = pump_user;
   plung_frame_reader_init(&client->reader);
-  return plung_socket_connect_loopback(PLUNG_LOOPBACK_V4, &client->sock, port);
+  if (plung_wakeup_open(&client->wakeup) != 0) {
+    return -1;
+  }
+  memset(&opts, 0, sizeof(opts));
+  opts.address = address;
+  opts.wakeup = &client->wakeup;
+  if (address->transport == PLUNG_TRANSPORT_TLS) {
+    opts.tls = pt_tls_context(PLUNG_TLS_CLIENT);
+  }
+  return (plung_stream_connect(&opts, &client->stream) == PLUNG_OPEN_OK) ? 0 : -1;
 }
 
 int pt_client_send(pt_client_t *client, const uint8_t *data, size_t len) {
   uint64_t give_up_ms = plung_now_ms() + PT_WAIT_LIMIT_MS;
 
-  while (len > 0U) {
+  while (len > 0U || plung_stream_unsent(client->stream)) {
     size_t sent = 0U;
-    int rc = plung_socket_write(client->sock, data, len, &sent);
+    int rc = (len > 0U) ? plung_stream_write(client->stream, data, len, &sent)
+                        : plung_stream_flush(client->stream);
 
     if (rc == PLUNG_IO_OK) {
       data += sent;
@@ -352,6 +523,26 @@ int pt_client_send(pt_client_t *client, const uint8_t *data, size_t len) {
       return -1;
     }
   }
+  return 0;
+}
+
+size_t pt_client_send_some(pt_client_t *client, const uint8_t *data, size_t len) {
+  size_t sent = 0U;
+
+  (void)plung_stream_flush(client->stream);
+  return (plung_stream_write(client->stream, data, len, &sent) == PLUNG_IO_OK) ? sent : 0U;
+}
+
+int pt_client_wait(pt_client_t *client, uint32_t limit_ms) {
+  return plung_stream_wait(client->stream, PLUNG_POLLIN, &client->wakeup,
+                           plung_now_ms() + limit_ms) > 0;
+}
+
+int pt_client_finish(pt_client_t *client) {
+  if (pt_transport() == PLUNG_TRANSPORT_PIPE) {
+    return -1;
+  }
+  plung_stream_finish(client->stream);
   return 0;
 }
 
@@ -377,7 +568,7 @@ int pt_client_recv(pt_client_t *client, plung_frame_view_t *out) {
     if (rc != 0) {
       return rc;
     }
-    rc = plung_socket_read(client->sock, chunk, sizeof(chunk), &got);
+    rc = plung_stream_read(client->stream, chunk, sizeof(chunk), &got);
     if (rc == PLUNG_IO_EOF) {
       /* The server must never leave half a frame behind. */
       return (client->reader.off == client->reader.end) ? 0 : -1;
@@ -413,13 +604,24 @@ int pt_client_login_up_to(pt_client_t *client, const uint8_t token[32], uint16_t
 }
 
 void pt_client_close(pt_client_t *client) {
-  plung_socket_close(client->sock);
-  client->sock = PLUNG_INVALID_SOCK;
+  plung_stream_close(client->stream);
+  client->stream = NULL;
+  plung_wakeup_close(&client->wakeup);
   plung_frame_reader_free(&client->reader);
 }
 
+void pt_socket_reset(plung_sock_t sock) {
+  native_reset_on_close(sock);
+  plung_socket_close(sock);
+}
+
 void pt_client_reset(pt_client_t *client) {
-  native_reset_on_close(client->sock);
+  plung_pollfd_t fd;
+
+  (void)plung_stream_watch(client->stream, 0U, &fd);
+  if (fd.fd != PLUNG_INVALID_SOCK) {
+    native_reset_on_close(fd.fd);
+  }
   pt_client_close(client);
 }
 

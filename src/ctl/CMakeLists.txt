@@ -9,12 +9,13 @@ if(PLUNG_BUILD_CTL)
     options.c
     policy_cmd.c
     probe.c
-  reencrypt_cmd.c
+    reencrypt_cmd.c
   )
   plung_set_target_flags(plung_ctl)
-  target_link_libraries(plung_ctl PUBLIC plung_transform plung_transport plung_keyring)
+  target_link_libraries(plung_ctl PUBLIC plung_transform plung_transport plung_keyring
+    plung_tls_files)
 
   add_executable(plungctl main.c)
   plung_set_target_flags(plungctl)
-  target_link_libraries(plungctl PRIVATE plung_ctl plung_crypto_openssl)
+  target_link_libraries(plungctl PRIVATE plung_ctl plung_tls_files plung_crypto_openssl)
 endif()

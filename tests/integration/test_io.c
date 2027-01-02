@@ -94,16 +94,13 @@ static void test_exchange_and_eof(void) {
  * signal nor returns anything but "peer gone". */
 static void test_reset(void) {
   pair_t pair;
-  pt_client_t client;
   char buf[8];
   size_t n = 0U;
   int rc = PLUNG_IO_OK;
   int i;
 
   open_pair(&pair);
-  memset(&client, 0, sizeof(client));
-  client.sock = pair.client;
-  pt_client_reset(&client);
+  pt_socket_reset(pair.client);
   pair.client = PLUNG_INVALID_SOCK;
   PT_CHECK((wait_for(&pair.server, PLUNG_POLLIN) & PLUNG_POLLIN) != 0U);
   PT_CHECK_EQ_INT(PLUNG_IO_EOF, plung_socket_read(pair.server, buf, sizeof(buf), &n));

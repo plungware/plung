@@ -1,7 +1,8 @@
 /**
  * @file
  * Platform I/O shim — the ONLY place POSIX sockets / poll() and WinSock /
- * WSAPoll() appear (docs/v1/architecture.md §2).
+ * WSAPoll() appear (docs/v1/architecture.md §2), except for what is special about
+ * Unix domain sockets, which is in src/transport/local_posix.c.
  *
  * Known deltas, hidden behind this header:
  *  - WSAPoll uses different event bit values (POLLRDNORM/POLLWRNORM); the
@@ -60,7 +61,7 @@ typedef enum plung_loopback {
 
 /** Hard bound on the descriptors in one plung_poll() call (fail closed above
  * it instead of allocating). The reactor sizes its table against this. */
-#define PLUNG_POLL_MAX_FDS 128u
+#define PLUNG_POLL_MAX_FDS 136u
 
 /** One entry of a plung_poll() call. */
 typedef struct plung_pollfd {
@@ -96,7 +97,8 @@ int plung_socket_listen_loopback(plung_loopback_t family, plung_sock_t *out_sock
 int plung_socket_connect_loopback(plung_loopback_t family, plung_sock_t *out_sock, uint16_t port);
 
 /**
- * Accept one pending connection as a non-blocking socket. Returns:
+ * Accept one pending connection, over TCP or a Unix domain socket, as a
+ * non-blocking socket. Returns:
  *   PLUNG_IO_OK          *out is set
  *   PLUNG_IO_WOULDBLOCK  nothing pending, or the pending peer already left
  *   PLUNG_IO_EXHAUSTED   out of descriptors/buffers: back off, then retry

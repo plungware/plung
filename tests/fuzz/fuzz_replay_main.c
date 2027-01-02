@@ -10,7 +10,9 @@
 #include <stdio.h>
 
 #define MAX_INPUT ((size_t)64U * 1024U)
+#ifndef RANDOM_INPUTS
 #define RANDOM_INPUTS 5000
+#endif
 
 static uint8_t input[MAX_INPUT];
 

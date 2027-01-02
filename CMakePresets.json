@@ -89,6 +89,11 @@
       "inherits": [ "sanitize-asan-ubsan", "openssl-linux" ]
     },
     {
+      "name": "fuzz-openssl",
+      "displayName": "libFuzzer targets + ASan/UBSan + pinned static OpenSSL (Linux, Clang, needs VCPKG_ROOT)",
+      "inherits": [ "fuzz", "openssl-linux" ]
+    },
+    {
       "name": "openssl-tsan",
       "displayName": "Debug + TSan + pinned static OpenSSL (Linux, needs VCPKG_ROOT)",
       "inherits": [ "sanitize-tsan", "openssl-linux" ]
@@ -100,6 +105,7 @@
     { "name": "sanitize-asan-ubsan", "configurePreset": "sanitize-asan-ubsan" },
     { "name": "sanitize-tsan", "configurePreset": "sanitize-tsan" },
     { "name": "fuzz", "configurePreset": "fuzz" },
+    { "name": "fuzz-openssl", "configurePreset": "fuzz-openssl", "targets": [ "plung_fuzzers" ] },
     {
       "name": "fuzz-windows",
       "configurePreset": "fuzz-windows",
@@ -131,6 +137,11 @@
     {
       "name": "fuzz",
       "configurePreset": "fuzz",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "fuzz-openssl",
+      "configurePreset": "fuzz-openssl",
       "output": { "outputOnFailure": true }
     },
     {

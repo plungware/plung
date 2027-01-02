@@ -18,6 +18,9 @@
  */
 int plung_key_file_read(const char *path, plung_buf_t *raw);
 
+/* The same for a file that is no secret: others may read it, but not change it. */
+int plung_key_public_file_read(const char *path, plung_buf_t *raw);
+
 /* Keep memory out of the swap or page file. Returns 1 if it worked. */
 int plung_key_memory_lock(uint8_t *mem, size_t len);
 void plung_key_memory_unlock(uint8_t *mem, size_t len);

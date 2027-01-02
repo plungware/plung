@@ -340,7 +340,7 @@ static void test_all_connections_taken(void) {
   for (i = 0; i < MOST; i++) {
     PT_CHECK_EQ_INT(0, pt_server_connect(&server, &clients[i]));
   }
-  PT_CHECK_EQ_INT(0, pt_client_connect(&late, server.port, NULL, NULL));
+  PT_CHECK_EQ_INT(0, pt_client_connect(&late, &server.address, NULL, NULL));
   PT_CHECK_EQ_INT(0, pt_client_send_frame(&late, PLUNG_MSG_HELLO, range, sizeof(range)));
   for (i = 0; i < MOST; i++) {
     PT_CHECK_EQ_INT(0, pt_run(&clients[i], "SELECT 1", &result));
@@ -376,7 +376,7 @@ static void test_guessing_next_to_clients(void) {
   while (!limited) {
     static const uint8_t range[4] = {1, 0, 1, 0};
 
-    PT_CHECK_EQ_INT(0, pt_client_connect(&guesser, server.port, NULL, NULL));
+    PT_CHECK_EQ_INT(0, pt_client_connect(&guesser, &server.address, NULL, NULL));
     PT_CHECK_EQ_INT(0, pt_client_send_frame(&guesser, PLUNG_MSG_HELLO, range, sizeof(range)));
     PT_CHECK_EQ_INT(1, pt_client_recv(&guesser, &frame));
     PT_CHECK_EQ_INT(0, pt_client_send_frame(&guesser, PLUNG_MSG_AUTH, wrong, sizeof(wrong)));
@@ -398,7 +398,8 @@ static void test_guessing_next_to_clients(void) {
   stop();
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  pt_use_transport(argc, argv);
   PT_CHECK_EQ_INT(0, plung_io_init());
   PT_CHECK_EQ_INT(PLUNG_OK, pt_register_crypto());
   test_many_clients(PLUNG_ENGINE_MIN_WORKERS);

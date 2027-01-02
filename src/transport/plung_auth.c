@@ -101,3 +101,81 @@ void plung_rate_limiter_reset(plung_rate_limiter_t *limiter) {
   limiter->failures = 0;
   limiter->blocked_until_ms = 0U;
 }
+
+/* ------------------------------------------------------------------ */
+/* One counter per user                                                */
+/* ------------------------------------------------------------------ */
+
+static int is_same_user(const plung_peer_t *a, const plung_peer_t *b) {
+  return a->len == b->len && memcmp(a->id, b->id, a->len) == 0;
+}
+
+static plung_rate_user_t *find_user(plung_rate_table_t *table, const plung_peer_t *peer) {
+  size_t i;
+
+  for (i = 0U; i < PLUNG_RATE_USERS; i++) {
+    plung_rate_user_t *user = &table->users[i];
+
+    if (user->used && is_same_user(&user->peer, peer)) {
+      return user;
+    }
+  }
+  return NULL;
+}
+
+/* An entry that is free or can be given up, or NULL if all are blocked. */
+static plung_rate_user_t *find_room(plung_rate_table_t *table, uint64_t now_ms) {
+  plung_rate_user_t *oldest = NULL;
+  size_t i;
+
+  for (i = 0U; i < PLUNG_RATE_USERS; i++) {
+    plung_rate_user_t *user = &table->users[i];
+
+    if (!user->used) {
+      return user;
+    }
+    if (plung_rate_limiter_check(&user->limiter, now_ms) &&
+        (oldest == NULL || user->failed_ms < oldest->failed_ms)) {
+      oldest = user;
+    }
+  }
+  return oldest;
+}
+
+void plung_rate_table_init(plung_rate_table_t *table, const plung_rate_limits_t *limits) {
+  memset(table, 0, sizeof(*table));
+  if (limits != NULL) {
+    table->limits = *limits;
+  }
+}
+
+int plung_rate_table_check(plung_rate_table_t *table, const plung_peer_t *peer, uint64_t now_ms) {
+  plung_rate_user_t *user = find_user(table, peer);
+
+  return (user != NULL) ? plung_rate_limiter_check(&user->limiter, now_ms)
+                        : find_room(table, now_ms) != NULL;
+}
+
+void plung_rate_table_fail(plung_rate_table_t *table, const plung_peer_t *peer, uint64_t now_ms) {
+  plung_rate_user_t *user = find_user(table, peer);
+
+  if (user == NULL) {
+    user = find_room(table, now_ms);
+    if (user == NULL) {
+      return; /* refused before the token was looked at */
+    }
+    user->peer = *peer;
+    user->used = 1U;
+    plung_rate_limiter_init(&user->limiter, &table->limits);
+  }
+  user->failed_ms = now_ms;
+  plung_rate_limiter_fail(&user->limiter, now_ms);
+}
+
+void plung_rate_table_reset(plung_rate_table_t *table, const plung_peer_t *peer) {
+  plung_rate_user_t *user = find_user(table, peer);
+
+  if (user != NULL) {
+    memset(user, 0, sizeof(*user));
+  }
+}

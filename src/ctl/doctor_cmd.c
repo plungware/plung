@@ -125,20 +125,11 @@ static ctl_exit_t check_daemon(const ctl_options_t *options) {
   }
   result = ctl_probe_daemon(options, auth.token);
   plung_auth_destroy(&auth);
-  switch (result) {
-  case CTL_PROBE_OK:
-    ok("the daemon answers and accepts the token");
-    return CTL_OK;
-  case CTL_PROBE_ABSENT:
-    return failed(CTL_FAILED, "nothing listens on this port");
-  case CTL_PROBE_REFUSED:
-    return failed(CTL_FAILED, "the daemon has another token");
-  case CTL_PROBE_RATE_LIMITED:
-    return failed(CTL_RATE_LIMITED, "after too many failed logins the daemon refuses all of them "
-                                    "for a while: wait before you try again");
-  default:
-    return failed(CTL_FAILED, "what listens on this port does not answer like the daemon");
+  if (result != CTL_PROBE_OK) {
+    return failed(ctl_probe_code(result), ctl_probe_text(result));
   }
+  ok("the daemon answers and accepts the token");
+  return CTL_OK;
 }
 
 static ctl_exit_t check_database(const ctl_options_t *options, const ctl_master_key_t *key) {
@@ -173,7 +164,7 @@ ctl_exit_t ctl_doctor(const ctl_options_t *options) {
     result = check_database(options, &key);
     ctl_drop_key(&key);
   }
-  if (options->port != 0U) {
+  if (options->token_file != NULL) {
     add(&result, check_daemon(options));
   }
   return result;

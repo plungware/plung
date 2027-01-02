@@ -57,8 +57,9 @@ void plung_auth_destroy(plung_auth_t *auth);
 #define PLUNG_AUTH_DEFAULT_BACKOFF_MS 1000
 
 /**
- * One counter per listener. The limit is meant per client address, and a
- * loopback listener has exactly one client host. Keying on the literal
+ * One counter: for a user of a local socket, or for everybody who connects to a
+ * TCP listener (plung_rate_table_t). The limit is meant per client address, and
+ * a loopback listener has exactly one client host. Keying on the literal
  * source address would weaken it: a local process can connect from any
  * address in 127.0.0.0/8 and would get a fresh allowance for each.
  *
@@ -91,6 +92,52 @@ void plung_rate_limiter_fail(plung_rate_limiter_t *limiter, uint64_t now_ms);
 
 /** Successful authentication clears the counter and any block. */
 void plung_rate_limiter_reset(plung_rate_limiter_t *limiter);
+
+/** Longest identity of a user: a Windows account (SID) has up to 68 bytes. */
+#define PLUNG_PEER_ID_MAX 68u
+
+/** The user at the other end of a connection, as the operating system names
+ * it. Only local sockets know one; over TCP the length is 0. */
+typedef struct plung_peer {
+  uint8_t len;                   /**< bytes of the identity, 0 = not known */
+  uint8_t id[PLUNG_PEER_ID_MAX]; /**< user id in network order, or a SID */
+} plung_peer_t;
+
+/** Users that one listener keeps count of at the same time. */
+#define PLUNG_RATE_USERS 64u
+
+/** The counter of one user. */
+typedef struct plung_rate_user {
+  plung_peer_t peer;            /**< whose it is */
+  uint8_t used;                 /**< 0 = this entry is free */
+  uint64_t failed_ms;           /**< time of the last failure */
+  plung_rate_limiter_t limiter; /**< the counter */
+} plung_rate_user_t;
+
+/**
+ * The counters of one listener, one for each user that failed lately. All
+ * connections without a known user, which are those over TCP, share one.
+ *
+ * The size is fixed. If a user fails for whom there is no entry, the oldest
+ * entry that is not blocked makes room. If all of them are blocked, users
+ * without an entry are refused as well: somebody is guessing under many names.
+ */
+typedef struct plung_rate_table {
+  plung_rate_limits_t limits;                /**< for new counters */
+  plung_rate_user_t users[PLUNG_RATE_USERS]; /**< in no particular order */
+} plung_rate_table_t;
+
+/** Forget everybody. Values <= 0 are replaced by the defaults. */
+void plung_rate_table_init(plung_rate_table_t *table, const plung_rate_limits_t *limits);
+
+/** Returns 1 if this user may try now, 0 for RATE_LIMITED. */
+int plung_rate_table_check(plung_rate_table_t *table, const plung_peer_t *peer, uint64_t now_ms);
+
+/** Record a failed attempt of this user. */
+void plung_rate_table_fail(plung_rate_table_t *table, const plung_peer_t *peer, uint64_t now_ms);
+
+/** This user has logged in: its counter and any block are gone. */
+void plung_rate_table_reset(plung_rate_table_t *table, const plung_peer_t *peer);
 
 #ifdef __cplusplus
 }

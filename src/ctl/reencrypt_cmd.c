@@ -79,21 +79,8 @@ static ctl_exit_t dry_run(const ctl_options_t *options) {
 /* ------------------------------------------------------------------ */
 
 static ctl_exit_t explain_probe(ctl_probe_t result) {
-  switch (result) {
-  case CTL_PROBE_OK:
-    return CTL_OK;
-  case CTL_PROBE_ABSENT:
-    return ctl_problem(CTL_FAILED, "nothing listens on this port: the daemon has to run");
-  case CTL_PROBE_REFUSED:
-    return ctl_problem(CTL_FAILED, "the daemon has another token");
-  case CTL_PROBE_RATE_LIMITED:
-    return ctl_problem(CTL_RATE_LIMITED, "after too many failed logins the daemon refuses all of "
-                                         "them for a while: wait before you try again");
-  case CTL_PROBE_OLD:
-    return ctl_problem(CTL_FAILED, "the daemon is older than plungctl and cannot do this");
-  default:
-    return ctl_problem(CTL_FAILED, "what listens on this port does not answer like the daemon");
-  }
+  return (result == CTL_PROBE_OK) ? CTL_OK
+                                  : ctl_problem(ctl_probe_code(result), ctl_probe_text(result));
 }
 
 static ctl_exit_t explain_result(uint8_t result) {

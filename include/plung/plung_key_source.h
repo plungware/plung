@@ -22,6 +22,7 @@
 #ifndef PLUNG_KEY_SOURCE_H
 #define PLUNG_KEY_SOURCE_H
 
+#include <plung/plung_bytes.h>
 #include <plung/plung_crypto.h>
 
 #include <stdint.h>
@@ -67,6 +68,15 @@ typedef struct plung_key_source {
 plung_key_source_t *plung_key_source_file_create(const char *path);
 /** Free a source made by plung_key_source_file_create(). Accepts NULL. */
 void plung_key_source_file_destroy(plung_key_source_t *source);
+
+/** Read a whole file that must be as private as the one of a key: same kind, owner
+ * and permissions. For secrets with another format. Returns PLUNG_OK, or
+ * PLUNG_ERR_IO, PLUNG_ERR_PERM or PLUNG_ERR_KEY (too long) with `out` zeroed. */
+int plung_secret_file_read(const char *path, plung_buf_t *out);
+/** Read a whole file that everybody may read, but that only its owner (who is the
+ * one of a key) and administrators can change. For certificates. Returns the
+ * same. */
+int plung_trusted_file_read(const char *path, plung_buf_t *out);
 
 #ifdef __cplusplus
 }

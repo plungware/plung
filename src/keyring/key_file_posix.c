@@ -23,6 +23,15 @@ static int is_private_file(int fd) {
          (st.st_uid == geteuid() || st.st_uid == 0);
 }
 
+/* A program for certificates often leaves a link to the newest one, so a link is
+ * followed. What counts is the file behind it. */
+static int is_trusted_file(int fd) {
+  struct stat st;
+
+  return fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0U &&
+         (st.st_uid == geteuid() || st.st_uid == 0);
+}
+
 static int read_all(int fd, plung_buf_t *raw) {
   raw->len = 0U;
   while (raw->len < raw->cap) {
@@ -49,6 +58,18 @@ int plung_key_file_read(const char *path, plung_buf_t *raw) {
     return PLUNG_ERR_IO;
   }
   rc = is_private_file(fd) ? read_all(fd, raw) : PLUNG_ERR_PERM;
+  (void)close(fd);
+  return rc;
+}
+
+int plung_key_public_file_read(const char *path, plung_buf_t *raw) {
+  int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+  int rc;
+
+  if (fd < 0) {
+    return PLUNG_ERR_IO;
+  }
+  rc = is_trusted_file(fd) ? read_all(fd, raw) : PLUNG_ERR_PERM;
   (void)close(fd);
   return rc;
 }

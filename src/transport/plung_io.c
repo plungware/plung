@@ -49,13 +49,17 @@ void plung_io_cleanup(void) {
 
 int plung_socket_set_nonblocking(plung_sock_t sock) { return native_set_nonblocking(sock); }
 
-/* Settings every connected socket gets: non-blocking, no Nagle delay (the
- * protocol is request/response), plus the platform's own. */
+/* Settings every connected socket gets: non-blocking, plus the platform's own. Over
+ * TCP also no Nagle delay, because the protocol is request and response. */
 static int prepare_stream(plung_sock_t sock) {
   if (native_set_nonblocking(sock) != 0 || native_prepare_stream(sock) != 0) {
     return -1;
   }
-  return native_set_flag(sock, (int)IPPROTO_TCP, TCP_NODELAY);
+  return 0;
+}
+
+static int prepare_tcp(plung_sock_t sock) {
+  return (prepare_stream(sock) == 0) ? native_set_flag(sock, (int)IPPROTO_TCP, TCP_NODELAY) : -1;
 }
 
 /* Fill in the loopback address of `family`; returns its length, 0 if the
@@ -158,7 +162,7 @@ int plung_socket_connect_loopback(plung_loopback_t family, plung_sock_t *out_soc
   if (sock == PLUNG_INVALID_SOCK) {
     return -1;
   }
-  if (connect(sock, (const struct sockaddr *)&addr, addr_len) != 0 || prepare_stream(sock) != 0) {
+  if (connect(sock, (const struct sockaddr *)&addr, addr_len) != 0 || prepare_tcp(sock) != 0) {
     plung_socket_close(sock);
     return -1;
   }
@@ -167,17 +171,20 @@ int plung_socket_connect_loopback(plung_loopback_t family, plung_sock_t *out_soc
 }
 
 int plung_socket_accept(plung_sock_t listener, plung_sock_t *out) {
+  struct sockaddr_storage addr;
+  native_socklen_t len = (native_socklen_t)sizeof(addr);
   plung_sock_t conn;
 
   if (out == NULL) {
     return PLUNG_IO_ERROR;
   }
   *out = PLUNG_INVALID_SOCK;
-  conn = accept(listener, NULL, NULL);
+  memset(&addr, 0, sizeof(addr));
+  conn = accept(listener, (struct sockaddr *)&addr, &len);
   if (conn == PLUNG_INVALID_SOCK) {
     return native_accept_failure();
   }
-  if (prepare_stream(conn) != 0) {
+  if (((addr.ss_family == AF_UNIX) ? prepare_stream(conn) : prepare_tcp(conn)) != 0) {
     plung_socket_close(conn); /* that peer already left; the listener is fine */
     return PLUNG_IO_WOULDBLOCK;
   }

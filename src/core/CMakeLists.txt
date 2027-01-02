@@ -33,6 +33,6 @@ plung_set_target_flags(plung_engine)
 target_link_libraries(plung_engine PUBLIC plung_transport plung_transform)
 
 # `plung` server binary.
-add_executable(plung daemon_main.c service_win.c stop_signal.c)
+add_executable(plung daemon_listen.c daemon_main.c service_win.c stop_signal.c)
 plung_set_target_flags(plung)
-target_link_libraries(plung PRIVATE plung_reactor plung_engine plung_crypto_openssl)
+target_link_libraries(plung PRIVATE plung_reactor plung_engine plung_tls_files plung_crypto_openssl)

@@ -7,7 +7,7 @@ if(PLUNG_WITH_OPENSSL)
   # The vcpkg toolchain still searches system paths when the manifest does
   # not provide a package. Refuse anything that is not the pinned build.
   # (The library is a list with optimized/debug keywords on Windows.)
-  set(_plung_ssl_paths ${OPENSSL_CRYPTO_LIBRARY} ${OPENSSL_INCLUDE_DIR})
+  set(_plung_ssl_paths ${OPENSSL_CRYPTO_LIBRARY} ${OPENSSL_SSL_LIBRARY} ${OPENSSL_INCLUDE_DIR})
   list(REMOVE_ITEM _plung_ssl_paths optimized debug)
   foreach(_plung_ssl_path IN LISTS _plung_ssl_paths)
     cmake_path(IS_PREFIX VCPKG_INSTALLED_DIR "${_plung_ssl_path}" NORMALIZE _plung_ssl_pinned)
@@ -21,6 +21,7 @@ if(PLUNG_WITH_OPENSSL)
   add_library(plung_crypto_openssl STATIC
     openssl_backend.c
     det_siv_backend.c
+    tls_openssl.c
   )
   plung_set_target_flags(plung_crypto_openssl)
   target_include_directories(plung_crypto_openssl
@@ -32,7 +33,7 @@ if(PLUNG_WITH_OPENSSL)
   # libcrypto onto consumer link lines via $<LINK_ONLY:>.
   target_link_libraries(plung_crypto_openssl
     PUBLIC plung_crypto
-    PRIVATE OpenSSL::Crypto)
+    PRIVATE OpenSSL::SSL OpenSSL::Crypto)
   message(STATUS "plung: OpenSSL backend ENABLED - OpenSSL ${OPENSSL_VERSION} (static vcpkg)")
 else()
   # Fail-closed placeholder: register_default_backends() reports

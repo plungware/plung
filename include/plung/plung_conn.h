@@ -62,7 +62,7 @@ typedef void (*plung_conn_closed_fn)(void *user, plung_conn_t *conn);
  * is borrowed and must outlive the connections. */
 typedef struct plung_conn_shared {
   const plung_auth_t *auth;             /**< token that AUTH frames are checked against */
-  plung_rate_limiter_t *limiter;        /**< failed-attempt counter of the listener */
+  plung_rate_table_t *limits;           /**< failed-attempt counters of the listener */
   uint16_t proto_min;                   /**< lowest advertised version; its major must be 1 */
   uint16_t proto_max;                   /**< highest advertised version; its major must be 1 */
   plung_ready_handler_fn ready_handler; /**< NULL = every statement fails with INTERNAL */
@@ -75,6 +75,9 @@ typedef struct plung_conn_shared {
 /** Returns NULL on allocation failure or an invalid shared block (fail
  * closed). Caller frees with plung_conn_destroy(). */
 plung_conn_t *plung_conn_create(const plung_conn_shared_t *shared, uint32_t conn_id);
+/** Say which user is at the other end, before any input is handled. Without it,
+ * the connection shares its failure counter with all others that have none. */
+void plung_conn_set_peer(plung_conn_t *conn, const plung_peer_t *peer);
 /** Zeroize and free all connection buffers. Accepts NULL. */
 void plung_conn_destroy(plung_conn_t *conn);
 

@@ -154,17 +154,17 @@ static void converse(const stream_t *in, cutter_t cutter, int logged_in) {
   static const uint8_t hello[] = {0, 0, 0, 6, 1, 1, 1, 0, 1, 1};
   static const plung_rate_limits_t limits = {.max_failures = 2, .backoff_ms = 1000};
   plung_auth_t auth;
-  plung_rate_limiter_t limiter;
+  plung_rate_table_t counters;
   plung_conn_shared_t shared;
   plung_frame_reader_t replies;
   plung_conn_t *conn;
   size_t at = 0U;
 
   memset(auth.token, TOKEN_BYTE, sizeof(auth.token));
-  plung_rate_limiter_init(&limiter, &limits);
+  plung_rate_table_init(&counters, &limits);
   memset(&shared, 0, sizeof(shared));
   shared.auth = &auth;
-  shared.limiter = &limiter;
+  shared.limits = &counters;
   shared.proto_min = PLUNG_PROTO_MIN;
   shared.proto_max = PLUNG_PROTO_MAX;
   conn = plung_conn_create(&shared, 1U);

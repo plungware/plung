@@ -16,6 +16,7 @@
 #include <plung/plung_serialize.h>
 #include <plung/plung_status.h>
 #include <plung/plung_store.h>
+#include <plung/plung_stream.h>
 #include <plung/plung_thread.h>
 #include <plung/plung_wire.h>
 
@@ -193,10 +194,16 @@ static int start_engine(pt_server_t *server, const char *path, const plung_engin
 }
 
 static int start_reactor(pt_server_t *server) {
+  plung_listener_t *listener = pt_listen(&server->wakeup);
   plung_reactor_opts_t opts;
   plung_auth_t auth;
 
+  if (listener == NULL) {
+    return PLUNG_ERR_IO;
+  }
   memset(&opts, 0, sizeof(opts));
+  opts.listeners = &listener;
+  opts.listener_count = 1U;
   memcpy(auth.token, token, sizeof(token));
   opts.auth = &auth;
   opts.idle_timeout_ms = IDLE_MS;
@@ -211,7 +218,7 @@ static int start_reactor(pt_server_t *server) {
   if (server->reactor == NULL) {
     return PLUNG_ERR_IO;
   }
-  server->port = plung_reactor_port(server->reactor);
+  server->address = *plung_reactor_address(server->reactor, 0U);
   server->thread = pt_thread_start(serve, server);
   return (server->thread != NULL) ? PLUNG_OK : PLUNG_ERR_NOMEM;
 }
@@ -268,12 +275,13 @@ void pt_server_stop(pt_server_t *server) {
 }
 
 int pt_server_connect(const pt_server_t *server, pt_client_t *client) {
-  return (pt_client_connect(client, server->port, NULL, NULL) == 0) ? pt_client_login(client, token)
-                                                                    : -1;
+  return (pt_client_connect(client, &server->address, NULL, NULL) == 0)
+             ? pt_client_login(client, token)
+             : -1;
 }
 
 int pt_server_connect_newest(const pt_server_t *server, pt_client_t *client) {
-  return (pt_client_connect(client, server->port, NULL, NULL) == 0)
+  return (pt_client_connect(client, &server->address, NULL, NULL) == 0)
              ? pt_client_login_up_to(client, token, PLUNG_PROTO_MAX)
              : -1;
 }

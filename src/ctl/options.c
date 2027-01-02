@@ -1,4 +1,5 @@
 /* The command line of plungctl. */
+#include <plung/plung_address.h>
 #include <plung/plung_alloc.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_io.h>
@@ -26,6 +27,18 @@
 #define OPT_RATE (1U << 9)
 #define OPT_DETERMINISTIC (1U << 10)
 #define OPT_DRY_RUN (1U << 11)
+#define OPT_CONNECT (1U << 12)
+#define OPT_SERVER_USER (1U << 13)
+#define OPT_SERVER_NAME (1U << 14)
+#define OPT_TLS_CERT (1U << 15)
+#define OPT_TLS_KEY (1U << 16)
+#define OPT_TLS_CA (1U << 17)
+#define OPT_TLS_FILES (OPT_TLS_CERT | OPT_TLS_KEY | OPT_TLS_CA)
+/* Where the daemon is, in one of two ways. */
+#define OPT_ADDRESS (OPT_PORT | OPT_CONNECT)
+/* All about reaching it. */
+#define OPT_DAEMON                                                                                 \
+  (OPT_TOKEN | OPT_ADDRESS | OPT_BIND | OPT_SERVER_USER | OPT_SERVER_NAME | OPT_TLS_FILES)
 /* These have no value. */
 #define OPT_SWITCHES (OPT_PLAINTEXT | OPT_DETERMINISTIC | OPT_DRY_RUN)
 
@@ -44,16 +57,15 @@ static const command_t commands[] = {
     {"rotate", "--add", 1U, OPT_DATABASE | OPT_KEY, 0U, ctl_rotate_add},
     {"rotate", "--retire", 0U, OPT_DATABASE | OPT_KEY, 0U, ctl_rotate_retire},
     {"rotate", "--reencrypt", 0U, OPT_KEY,
-     OPT_DATABASE | OPT_TOKEN | OPT_PORT | OPT_BIND | OPT_COLUMN | OPT_RATE | OPT_DETERMINISTIC |
-         OPT_DRY_RUN,
+     OPT_DATABASE | OPT_DAEMON | OPT_COLUMN | OPT_RATE | OPT_DETERMINISTIC | OPT_DRY_RUN,
      ctl_rotate_reencrypt},
-    {"rotate", "--status", 0U, OPT_TOKEN | OPT_PORT, OPT_BIND, ctl_rotate_status},
-    {"rotate", "--stop", 0U, OPT_KEY | OPT_TOKEN | OPT_PORT, OPT_BIND, ctl_rotate_stop},
+    {"rotate", "--status", 0U, OPT_TOKEN, OPT_DAEMON, ctl_rotate_status},
+    {"rotate", "--stop", 0U, OPT_KEY | OPT_TOKEN, OPT_DAEMON, ctl_rotate_stop},
     {"audit", "--verify", 0U, OPT_DATABASE, 0U, ctl_audit_verify},
     {"audit", "--list", 0U, OPT_DATABASE, OPT_LAST, ctl_audit_list},
     {"inspect", NULL, 0U, OPT_DATABASE | OPT_KEY, 0U, ctl_inspect},
     {"doctor", "--restore", 0U, OPT_DATABASE | OPT_KEY | OPT_SNAPSHOT, 0U, ctl_doctor_restore},
-    {"doctor", NULL, 0U, OPT_DATABASE | OPT_KEY, OPT_TOKEN | OPT_PORT | OPT_BIND, ctl_doctor},
+    {"doctor", NULL, 0U, OPT_DATABASE | OPT_KEY, OPT_DAEMON, ctl_doctor},
 };
 
 static void print_usage(FILE *stream) {
@@ -64,13 +76,13 @@ static void print_usage(FILE *stream) {
               "  rotate --check            count the values under each key\n"
               "  audit --verify            verify the audit log (needs no master key)\n"
               "  audit --list [--last N]   show the audit log (needs no master key)\n"
-              "  doctor [--port PORT --token-file PATH [--bind 127.0.0.1|::1]]\n"
-              "                            check everything, with a port also the daemon\n"
+              "  doctor [--token-file PATH DAEMON]\n"
+              "                            check everything, with an address also the daemon\n"
               "  rotate --reencrypt --dry-run [--column TABLE.COLUMN] [--include-deterministic]\n"
               "                            count what a re-encryption would do\n"
               "\n"
-              "These ask the running daemon, and need --port PORT --token-file PATH\n"
-              "[--bind 127.0.0.1|::1] in place of --database:\n"
+              "These ask the running daemon, and need --token-file PATH DAEMON in place of\n"
+              "--database:\n"
               "  rotate --reencrypt [--column TABLE.COLUMN] [--max-rows-per-second N]\n"
               "                     [--include-deterministic]\n"
               "                            give old values the current key of their column\n"
@@ -84,6 +96,17 @@ static void print_usage(FILE *stream) {
               "  rotate --retire           remove the keys that no value needs any more\n"
               "  doctor --restore --from PATH\n"
               "                            repair plung's own data with a copy of the database\n"
+              "\n"
+              "DAEMON is the address that the daemon listens on, one of:\n"
+              "  --port PORT [--bind 127.0.0.1|::1]\n"
+              "  --connect tcp:127.0.0.1:PORT\n"
+              "  --connect unix:/PATH | pipe:NAME [--server-user NAME]\n"
+              "                            NAME is the user that the daemon runs as; without it,\n"
+              "                            you, root, SYSTEM or the administrators\n"
+              "  --connect tls:127.0.0.1:PORT --tls-cert PATH --tls-key PATH --tls-ca PATH\n"
+              "            [--server-name NAME]\n"
+              "                            NAME is the one in the certificate of the daemon, if\n"
+              "                            it is not the address\n"
               "\n"
               "Exit codes: 0 done, 1 failed, 2 wrong arguments, 3 values still use an old key,\n"
               "4 verification failed, 5 the database is in use, 6 the daemon refuses logins for a\n"
@@ -187,7 +210,13 @@ static unsigned int option_bit(const char *name) {
                {"--column", OPT_COLUMN},
                {"--max-rows-per-second", OPT_RATE},
                {"--include-deterministic", OPT_DETERMINISTIC},
-               {"--dry-run", OPT_DRY_RUN}};
+               {"--dry-run", OPT_DRY_RUN},
+               {"--connect", OPT_CONNECT},
+               {"--server-user", OPT_SERVER_USER},
+               {"--server-name", OPT_SERVER_NAME},
+               {"--tls-cert", OPT_TLS_CERT},
+               {"--tls-key", OPT_TLS_KEY},
+               {"--tls-ca", OPT_TLS_CA}};
   size_t i;
 
   for (i = 0U; i < sizeof(known) / sizeof(known[0]); i++) {
@@ -198,10 +227,38 @@ static unsigned int option_bit(const char *name) {
   return 0U;
 }
 
+static int parse_address(const char *text, plung_address_t *address) {
+  const int has_port =
+      plung_address_parse(text, address) == 0 &&
+      (address->transport == PLUNG_TRANSPORT_TCP || address->transport == PLUNG_TRANSPORT_TLS);
+
+  return (address->transport == 0 || (has_port && address->port == 0U))
+             ? refuse("--connect needs an address such as unix:/run/plung/plung.sock, pipe:plung, "
+                      "tcp:127.0.0.1:7000 or tls:127.0.0.1:7443")
+             : 0;
+}
+
 static int set_option(unsigned int bit, const char *value, ctl_options_t *options) {
   uint64_t number = 0U;
 
   switch (bit) {
+  case OPT_CONNECT:
+    return parse_address(value, &options->address);
+  case OPT_SERVER_USER:
+    options->server_user = value;
+    return 0;
+  case OPT_SERVER_NAME:
+    options->server_name = value;
+    return 0;
+  case OPT_TLS_CERT:
+    options->tls.certificate = value;
+    return 0;
+  case OPT_TLS_KEY:
+    options->tls.key = value;
+    return 0;
+  case OPT_TLS_CA:
+    options->tls.authority = value;
+    return 0;
   case OPT_DATABASE:
     options->database = value;
     return 0;
@@ -215,12 +272,12 @@ static int set_option(unsigned int bit, const char *value, ctl_options_t *option
     options->snapshot = value;
     return 0;
   case OPT_BIND:
-    return parse_bind(value, &options->family);
+    return parse_bind(value, &options->port.family);
   case OPT_PORT:
     if (parse_number(value, UINT16_MAX, &number) != 0 || number == 0U) {
       return refuse("--port must be a number from 1 to 65535");
     }
-    options->port = (uint16_t)number;
+    options->port.port = (uint16_t)number;
     return 0;
   case OPT_COLUMN:
     return parse_column(value, &options->rule);
@@ -274,6 +331,39 @@ static int parse_word(unsigned int index, const char *text, ctl_options_t *optio
   return (index == 0U) ? parse_column(text, &options->rule) : parse_mode(text, &options->rule);
 }
 
+/* What the options about the daemon need from each other. */
+static int check_daemon(unsigned int given, ctl_options_t *options) {
+  const unsigned int address = given & OPT_ADDRESS;
+  const unsigned int files = given & OPT_TLS_FILES;
+  plung_transport_t transport;
+
+  if (address == OPT_ADDRESS) {
+    return refuse("--connect and --port exclude each other");
+  }
+  if ((given & OPT_BIND) != 0U && address != OPT_PORT) {
+    return refuse("--bind needs --port");
+  }
+  if (((given & OPT_TOKEN) != 0U) != (address != 0U)) {
+    return refuse("--token-file and the address of the daemon belong together");
+  }
+  if (address == OPT_PORT) {
+    options->address = options->port;
+  }
+  transport = options->address.transport;
+  if ((given & OPT_SERVER_USER) != 0U && transport != PLUNG_TRANSPORT_UNIX &&
+      transport != PLUNG_TRANSPORT_PIPE) {
+    return refuse("--server-user needs an address with unix: or pipe:");
+  }
+  if (transport == PLUNG_TRANSPORT_TLS) {
+    return (files == OPT_TLS_FILES)
+               ? 0
+               : refuse("an address with tls: needs --tls-cert, --tls-key and --tls-ca");
+  }
+  return (files != 0U || (given & OPT_SERVER_NAME) != 0U)
+             ? refuse("--tls-cert, --tls-key, --tls-ca and --server-name need an address with tls:")
+             : 0;
+}
+
 static int parse_arguments(const command_t *command, char **args, ctl_options_t *options) {
   const unsigned int allowed = command->required | command->optional;
   unsigned int given = 0U;
@@ -320,11 +410,7 @@ static int parse_arguments(const command_t *command, char **args, ctl_options_t 
   if ((command->required & ~given) != 0U) {
     return refuse("a required option is missing");
   }
-  if (((given & OPT_TOKEN) != 0U) != ((given & OPT_PORT) != 0U) ||
-      ((given & OPT_BIND) != 0U && (given & OPT_PORT) == 0U)) {
-    return refuse("--port and --token-file belong together");
-  }
-  return 0;
+  return check_daemon(given, options);
 }
 
 ctl_exit_t ctl_run(int argc, char **argv) {
@@ -342,7 +428,8 @@ ctl_exit_t ctl_run(int argc, char **argv) {
     return CTL_USAGE;
   }
   memset(&options, 0, sizeof(options));
-  options.family = PLUNG_LOOPBACK_V4;
+  options.port.transport = PLUNG_TRANSPORT_TCP;
+  options.port.family = PLUNG_LOOPBACK_V4;
   if (parse_arguments(command, argv + used, &options) != 0) {
     return CTL_USAGE;
   }

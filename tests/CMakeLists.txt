@@ -13,6 +13,21 @@ add_library(plung_test_support STATIC harness/test_support.c)
 plung_set_target_flags(plung_test_support)
 target_include_directories(plung_test_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/harness")
 target_link_libraries(plung_test_support PUBLIC plung_transport Threads::Threads)
+if(PLUNG_WITH_OPENSSL)
+  # Certificates for TLS, made when a test needs them. src/crypto/backends has
+  # checked already that this is the pinned OpenSSL.
+  find_package(OpenSSL 3 REQUIRED)
+  add_library(plung_test_pki STATIC harness/test_certs.c)
+  plung_set_target_flags(plung_test_pki)
+  target_include_directories(plung_test_pki PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/harness")
+  target_link_libraries(plung_test_pki PRIVATE OpenSSL::Crypto)
+  add_executable(plung_test_certs harness/certs_tool.c)
+  plung_set_target_flags(plung_test_certs)
+  target_link_libraries(plung_test_certs PRIVATE plung_test_pki)
+  target_compile_definitions(plung_test_certs PRIVATE _CRT_SECURE_NO_WARNINGS) # fopen()
+  target_compile_definitions(plung_test_support PRIVATE PLUNG_TEST_WITH_OPENSSL=1)
+  target_link_libraries(plung_test_support PUBLIC plung_test_pki plung_crypto_openssl)
+endif()
 
 # Databases and a crypto backend that every build has, for the tests above the
 # crypto facade.
@@ -40,13 +55,14 @@ if(PLUNG_WITH_OPENSSL)
 else()
   set(_plung_daemon plung_test_daemon)
   add_executable(plung_test_daemon
+    "${PROJECT_SOURCE_DIR}/src/core/daemon_listen.c"
     "${PROJECT_SOURCE_DIR}/src/core/daemon_main.c"
     "${PROJECT_SOURCE_DIR}/src/core/service_win.c"
     "${PROJECT_SOURCE_DIR}/src/core/stop_signal.c"
     harness/test_backends.c
     harness/toy_crypto.c)
   plung_set_target_flags(plung_test_daemon)
-  target_link_libraries(plung_test_daemon PRIVATE plung_reactor plung_engine)
+  target_link_libraries(plung_test_daemon PRIVATE plung_reactor plung_engine plung_tls_files)
   set(_plung_ctl plung_test_ctl)
   add_executable(plung_test_ctl
     "${PROJECT_SOURCE_DIR}/src/ctl/main.c"

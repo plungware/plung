@@ -1113,7 +1113,8 @@ static void test_full_keyring(void) {
   stop();
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  pt_use_transport(argc, argv);
   if (pt_register_crypto() != PLUNG_OK || plung_io_init() != 0 || pt_gate_init(&gate) != 0) {
     return 1;
   }

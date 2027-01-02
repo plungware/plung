@@ -1,0 +1,44 @@
+# Words of TLS 1.3 (RFC 8446) for fuzz_tls.
+
+# Records: type | version | length (§5.1)
+handshake_record="\x16\x03\x03"
+handshake_record_first="\x16\x03\x01"
+alert_record="\x15\x03\x03\x00\x02"
+change_cipher="\x14\x03\x03\x00\x01\x01"
+data_record="\x17\x03\x03"
+length_cap="\x40\x00"
+length_cap_plus_one="\x40\x01"
+length_cap_encrypted="\x41\x00"
+
+# Handshake messages (§4)
+client_hello="\x01\x00"
+server_hello="\x02\x00"
+new_session_ticket="\x04\x00"
+encrypted_extensions="\x08\x00"
+certificate="\x0B\x00"
+certificate_request="\x0D\x00"
+certificate_verify="\x0F\x00"
+finished="\x14\x00"
+key_update="\x18\x00\x00\x01"
+
+# Extensions (§4.2)
+supported_versions="\x00\x2B\x00\x03\x02\x03\x04"
+version_12="\x00\x2B\x00\x03\x02\x03\x03"
+supported_groups="\x00\x0A"
+signature_algorithms="\x00\x0D"
+key_share="\x00\x33"
+pre_shared_key="\x00\x29"
+psk_modes="\x00\x2D\x00\x02\x01\x01"
+early_data="\x00\x2A\x00\x00"
+cookie="\x00\x2C"
+server_name="\x00\x00"
+
+# Cipher suites and groups
+aes_256="\x13\x02"
+aes_128="\x13\x01"
+chacha="\x13\x03"
+x25519="\x00\x1D"
+p256="\x00\x17"
+
+# What was sent without TLS
+plung_hello="\x00\x00\x00\x06\x01\x01\x01\x00\x01\x00"
