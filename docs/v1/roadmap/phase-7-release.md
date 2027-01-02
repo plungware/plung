@@ -10,11 +10,12 @@ v1.1 backlog.
 
 ## Status
 
-Prepared, not released. What can be built and tried without a release is there and
-ticked below. An open box is one that only the release itself, GitHub or the owner of
-the project can finish, and a note says what is missing. Nothing has been published,
-and the clearance is not signed. How things that were left open have been settled is
-under [Resolved ambiguities](#resolved-ambiguities).
+Released: [v1.0.0](https://github.com/plungware/plung/releases/tag/v1.0.0) was published on
+2027-01-02 by [this run](https://github.com/plungware/plung/actions/runs/53228913408). Two
+things are still open, and a note at the box says what is missing: a rollback has never
+run on GitHub, and the quickstart has not been followed on a Windows machine without any
+tools. How things that were left open have been settled is under
+[Resolved ambiguities](#resolved-ambiguities).
 
 ## Entry criteria
 
@@ -48,7 +49,7 @@ under [Resolved ambiguities](#resolved-ambiguities).
 
 ### Release clearance (the 6 gates)
 
-- [ ] Run the full checklist in `docs/v1/release-clearance.md` against a clean
+- [x] Run the full checklist in `docs/v1/release-clearance.md` against a clean
   `main` build and attach evidence (test run links/artifacts):
   1. `rotate --check` + stale-key test
   2. audit chain verify + ordering test
@@ -60,19 +61,24 @@ under [Resolved ambiguities](#resolved-ambiguities).
      concurrency suite, fuzz targets green (frame, SQL parser, policy loader)
      incl. the no-input-in-messages check, clang-tidy bugprone+cert clean,
      valgrind nightly clean
-- [ ] Record sign-off (who/when/evidence) in `docs/v1/release-clearance.md`;
+
+  *[The complete run](https://github.com/plungware/plung/actions/runs/53223729761) for
+  the release candidate.*
+- [x] Record sign-off (who/when/evidence) in `docs/v1/release-clearance.md`;
   checklist is merge-blocking, with no tag before all six are green.
   *The gate refuses a stable tag without a complete and signed record
-  (`release-gate.sh check-clearance`). The record itself is open.*
+  (`release-gate.sh check-clearance`). The [record](../release-clearance.md#5-sign-off) is
+  signed.*
 
 ### Packaging (static binary, services, container)
 
-- [ ] Single static binary: Release build of the server (static OpenSSL
+- [x] Single static binary: Release build of the server (static OpenSSL
   3.x + embedded SQLite) plus `plungctl`; reproducible build notes; artifact
   uploaded by the tag pipeline for Windows and Linux.
   *Built, packed and checked for every change; see
-  [reproducible builds](../../reproducible-builds.md). The upload runs for the first
-  time with the first tag.*
+  [reproducible builds](../../reproducible-builds.md). The files of v1.0.0 were
+  downloaded after the release, checked against their provenance, and used with the
+  Python demo on Linux and Windows.*
 - [x] Token & key setup docs: generate 256-bit token file, generate the
   32-byte master key (base64), set `0600` / Windows DACL, location defaults,
   rotation pointer to `plungctl rotate`.
