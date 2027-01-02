@@ -4,8 +4,9 @@ This document verifies the guarantees of the [security model](v1/security.md) ag
 code. For each guarantee it names the code that implements it and the test that fails
 when it is violated. It also lists the threats against which plung does not protect.
 
-The review was done by the project itself before v1.0.0, and extended for
-[what v1.1.0 adds](#what-v110-adds). It does not replace one by somebody independent.
+The review was done by the project itself before v1.0.0, and extended for what
+[v1.1.0](#what-v110-adds) and [v1.2.0](#what-v120-adds) add. It does not replace one by
+somebody independent.
 
 The document uses the following classifications:
 
@@ -249,8 +250,8 @@ statements of others fail with `DB_ERROR` until its own has ended.
 
 ### Risk 9: clients cannot verify the daemon
 
-**Medium, accepted.** There is no TLS. While the daemon is down, any program on the
-machine can listen on its port, and a client sends it the token. So does
+**Medium, accepted.** A port alone does not show who listens on it. While the daemon is
+down, any program on the machine can take its port, and a client sends it the token. So does
 `plungctl doctor --port`. On Linux a port below 1024 helps, because only
 programs with that privilege can listen there. If such a program was found, replace
 the token. From v1.2 on, a socket, a pipe or TLS closes this gap

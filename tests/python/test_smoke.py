@@ -16,4 +16,4 @@ def test_project_version_is_declared():
     header = Path(__file__).resolve().parents[2] / "include" / "plung" / "plung_version.h"
     assert header.is_file()
     text = header.read_text(encoding="utf-8")
-    assert '#define PLUNG_VERSION_STRING "1.1.0"' in text
+    assert '#define PLUNG_VERSION_STRING "1.2.0"' in text

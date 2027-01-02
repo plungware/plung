@@ -10,7 +10,7 @@ The package is a file of every [release](https://github.com/plungware/plung/rele
 the project does not publish on PyPI:
 
 ```sh
-pip install ./plung-1.1.0-py3-none-any.whl
+pip install ./plung-1.2.0-py3-none-any.whl
 ```
 
 ```python

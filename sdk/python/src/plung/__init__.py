@@ -41,7 +41,7 @@ from ._token import TOKEN_LENGTH as _TOKEN_LENGTH
 from ._token import read_token as _read_token
 from ._wire import open_channel as _open_channel
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 apilevel = "2.0"
 #: Threads may share the module, but not connections.

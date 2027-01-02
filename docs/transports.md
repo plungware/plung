@@ -36,7 +36,7 @@ plung --database data.db --master-key-file plung.key --token-file plung.token \
 - `--port` and `--bind` work as before: `--port 7000` is `--listen tcp:127.0.0.1:7000`.
 - The host is `127.0.0.1` or `[::1]`. There is no way to name another one.
 - The daemon prints one line for each address, for example
-  `plung 1.1.0 listening on unix:/run/plung/plung.sock`.
+  `plung 1.2.0 listening on unix:/run/plung/plung.sock`.
 
 The SDK takes the same address, and two slashes after the colon are allowed in both
 places:

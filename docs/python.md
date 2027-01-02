@@ -19,7 +19,7 @@ Follow the [installation guide](installation.md) until the daemon runs on port
 
 ### 2. Install the package
 
-The package is a file of the release, `plung-1.1.0-py3-none-any.whl`. Download and check
+The package is a file of the release, `plung-1.2.0-py3-none-any.whl`. Download and check
 it with the commands for the programs: [Use a release](installation.md#use-a-release)
 has them, only the name of the file is another one. Then install it in a virtual
 environment:
@@ -27,11 +27,11 @@ environment:
 ```sh
 python -m venv .venv
 . .venv/bin/activate            # Windows: .venv\Scripts\Activate.ps1
-pip install ./plung-1.1.0-py3-none-any.whl
+pip install ./plung-1.2.0-py3-none-any.whl
 ```
 
 For a framework, add its name in brackets: `sqlalchemy`, `django` or `fastapi`, as in
-`pip install "./plung-1.1.0-py3-none-any.whl[sqlalchemy]"`.
+`pip install "./plung-1.2.0-py3-none-any.whl[sqlalchemy]"`.
 
 The project does not publish on PyPI. Do not install a package named `plung` from there:
 it does not come from this project.

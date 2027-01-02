@@ -1,6 +1,6 @@
 # plung v1.2.0 — Transport hardening
 
-> **Status: implemented, not released yet.** Decision 18 is accepted. The v1.0
+> **Status: released in v1.2.0.** Decision 18 is accepted. The v1.0
 > documents in [docs/v1](../v1/README.md) stay in force for everything else.
 
 ## Scope

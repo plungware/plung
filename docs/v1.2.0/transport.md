@@ -1,6 +1,6 @@
 # Transport design (v1.2.0)
 
-> **Status: implemented, not released yet.** See [README.md](README.md) for scope,
+> **Status: released in v1.2.0.** See [README.md](README.md) for scope,
 > decision and gates, and [Connections](../transports.md) for how to use it.
 
 ## 1. What each transport protects against

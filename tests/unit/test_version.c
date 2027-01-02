@@ -8,12 +8,12 @@
 static void test_version_string(void) {
   PT_CHECK(plung_version() != NULL);
   PT_CHECK_STR_EQ(PLUNG_VERSION_STRING, plung_version());
-  PT_CHECK_STR_EQ("1.1.0", plung_version());
+  PT_CHECK_STR_EQ("1.2.0", plung_version());
 }
 
 static void test_version_constants(void) {
   PT_CHECK_EQ_INT(1, PLUNG_VERSION_MAJOR);
-  PT_CHECK_EQ_INT(1, PLUNG_VERSION_MINOR);
+  PT_CHECK_EQ_INT(2, PLUNG_VERSION_MINOR);
   PT_CHECK_EQ_INT(0, PLUNG_VERSION_PATCH);
 }
 

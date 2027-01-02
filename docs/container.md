@@ -7,11 +7,11 @@ run it. The [example](#example-with-an-application) runs it together with an app
 ## Obtain and verify the image
 
 ```sh
-image=ghcr.io/plungware/plung:1.1.0
+image=ghcr.io/plungware/plung:1.2.0
 docker pull "$image"
 gh attestation verify "oci://$image" --repo plungware/plung \
   --signer-workflow plungware/plung/.github/workflows/pipeline.yml \
-  --source-ref refs/tags/v1.1.0
+  --source-ref refs/tags/v1.2.0
 ```
 
 The last command checks that the pipeline of this repository has built the image from
@@ -108,9 +108,9 @@ it with `--ulimit memlock=65536` if the host's limit is lower.
 application, here the demo of the Python SDK:
 
 ```sh
-git clone --branch v1.1.0 https://github.com/plungware/plung
+git clone --branch v1.2.0 https://github.com/plungware/plung
 cd plung/packaging/container
-export PLUNG_IMAGE=ghcr.io/plungware/plung:1.1.0
+export PLUNG_IMAGE=ghcr.io/plungware/plung:1.2.0
 docker compose run --rm protect
 docker compose up
 ```
@@ -140,7 +140,7 @@ application. In the clone, put in the image of a release, best with its digest, 
 application:
 
 ```sh
-sed -i 's|image: plung:local|image: ghcr.io/plungware/plung:1.1.0|' \
+sed -i 's|image: plung:local|image: ghcr.io/plungware/plung:1.2.0|' \
   packaging/container/kubernetes*.yaml
 ```
 
