@@ -21,6 +21,25 @@
 
 #define PT_EVENT_KINDS 12U
 
+/* Holds a thread of the engine at a point, so that the test can do something
+ * meanwhile. */
+typedef struct pt_gate {
+  plung_mutex_t mutex;
+  plung_cond_t changed;
+  plung_engine_point_t point;
+  int armed;   /* stop there */
+  int arrived; /* it waits */
+} pt_gate_t;
+
+int pt_gate_init(pt_gate_t *gate);
+void pt_gate_destroy(pt_gate_t *gate);
+/* Stop at this point. */
+void pt_gate_arm(pt_gate_t *gate, plung_engine_point_t point);
+/* Wait until the thread is held; gives up the test if that does not happen. */
+void pt_gate_wait(pt_gate_t *gate);
+/* Let it go on; `again` holds it at the same point the next time. */
+void pt_gate_open(pt_gate_t *gate, int again);
+
 typedef struct pt_server {
   plung_auditor_t *auditor; /* gets every event, as in the daemon */
   plung_engine_t *engine;
@@ -30,6 +49,7 @@ typedef struct pt_server {
   uint16_t port;
   int fatal;          /* the reactor reported a broken listener */
   atomic_uint logged; /* texts for the operator */
+  pt_gate_t *gate;    /* or NULL */
   plung_mutex_t mutex;
   unsigned int event_counts[PT_EVENT_KINDS];
   plung_event_t events[PT_EVENT_KINDS]; /* the newest of each kind */
@@ -39,6 +59,9 @@ typedef struct pt_server {
  * NULL and `workers` 0 for the defaults. Returns the status. */
 int pt_server_start(pt_server_t *server, const char *path, const plung_engine_limits_t *limits,
                     uint32_t workers);
+/* The same with a gate, which has to outlive the server. */
+int pt_server_start_gated(pt_server_t *server, const char *path,
+                          const plung_engine_limits_t *limits, uint32_t workers, pt_gate_t *gate);
 void pt_server_stop(pt_server_t *server);
 /* How often an event was reported; `newest` receives the last one. */
 unsigned int pt_server_events(pt_server_t *server, plung_event_kind_t kind, plung_event_t *newest);

@@ -66,6 +66,11 @@ typedef struct plung_engine_limits {
   uint32_t slow_client_ms; /**< waiting for a client to take rows while others wait; 30 s */
 } plung_engine_limits_t;
 
+/** Points at which a test may want to do something. */
+typedef enum plung_engine_point {
+  PLUNG_POINT_EXPIRED = 0 /**< the writer is about to roll back a client's old transaction */
+} plung_engine_point_t;
+
 /** Settings for plung_engine_create(). */
 typedef struct plung_engine_opts {
   const char *path;                   /**< database, opened before by plung_store_open() */
@@ -83,6 +88,9 @@ typedef struct plung_engine_opts {
   /** The audit log, or NULL. The writer thread empties its queue between the
    * statements of clients. It has to outlive the engine. */
   plung_auditor_t *auditor;
+  /** For tests: called at each of these points by the thread that works. */
+  void (*test_point)(void *user, plung_engine_point_t point);
+  void *test_user; /**< passed to test_point unchanged */
 } plung_engine_opts_t;
 
 /** Open the connections and start the threads. If the policy has a

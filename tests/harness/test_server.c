@@ -33,6 +33,69 @@
 
 static const uint8_t token[PLUNG_TOKEN_BYTES] = {7U, 1U, 2U, 3U};
 
+/* ---- gate ---- */
+
+int pt_gate_init(pt_gate_t *gate) {
+  memset(gate, 0, sizeof(*gate));
+  if (plung_mutex_init(&gate->mutex) != PLUNG_OK) {
+    return -1;
+  }
+  if (plung_cond_init(&gate->changed) != PLUNG_OK) {
+    plung_mutex_destroy(&gate->mutex);
+    return -1;
+  }
+  return 0;
+}
+
+void pt_gate_destroy(pt_gate_t *gate) {
+  plung_cond_destroy(&gate->changed);
+  plung_mutex_destroy(&gate->mutex);
+}
+
+static void on_point(void *user, plung_engine_point_t point) {
+  pt_gate_t *gate = (pt_gate_t *)user;
+
+  plung_mutex_lock(&gate->mutex);
+  if (gate->armed && point == gate->point) {
+    gate->arrived = 1;
+    plung_cond_broadcast(&gate->changed);
+    while (gate->arrived) {
+      plung_cond_wait(&gate->changed, &gate->mutex);
+    }
+  }
+  plung_mutex_unlock(&gate->mutex);
+}
+
+void pt_gate_arm(pt_gate_t *gate, plung_engine_point_t point) {
+  plung_mutex_lock(&gate->mutex);
+  gate->point = point;
+  gate->armed = 1;
+  plung_mutex_unlock(&gate->mutex);
+}
+
+void pt_gate_wait(pt_gate_t *gate) {
+  const uint64_t limit = plung_now_ms() + PT_WAIT_LIMIT_MS;
+  int arrived;
+
+  plung_mutex_lock(&gate->mutex);
+  while (!gate->arrived && plung_now_ms() < limit) {
+    plung_cond_wait_ms(&gate->changed, &gate->mutex, 1000U);
+  }
+  arrived = gate->arrived;
+  plung_mutex_unlock(&gate->mutex);
+  if (!arrived) {
+    pt_give_up();
+  }
+}
+
+void pt_gate_open(pt_gate_t *gate, int again) {
+  plung_mutex_lock(&gate->mutex);
+  gate->armed = again;
+  gate->arrived = 0;
+  plung_cond_broadcast(&gate->changed);
+  plung_mutex_unlock(&gate->mutex);
+}
+
 /* ---- server ---- */
 
 static void on_wake(void *user) { plung_wakeup_signal((const plung_wakeup_t *)user); }
@@ -107,6 +170,10 @@ static int start_engine(pt_server_t *server, const char *path, const plung_engin
   opts.log_user = &server->logged;
   opts.event = on_event;
   opts.event_user = server;
+  if (server->gate != NULL) {
+    opts.test_point = on_point;
+    opts.test_user = server->gate;
+  }
   rc = plung_engine_create(&opts, &server->engine);
   if (rc != PLUNG_OK) {
     plung_policy_destroy(opts.policy);
@@ -138,11 +205,10 @@ static int start_reactor(pt_server_t *server) {
   return (server->thread != NULL) ? PLUNG_OK : PLUNG_ERR_NOMEM;
 }
 
-int pt_server_start(pt_server_t *server, const char *path, const plung_engine_limits_t *limits,
-                    uint32_t workers) {
+static int start_all(pt_server_t *server, const char *path, const plung_engine_limits_t *limits,
+                     uint32_t workers) {
   int rc;
 
-  memset(server, 0, sizeof(*server));
   atomic_init(&server->logged, 0U);
   if (plung_mutex_init(&server->mutex) != PLUNG_OK) {
     return PLUNG_ERR_NOMEM;
@@ -159,6 +225,19 @@ int pt_server_start(pt_server_t *server, const char *path, const plung_engine_li
     pt_server_stop(server);
   }
   return rc;
+}
+
+int pt_server_start(pt_server_t *server, const char *path, const plung_engine_limits_t *limits,
+                    uint32_t workers) {
+  memset(server, 0, sizeof(*server));
+  return start_all(server, path, limits, workers);
+}
+
+int pt_server_start_gated(pt_server_t *server, const char *path,
+                          const plung_engine_limits_t *limits, uint32_t workers, pt_gate_t *gate) {
+  memset(server, 0, sizeof(*server));
+  server->gate = gate;
+  return start_all(server, path, limits, workers);
 }
 
 void pt_server_stop(pt_server_t *server) {

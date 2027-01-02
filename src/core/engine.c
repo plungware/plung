@@ -61,6 +61,12 @@ static session_t *pop(session_queue_t *queue) {
   return session;
 }
 
+void engine_reach(const plung_engine_t *engine, plung_engine_point_t point) {
+  if (engine->test_point != NULL) {
+    engine->test_point(engine->test_user, point);
+  }
+}
+
 static void wake(const plung_engine_t *engine) {
   if (engine->wake != NULL) {
     engine->wake(engine->wake_user);
@@ -302,11 +308,16 @@ static void abandon(runner_t *runner, session_t *session) {
   plung_engine_t *engine = runner->engine;
   int orphan;
 
+  engine_reach(engine, PLUNG_POINT_EXPIRED);
   run_abandon(runner);
   plung_mutex_lock(&engine->mutex);
   session->txn = TXN_LOST;
   engine->lease = NULL;
-  orphan = atomic_load(&session->closed);
+  if (session->working) { /* a request came meanwhile, and no queue has it */
+    push(&engine->reads, session);
+    plung_cond_signal(&engine->read_ready);
+  }
+  orphan = atomic_load(&session->closed) && !session->working;
   plung_mutex_unlock(&engine->mutex);
   if (orphan) {
     session_destroy(session);
@@ -724,6 +735,8 @@ int plung_engine_create(const plung_engine_opts_t *opts, plung_engine_t **out) {
   engine->event = opts->event;
   engine->event_user = opts->event_user;
   engine->auditor = opts->auditor;
+  engine->test_point = opts->test_point;
+  engine->test_user = opts->test_user;
   engine->checkpoint_due = 1; /* a crash may have come before the one of a policy change */
   engine->worker_count = choose_worker_count(opts->workers);
   (void)sqlite3_hard_heap_limit64(PLUNG_ENGINE_DB_MEMORY); /* for the whole process */

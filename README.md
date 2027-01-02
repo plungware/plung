@@ -172,6 +172,12 @@ instead of answering wrongly. In `data.db` neither value can be read.
 
 ## Changelog
 
+### Not released yet
+
+- Fixed: a statement that arrived at the moment its transaction passed a time limit
+  never got an answer, and the client waited until it gave up. It gets
+  `TXN_ROLLED_BACK` now, as documented. v1.0.0 has this fault.
+
 ### v1.0.0
 
 The first release:

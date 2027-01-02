@@ -694,6 +694,53 @@ static void test_expiry(void) {
   check_expiry(&total, 1);
 }
 
+/* A statement that arrives while the writer rolls the transaction back gets its
+ * answer, and a client that leaves then leaves nothing behind. */
+static void check_late_statement(int leaves) {
+  plung_engine_limits_t limits = {0U, 50U, 60000U, 60000U, 0U};
+  pt_gate_t gate;
+  pt_client_t client;
+  pt_client_t other;
+  pt_result_t result;
+  uint32_t id;
+
+  setup();
+  PT_CHECK_EQ_INT(0, pt_gate_init(&gate));
+  pt_gate_arm(&gate, PLUNG_POINT_EXPIRED);
+  PT_CHECK_EQ_INT(PLUNG_OK, pt_server_start_gated(&server, DB, &limits, 0U, &gate));
+  log_in(&client);
+  log_in(&other);
+  id = pt_prepare(&client, "INSERT INTO plain(a) VALUES (1)", "", &result);
+  (void)run_ok(&client, "BEGIN");
+  pt_gate_wait(&gate);
+  PT_CHECK_EQ_INT(0, pt_send_exec(&client, id, NULL, 0U));
+  /* The second answer shows that the reactor has seen what came before. */
+  PT_CHECK_EQ_INT(0, number_of(&other, "SELECT count(*) FROM plain"));
+  PT_CHECK_EQ_INT(0, number_of(&other, "SELECT count(*) FROM plain"));
+  if (leaves) {
+    pt_client_reset(&client);
+    PT_CHECK_EQ_INT(0, number_of(&other, "SELECT count(*) FROM plain"));
+    PT_CHECK_EQ_INT(0, number_of(&other, "SELECT count(*) FROM plain"));
+  }
+  pt_gate_open(&gate, 0);
+  if (!leaves) {
+    pt_receive(&client, &result);
+    check_error(PLUNG_ERR_TXN_ROLLED_BACK, "the transaction was rolled back", &result);
+    (void)run_ok(&client, "ROLLBACK");
+    PT_CHECK_EQ_INT(1, run_ok(&client, "INSERT INTO plain(a) VALUES (1)"));
+    pt_client_close(&client);
+  }
+  PT_CHECK_EQ_INT(1, run_ok(&other, "INSERT INTO plain(a) VALUES (2)"));
+  pt_client_close(&other);
+  stop();
+  pt_gate_destroy(&gate);
+}
+
+static void test_late_statement(void) {
+  check_late_statement(0);
+  check_late_statement(1);
+}
+
 /* The queue does not grow old behind a long transaction. */
 static void test_queue_limit(void) {
   plung_engine_limits_t limits = {0U, 60000U, 60000U, 200U, 0U};
@@ -1197,6 +1244,7 @@ int main(void) {
   PT_RUN(test_transaction);
   PT_RUN(test_left_open);
   PT_RUN(test_expiry);
+  PT_RUN(test_late_statement);
   PT_RUN(test_queue_limit);
   PT_RUN(test_slow_query);
   PT_RUN(test_statement_limit);

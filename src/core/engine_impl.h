@@ -172,6 +172,8 @@ struct plung_engine {
   uint64_t audit_due;      /* writer only: write events even if there is other work */
   uint64_t audit_idle_due; /* writer only: write events if there is not */
   int checkpoint_due;      /* writer only */
+  void (*test_point)(void *user, plung_engine_point_t point);
+  void *test_user;
   uint32_t worker_count;
   runner_t runners[PLUNG_ENGINE_MAX_WORKERS + 1U];
 };
@@ -183,6 +185,8 @@ static inline int is_writer(const runner_t *runner) {
 /* Queue a finished ROWS frame for the client, waiting for room if necessary.
  * On failure the frame is freed and `fault` set. */
 int engine_emit(runner_t *runner, frame_t *frame, plung_fault_t *fault);
+/* For tests: this point is reached. */
+void engine_reach(const plung_engine_t *engine, plung_engine_point_t point);
 
 /* ---- engine_run.c ---- */
 
