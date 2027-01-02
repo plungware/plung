@@ -43,3 +43,5 @@ if(PLUNG_WITH_OPENSSL)
   target_compile_definitions(fuzz_tls PRIVATE RANDOM_INPUTS=500)
   add_dependencies(plung_fuzzers fuzz_tls)
 endif()
+
+plung_suppress_tsan_reports()

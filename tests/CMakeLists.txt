@@ -72,6 +72,16 @@ else()
   target_link_libraries(plung_test_ctl PRIVATE plung_ctl)
 endif()
 
+# Once at the end of every directory with tests: what tsan.supp says holds for
+# them and for the programs that they start.
+function(plung_suppress_tsan_reports)
+  get_property(_tests DIRECTORY PROPERTY TESTS)
+  if(PLUNG_TSAN AND _tests)
+    set_property(TEST ${_tests} APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/tests/tsan.supp")
+  endif()
+endfunction()
+
 add_subdirectory(unit)
 add_subdirectory(integration)
 add_subdirectory(fuzz)
@@ -224,3 +234,5 @@ if(Python3_Interpreter_FOUND)
 else()
   message(STATUS "plung: Python3 not found; Python tests not registered")
 endif()
+
+plung_suppress_tsan_reports()

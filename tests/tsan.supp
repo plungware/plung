@@ -1,0 +1,8 @@
+# Reports of ThreadSanitizer that are wrong. Only for code that is not ours.
+#
+# OpenSSL is not built with ThreadSanitizer, so its atomic operations are not seen,
+# but the calls of memcpy and memcmp in it are. Its cache of algorithms writes an
+# entry, stores the pointer to it with release, and another thread loads the pointer
+# with acquire and then compares the key (crypto/hashtable/hashtable.c and
+# ossl_rcu_assign_uptr in crypto/threads_pthread.c, looked at in 3.5.10).
+race:^match_key$

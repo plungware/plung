@@ -56,3 +56,5 @@ add_subdirectory(db)
 add_subdirectory(keyring)
 add_subdirectory(transform)
 add_subdirectory(policy)
+
+plung_suppress_tsan_reports()

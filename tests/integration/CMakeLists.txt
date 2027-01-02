@@ -44,3 +44,5 @@ foreach(_plung_transport IN LISTS _plung_transports)
     set_tests_properties("integration.${_plung_test}.${_plung_transport}" PROPERTIES TIMEOUT 600)
   endforeach()
 endforeach()
+
+plung_suppress_tsan_reports()

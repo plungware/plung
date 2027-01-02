@@ -35,3 +35,5 @@ plung_set_target_flags(plung_baseline)
 target_link_libraries(plung_baseline PRIVATE plung_perf_util)
 add_test(NAME perf.baseline COMMAND plung_baseline 200)
 set_tests_properties(perf.baseline PROPERTIES TIMEOUT 600)
+
+plung_suppress_tsan_reports()
