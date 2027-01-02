@@ -1,8 +1,7 @@
 # plung v1.1.0 — Key rotation with re-encryption
 
-> **Status: proposed.** Nothing described here is implemented. The v1.0
-> documents in [docs/v1](../v1/README.md) stay in force until decision 17 below
-> is accepted. Work starts after v1.0.0 has been released.
+> **Status: implemented, not released.** Decision 17 is accepted. The v1.0 documents
+> in [docs/v1](../v1/README.md) stay in force for everything else.
 
 ## Scope
 
@@ -12,7 +11,9 @@
 | Online operation for randomized columns | Automatic or timed rotation (rejected in [decisions.md §9](../v1/decisions.md#9-rotation-strategy-v1)) |
 | A separate blocking mode for deterministic columns | Changing a column's mode, for example plaintext to encrypted |
 
-The design is in [reencrypt.md](reencrypt.md).
+- [reencrypt.md](reencrypt.md): what the job does, and what happens when something fails.
+- [control.md](control.md): the messages between `plungctl` and the daemon.
+- [Change the keys](../installation.md#change-the-keys): the guide for operators.
 
 ## Decision 17 — Re-encryption runs in the daemon, on operator request
 
@@ -44,23 +45,29 @@ ciphertext headers are the only record of progress.
 - **Database:** no schema change. v1.0 can open a database during and after a
   re-encryption, because it finds each DEK by the `key_id` in the header.
 - **Going back to v1.0:** stop the job, stop the daemon, start v1.0. No backup is
-  needed for the format.
+  needed for the format. If the daemon stops during a job, that stops the job, too.
+  Checked with the published v1.0.0: it took over a database after a kill in the middle of
+  a job, read every value, and its `rotate --check`, `rotate --retire`, `doctor` and
+  `audit --verify` worked.
 - **Audit:** adds one event, `ROTATE_REENCRYPT`, to the
   [11 events of v1.0](../v1/security.md#72-event-catalog-11-events). An older
   `plungctl audit --verify` must accept an unknown event name as long as the hash
   chain is intact. **v1.0 has to be built that way**, or going back would report
   a broken chain.
+- **Protocol:** version 1.1 adds two messages that only `plungctl` uses
+  ([control.md](control.md)). Clients that speak 1.0 work as before.
 - **SDKs:** no change.
 
 ## Tasks
 
-- [ ] Settle the control channel between `plungctl` and the daemon. It must be the
-  one `rotate --retire` uses in v1.0, not a second one.
-- [ ] Batch scan, re-encryption on workers, compare-and-swap in the writer.
-- [ ] Start, status and stop commands; rate limit; dry run.
-- [ ] Blocking mode for deterministic columns.
-- [ ] `ROTATE_REENCRYPT` audit event.
-- [ ] Operator guide, including what re-encryption does not erase.
+- [x] Settle the control channel between `plungctl` and the daemon. v1.0 has none:
+  `rotate --add` and `rotate --retire` work on the file while the daemon is stopped, and
+  that stays so. The channel is the wire protocol, see [control.md](control.md).
+- [x] Batch scan, re-encryption on workers, compare-and-swap in the writer.
+- [x] Start, status and stop commands; rate limit; dry run.
+- [x] Blocking mode for deterministic columns.
+- [x] `ROTATE_REENCRYPT` audit event.
+- [x] Operator guide, including what re-encryption does not erase.
 
 ## Release gates
 
@@ -80,9 +87,23 @@ All six gates of [release-clearance.md](../v1/release-clearance.md) again, plus:
 6. **Deterministic columns.** Equality search and `UNIQUE` constraints give correct
    results before, during and after the run.
 
+What proves them, in `integration.test_reencrypt` unless it says otherwise:
+
+| Gate | Tests |
+| --- | --- |
+| 1 | `test_under_load`: three clients write while the key changes four times |
+| 2 | `test_crash`: the files as they are at three points of two batches; `test_daemon_stops`; `python.ctl`: `test_reencryption_survives_kills` |
+| 3 | `test_client_wins`, and `test_under_load` |
+| 4 | `test_damaged_values`, `test_many_damaged_values` |
+| 5 | `perf.test_rotation`, with [numbers](../../tests/perf/README.md#clients-next-to-a-re-encryption) |
+| 6 | `test_deterministic`: two clients search all the time while the key changes five times |
+
 ## Open questions
 
-1. Should master-key rotation be part of this release? It is a smaller job, but a
-   suspected leak of the master key needs both.
-2. Should the job survive a daemon restart? This proposal says no: the operator
-   starts it again and it skips what is done.
+Both are settled.
+
+1. Should master-key rotation be part of this release? **No.** It needs no work on the
+   data and has nothing in common with this job. A suspected leak of the master key
+   still needs both, so it stays open for a later release.
+2. Should the job survive a daemon restart? **No.** The operator starts it again and it
+   skips what is done.

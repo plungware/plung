@@ -172,6 +172,8 @@ Cross-references: [architecture.md](architecture.md) for structure, [wire-spec.m
 
 **Decision.** v1 rotation is decrypt-old / add-new with three commands: `plungctl rotate --add`, which makes a new key for the new values of a column, `plungctl rotate --check`, which produces a `table.column, key_id, rowcount` inventory, and `plungctl rotate --retire`, which removes the keys that are no longer in use, or nothing at all while any value still has an old one. The key with the highest number is never removed but stays decrypt-only, because new numbers follow it and a number must not come back with another key. `--add` and `--retire` need the daemon to be stopped. **Full re-encrypt is deferred to v1.1.** The keyring keeps **≥8 active DEKs**.
 
+[Decision 17](../v1.1.0/README.md#decision-17--re-encryption-runs-in-the-daemon-on-operator-request) adds the full re-encrypt in v1.1.
+
 **Rationale.**
 - `--check` gives operators an exact inventory of what is encrypted under which key before anything changes. Rotation is not safe without knowing which data it affects.
 - `--retire` counts and removes in one transaction, so no value can lose its key in between and the keyring is never half rotated.

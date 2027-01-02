@@ -9,6 +9,7 @@ if(PLUNG_BUILD_CTL)
     options.c
     policy_cmd.c
     probe.c
+  reencrypt_cmd.c
   )
   plung_set_target_flags(plung_ctl)
   target_link_libraries(plung_ctl PUBLIC plung_transform plung_transport plung_keyring)

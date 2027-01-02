@@ -332,7 +332,7 @@ cannot [change the keys](#change-the-keys).
 
 ### Commands and the daemon
 
-These commands work on the file itself and have no connection to the daemon:
+Most commands work on the file itself and have no connection to the daemon:
 
 | Command | The daemon |
 | --- | --- |
@@ -342,6 +342,7 @@ These commands work on the file itself and have no connection to the daemon:
 | `doctor --restore --from PATH` | must be stopped |
 | `inspect` | may run |
 | `rotate --check` | may run |
+| `rotate --reencrypt --dry-run` | may run |
 | `audit --verify`, `audit --list` | may run |
 | `doctor` | may run |
 
@@ -350,9 +351,18 @@ database open, the first four refuse to work, and while one of them works, the
 daemon does not start. This is a file lock, so keep the database on a local
 disk. Network file systems do not lock reliably.
 
+These ask the daemon, so it must run, and they need `--port` and `--token-file` in place
+of `--database`:
+
+| Command | Also needs |
+| --- | --- |
+| `rotate --reencrypt` | `--master-key-file` |
+| `rotate --status` | |
+| `rotate --stop` | `--master-key-file` |
+
 `plungctl inspect` shows the policy and the keys, but only after it has verified
-them. All commands but `audit` need `--database` and `--master-key-file`;
-`audit` needs only `--database`.
+them. All commands of the first table but `audit` need `--database` and
+`--master-key-file`; `audit` needs only `--database`.
 
 ## Change the keys
 
@@ -363,8 +373,15 @@ column a new one:
    column this encrypts all values with the new key at once, because searching needs a
    single key: go on with step 4. In a `random` column only new values get the new key;
    old ones stay readable.
-2. Start the daemon and let your application write the old values again, for
-   example read each row and update it with the same value.
+2. Start the daemon and let it encrypt the old values again:
+
+   ```sh
+   plungctl rotate --reencrypt --port 7000 --token-file plung.token --master-key-file plung.key
+   plungctl rotate --status --port 7000 --token-file plung.token
+   ```
+
+   The first command returns at once. Repeat the second until it says `done`.
+   Applications go on meanwhile; see [below](#encrypt-old-values-again).
 3. `plungctl rotate --check` counts the values under each key. It looks only at
    their headers and decrypts nothing. Exit code 3 means that some values still
    use an old key.
@@ -377,6 +394,33 @@ Do this at the latest after 4 billion values (2^32) were written to one column.
 plung does not count them. At 1,000 values per second that takes seven weeks.
 
 The master key itself cannot be changed yet.
+
+### Encrypt old values again
+
+`rotate --reencrypt` starts a job in the daemon. It works through all `random` columns,
+or with `--column users.ssn` through one, in small steps between the statements of the
+applications. Triggers do not fire, and a value that an application changes meanwhile
+stays as the application wrote it.
+
+- `--dry-run`, with `--database` in place of `--port` and `--token-file`, counts what there
+  is to do.
+- `--max-rows-per-second 1000` slows it down if the machine is busy.
+- `rotate --stop` ends it after the current step. What is done stays done, and the next
+  start goes on with the rest. The same goes for a restart of the daemon, which ends the
+  job: start it again.
+- `deterministic` columns are left out, because all their values have to change at once.
+  With `--include-deterministic` each of them gets a new key and is encrypted again, as
+  with `rotate --add`, but without stopping the daemon. All writes wait meanwhile, and
+  fail if that takes longer than they may wait. `--dry-run` shows how many values it is.
+
+If `--status` ends with exit code 4, some values could not be decrypted. They were left as
+they are, and it lists their rows. `--retire` refuses to work as long as they are there:
+restore them from a backup, or write them again.
+
+**If a key may have leaked**, the old ciphertext has to go, too. Shortly after the job has
+ended, the files of the database have none of it. It is still in every older copy: delete backups and
+snapshots that have it, and make new ones after `--retire`. If other programs have
+written to the database, also stop the daemon and run `VACUUM` in the `sqlite3` program.
 
 ## Audit log
 

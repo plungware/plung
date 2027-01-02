@@ -6,12 +6,15 @@
 
 #include <plung/plung_auditor.h>
 #include <plung/plung_bytes.h>
+#include <plung/plung_control.h>
 #include <plung/plung_engine.h>
 #include <plung/plung_event.h>
 #include <plung/plung_registry.h>
 #include <plung/plung_statement.h>
 #include <plung/plung_thread.h>
 #include <plung/plung_wire.h>
+
+#include "reencrypt.h"
 
 #include <sqlite3.h>
 
@@ -79,11 +82,13 @@ typedef struct session {
   atomic_int closed;
   /* Belongs to the thread that works on the request, else to the reactor. */
   txn_state_t txn;
-  uint8_t type; /* PREPARE or EXEC */
+  uint8_t type; /* PREPARE, EXEC or CONTROL */
   uint8_t *payload;
   size_t payload_len;
   uint64_t clock;
   uint32_t last_id;
+  uint8_t challenge[PLUNG_CONTROL_CHALLENGE_LEN]; /* for the next CONTROL */
+  int has_challenge;
   size_t handle_bytes;
   handle_t handles[PLUNG_STMT_CACHE_CAP];
 } session_t;
@@ -172,6 +177,8 @@ struct plung_engine {
   uint64_t audit_due;      /* writer only: write events even if there is other work */
   uint64_t audit_idle_due; /* writer only: write events if there is not */
   int checkpoint_due;      /* writer only */
+  reencrypt_t job;
+  char *path; /* of the database, for the connection of the job */
   void (*test_point)(void *user, plung_engine_point_t point);
   void *test_user;
   uint32_t worker_count;
@@ -210,6 +217,12 @@ void run_enable_det(const plung_engine_t *engine, const plung_policy_entry_t *en
                     size_t count);
 /* Change the policy and publish it. */
 int run_change(runner_t *runner, const plung_policy_change_t *change);
+/* Open a transaction together with the policy that belongs to it, and end it. The
+ * policy has to be given back in any case. */
+int run_begin(runner_t *runner, const plung_policy_t **policy, plung_fault_t *fault);
+void run_end(const runner_t *runner, const plung_policy_t *policy);
+/* Give back what plung_registry_acquire() returned. */
+void run_release(const runner_t *runner);
 /* Move the WAL into the database and empty it, so that replaced plaintext does
  * not stay there. Returns 0 if a reader is in the way. */
 int run_checkpoint(runner_t *runner);

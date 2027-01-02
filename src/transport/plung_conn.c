@@ -2,6 +2,7 @@
 #include <plung/plung_alloc.h>
 #include <plung/plung_auth.h>
 #include <plung/plung_conn.h>
+#include <plung/plung_control.h>
 #include <plung/plung_err.h>
 #include <plung/plung_event.h>
 #include <plung/plung_ring.h>
@@ -249,6 +250,12 @@ static void on_ready_frame(plung_conn_t *conn, const plung_frame_view_t *frame) 
   switch (frame->type) {
   case PLUNG_MSG_PREPARE:
   case PLUNG_MSG_EXEC:
+    break;
+  case PLUNG_MSG_CONTROL:
+    if (conn->version < PLUNG_CONTROL_VERSION) {
+      reject_conn(conn, PLUNG_ERR_INTERNAL, "protocol violation");
+      return;
+    }
     break;
   case PLUNG_MSG_CLOSE:
     if (frame->payload_len != STMT_ID_LEN) {

@@ -393,9 +393,14 @@ int pt_client_recv(pt_client_t *client, plung_frame_view_t *out) {
 }
 
 int pt_client_login(pt_client_t *client, const uint8_t token[32]) {
-  static const uint8_t range[4] = {1, 0, 1, 0};
+  return pt_client_login_up_to(client, token, PLUNG_VER(1, 0));
+}
+
+int pt_client_login_up_to(pt_client_t *client, const uint8_t token[32], uint16_t newest) {
+  uint8_t range[4] = {1, 0, 0, 0};
   plung_frame_view_t frame;
 
+  plung_wire_put_u16(range + 2, newest);
   if (pt_client_send_frame(client, (uint8_t)PLUNG_MSG_HELLO, range, sizeof(range)) != 0 ||
       pt_client_recv(client, &frame) != 1 || frame.type != (uint8_t)PLUNG_MSG_HELLO) {
     return -1;

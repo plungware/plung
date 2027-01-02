@@ -1,6 +1,7 @@
 # Re-encryption design (v1.1.0)
 
-> **Status: proposed.** See [README.md](README.md) for scope, decision and gates.
+> **Status: implemented, not released.** See [README.md](README.md) for scope, decision
+> and gates, and [control.md](control.md) for the messages.
 
 ## 1. Why rotate stored data
 
@@ -24,11 +25,18 @@ plungctl rotate --check                      # must report no old key
 plungctl rotate --retire                     # as in v1.0, refused before that
 ```
 
+`--check`, `--dry-run` and `--retire` read the database themselves and need
+`--database`. The others ask the running daemon and need `--port` and `--token-file`.
+All but `--status` need the master key.
+
 - One job at a time. A second start is refused.
 - `--max-rows-per-second` limits the load. The default is no fixed limit, but
-  application writes always go first (§4).
+  application writes go first (§4).
+- `--status` also tells how the last job ended, until the daemon stops. Its exit code is 4
+  if values were left because they cannot be decrypted, and 1 after any other failure.
 - The target is the DEK that is primary for the column when the job starts. If
   that changes during the run, the job stops with an error; it never mixes targets.
+  A change of another column does not matter.
 
 ## 3. Algorithm for randomized columns
 
@@ -48,6 +56,8 @@ For each column whose policy uses AES-256-GCM or ChaCha20-Poly1305:
    ```
 
    A row that no longer matches was changed by the application and is skipped.
+   The transaction first compares the version of the policy with the one the batch
+   was made with. If it differs, the batch is thrown away and read again.
 4. **Repeat** until the end of the table.
 5. **Verify.** Scan again from the start until a full pass finds no old key. This
    catches a write that was sealed before the key switch and committed late, and
@@ -56,7 +66,9 @@ For each column whose policy uses AES-256-GCM or ChaCha20-Poly1305:
 
 New writes use the target key throughout, so the number of old values only goes
 down and the loop ends. Tables declared `WITHOUT ROWID` use their primary key
-instead of `rowid`.
+instead of `rowid`. If columns of a table are called `rowid`, `_rowid_` and `oid`, all
+three, and there is no `INTEGER PRIMARY KEY`, nothing names a row of it, and the job
+fails.
 
 ### Side effects to prevent
 
@@ -68,16 +80,19 @@ instead of `rowid`.
 
 ## 4. Load
 
-| Setting | Proposed default | Reason |
+| Setting | Value | Reason |
 | --- | --- | --- |
-| Batch | 256 rows or 1 MiB, whichever first | short write transactions |
+| Batch | 256 values or 1 MiB, whichever first | short write transactions |
+| Scan | ends after 4,096 rows or 50 ms, also with few values or none | the worker is free again |
 | Workers | 1 | the other workers keep serving clients |
-| Priority | a batch is queued only when no application write is waiting | applications go first |
-| WAL | checkpoint between batches when it passes a limit | bounded disk use |
+| Priority | a batch waits while application writes wait, but for 8 of them at most | applications go first, and the job still finishes |
+| Priority of the scan | waits while clients wait for a worker, but for 50 ms at most | the same |
+| WAL | the job pauses while more than 16,384 pages wait for a checkpoint, because a reader holds it up | bounded disk use |
+| `--max-rows-per-second` | four batches per second | even load |
 
-If application writes never pause, one batch is let through after a fixed number
-of them, so that the job still finishes. The defaults are starting points and
-need measuring.
+[Measured](../../tests/perf/README.md#clients-next-to-a-re-encryption), most writes take no
+longer next to the job. The slowest 1 % take longer: with one client from 3 instead of 1.3 ms
+on, with 16 clients from 20 instead of 14 ms on.
 
 ## 5. Deterministic columns
 
@@ -89,16 +104,22 @@ A deterministic column cannot change keys row by row. While two keys are in use:
 So these columns are left out unless `--include-deterministic` is given. Then,
 one column at a time:
 
-1. The new DEK is created, but the column's policy still names the old one.
-2. A single transaction rewrites all values and switches the policy row to the new
-   key ([decisions.md §7](../v1/decisions.md#7-policy-atomicity)). Writes wait;
-   reads continue on their snapshot.
-3. After the commit, the new policy snapshot is published.
+1. A single transaction makes a new DEK, rewrites all values and switches the policy
+   row to the new key ([decisions.md §7](../v1/decisions.md#7-policy-atomicity)). Writes
+   wait; reads continue on their snapshot.
+2. After the commit, the new policy snapshot is published.
 
-Between steps 2 and 3 a query could use the old key on new data and wrongly find
-nothing. Every statement on a deterministic column must therefore compare the
-policy version stored in the database, inside its own read transaction, with the
-version it was encrypted for, and start over if they differ.
+This is the same change as `rotate --add`, without stopping the daemon. So **every run
+gives these columns a new key**, also if all values already have the current one.
+
+Between steps 1 and 2 a query could use the old key on new data and wrongly find
+nothing. Every statement therefore compares the policy version stored in the database,
+inside its own read transaction, with the version it was encrypted for, and starts over
+if they differ. v1.0 does that already.
+
+Here a value that cannot be decrypted undoes the change of the whole column: equality
+search needs all values under one key. The job goes on with the next column and ends with
+an error.
 
 `--dry-run` reports the row count of each such column so that the operator can
 plan the pause.
@@ -108,31 +129,37 @@ plan the pause.
 | Event | Result |
 | --- | --- |
 | Daemon stops or crashes | The open batch rolls back. All values stay readable. Start the job again. |
-| A value fails authentication | It is left unchanged and counted, and `DECRYPT_FAIL` is audited. The job goes on and ends with an error. |
+| A value fails authentication | It is left unchanged and counted, and `DECRYPT_FAIL` is audited, for 100 values of a job at most. The job goes on and ends with an error. |
+| A value is not encrypted at all | The same. |
 | Old DEK missing | The same, for each value that needs it. |
 | Disk full or `SQLITE_BUSY` beyond the timeout | The batch rolls back and the job stops with an error. |
 | Policy changes for a column in progress | The job stops with an error. |
+| The keyring has no room for the new key of a deterministic column | The column stays as it is. The job goes on and ends with an error. |
 
-`plungctl` can list the row ids of failed values on the operator's terminal. They
+`plungctl rotate --status` lists the row ids of up to 100 failed values on the operator's
+terminal. They
 never go into the audit log or the daemon log, because a row id may itself be
 application data, such as a customer number.
 
 ## 7. Audit
 
-`ROTATE_REENCRYPT` is written when a job starts, finishes, stops or fails. It
-carries `table.column`, the target `key_id` and the number of rows. There is no
-event per row, because that would push real events out of the capped log.
+`ROTATE_REENCRYPT` is written for each column when the work on it starts, finishes, stops
+or fails. It carries `table.column`, the target `key_id`, the number of values and the
+phase: field 10 of the entry, with 1 to 4 for these four. There is no event per row,
+because that would push real events out of the capped log.
 
 ## 8. What re-encryption does not erase
 
-Old ciphertext can survive in places the job does not rewrite:
+In the database file, SQLite overwrites what the job replaces (`secure_delete`), and when
+the job has ended, the daemon empties the WAL as soon as no reader needs it. Old
+ciphertext can still survive
 
-- free pages of the database file and the WAL, until they are overwritten;
-- database backups, file-system snapshots and replicas.
+- in free pages that another program left behind, until `VACUUM`;
+- in database backups, file-system snapshots and replicas;
+- on the disk below the file system, for example on an SSD.
 
-This matters if the old DEK leaked. The operator guide must say so and give the
-steps: re-encrypt, checkpoint and truncate the WAL, `VACUUM`, then replace old
-backups. A backup contains its own keyring, so it can be restored for as long as
+This matters if the old DEK leaked. The [operator guide](../installation.md#change-the-keys)
+has the steps. A backup contains its own keyring, so it can be restored for as long as
 the master key it was made with exists.
 
 ## 9. Tests

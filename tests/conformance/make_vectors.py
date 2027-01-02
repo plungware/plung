@@ -389,6 +389,7 @@ def frames():
         ("version 2", frame(DONE, bytes(8), version=2)),
         ("type 0x00", frame(0x00)),
         ("type 0x0b", frame(0x0B)),
+        ("type 0x0d", frame(0x0D)),
         ("type 0xff", frame(0xFF)),
     ]
 

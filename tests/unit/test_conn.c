@@ -33,7 +33,7 @@ static int echo(void *user, plung_conn_t *conn, const plung_frame_view_t *frame)
 static int echo_calls;
 
 /* Number of each reported event. */
-static int events[PLUNG_EVENT_RATE_LIMITED + 1];
+static int events[PLUNG_EVENT_ROTATE_REENCRYPT + 1];
 
 static void on_event(void *user, const plung_event_t *event) {
   ((int *)user)[event->kind]++;
@@ -108,15 +108,17 @@ static void hello(plung_conn_t *conn, uint16_t min, uint16_t max) {
   feed_frame(conn, (uint8_t)PLUNG_MSG_HELLO, payload, sizeof(payload));
 }
 
-static plung_conn_t *start_ready(void) {
+static plung_conn_t *start_ready_with(uint16_t version) {
   plung_conn_t *conn = start();
 
-  hello(conn, PLUNG_VER(1, 0), PLUNG_VER(1, 2));
+  hello(conn, PLUNG_VER(1, 0), version);
   feed_frame(conn, (uint8_t)PLUNG_MSG_AUTH, auth.token, PLUNG_TOKEN_BYTES);
   PT_CHECK_EQ_INT(PLUNG_CONN_READY, plung_conn_state(conn));
   out_len = 0U;
   return conn;
 }
+
+static plung_conn_t *start_ready(void) { return start_ready_with(PLUNG_VER(1, 2)); }
 
 /* The whole output is exactly one ERR frame with this content. */
 static void check_error(plung_err_code_t code, uint8_t flags, uint32_t stmt_id) {
@@ -251,10 +253,19 @@ static void test_ready_violations(void) {
     if (type == PLUNG_MSG_PREPARE || type == PLUNG_MSG_EXEC || type == PLUNG_MSG_CLOSE) {
       continue;
     }
-    conn = start_ready();
+    /* CONTROL came with version 1.1. */
+    conn = start_ready_with((type == PLUNG_MSG_CONTROL) ? PLUNG_VER(1, 0) : PLUNG_VER(1, 2));
     feed_frame(conn, (uint8_t)type, statement, sizeof(statement));
     check_fatal(conn, PLUNG_ERR_INTERNAL);
     PT_CHECK_EQ_INT(0, echo_calls);
+    plung_conn_destroy(conn);
+  }
+  {
+    plung_conn_t *conn = start_ready_with(PLUNG_VER(1, 1));
+
+    feed_frame(conn, (uint8_t)PLUNG_MSG_CONTROL, statement, 1U);
+    PT_CHECK_EQ_INT(PLUNG_CONN_READY, plung_conn_state(conn));
+    PT_CHECK_EQ_INT(1, echo_calls);
     plung_conn_destroy(conn);
   }
   { /* CLOSE: statement-scoped goes to the handler, no statement = hang up */

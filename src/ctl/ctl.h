@@ -14,6 +14,8 @@
 #define PLUNG_CTL_H
 
 #include <plung/plung_audit.h>
+#include <plung/plung_bytes.h>
+#include <plung/plung_control.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_db.h>
 #include <plung/plung_event.h>
@@ -46,7 +48,10 @@ typedef struct ctl_options {
   plung_loopback_t family;
   uint16_t port;
   uint64_t last;
+  uint32_t rate; /* values per second, 0 = no limit */
   int allow_plaintext;
+  int allow_deterministic;
+  int dry_run;
 } ctl_options_t;
 
 /* ---- ctl.c ---- */
@@ -111,6 +116,17 @@ typedef struct ctl_inventory {
  * to. Returns a status. */
 int ctl_take_inventory(const ctl_store_t *store, int print, ctl_inventory_t *inventory);
 
+/* What a re-encryption would do to a column. */
+typedef struct ctl_old_values {
+  uint64_t values; /* under another key; in a deterministic column, all */
+  uint64_t bytes;  /* their size */
+  uint64_t unreadable;
+} ctl_old_values_t;
+
+/* Count them by their headers. Returns a status. */
+int ctl_count_old(const ctl_store_t *store, const plung_policy_entry_t *rule,
+                  ctl_old_values_t *old);
+
 /* ---- probe.c ---- */
 
 typedef enum ctl_probe {
@@ -118,11 +134,24 @@ typedef enum ctl_probe {
   CTL_PROBE_ABSENT,  /* nobody listens */
   CTL_PROBE_REFUSED, /* not the right token */
   CTL_PROBE_RATE_LIMITED,
+  CTL_PROBE_OLD,    /* the daemon does not know plung_control.h */
   CTL_PROBE_STRANGE /* not the answer of a daemon */
 } ctl_probe_t;
 
 /* Log in once. Nothing is tried again. */
 ctl_probe_t ctl_probe_daemon(const ctl_options_t *options, const uint8_t *token);
+
+/* A request for the daemon. */
+typedef struct ctl_question {
+  const plung_control_request_t *request;
+  const plung_crypto_key_t *auth_key; /* for the proof; NULL if it needs none */
+  const uint8_t *token;
+} ctl_question_t;
+
+/* Log in and send it. If the result is CTL_PROBE_OK, `answer` borrows from
+ * `payload`, which the caller frees with plung_free(). */
+ctl_probe_t ctl_ask_daemon(const ctl_options_t *options, const ctl_question_t *question,
+                           plung_buf_t *payload, plung_control_answer_t *answer);
 
 /* ---- commands ---- */
 
@@ -131,6 +160,9 @@ ctl_exit_t ctl_policy_set(const ctl_options_t *options);
 ctl_exit_t ctl_rotate_check(const ctl_options_t *options);
 ctl_exit_t ctl_rotate_add(const ctl_options_t *options);
 ctl_exit_t ctl_rotate_retire(const ctl_options_t *options);
+ctl_exit_t ctl_rotate_reencrypt(const ctl_options_t *options);
+ctl_exit_t ctl_rotate_status(const ctl_options_t *options);
+ctl_exit_t ctl_rotate_stop(const ctl_options_t *options);
 ctl_exit_t ctl_audit_verify(const ctl_options_t *options);
 ctl_exit_t ctl_audit_list(const ctl_options_t *options);
 ctl_exit_t ctl_doctor(const ctl_options_t *options);

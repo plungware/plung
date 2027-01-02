@@ -130,7 +130,7 @@ int plung_frame_reader_feed(plung_frame_reader_t *reader, const uint8_t *data, s
 }
 
 static int msg_type_known(uint8_t type) {
-  return type >= (uint8_t)PLUNG_MSG_HELLO && type <= (uint8_t)PLUNG_MSG_ERR;
+  return type >= (uint8_t)PLUNG_MSG_HELLO && type <= (uint8_t)PLUNG_MSG_CONTROL_ANSWER;
 }
 
 int plung_frame_reader_peek(const plung_frame_reader_t *reader, plung_frame_head_t *out,

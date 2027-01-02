@@ -26,6 +26,7 @@ typedef struct recode {
   const plung_policy_entry_t *before; /* NULL = there was no rule */
   const plung_policy_entry_t *after;
   plung_aad_t aad;
+  plung_policy_rewritten_t sealed;
   int rc; /* first failure */
 } recode_t;
 
@@ -60,8 +61,7 @@ static int take_stored(sqlite3_value *stored, plung_value_t *value) {
   return (value->as.blob.ptr == NULL && value->as.blob.len > 0U) ? PLUNG_ERR_NOMEM : PLUNG_OK;
 }
 
-static int return_sealed(sqlite3_context *context, const recode_t *recode,
-                         const plung_value_t *value) {
+static int return_sealed(sqlite3_context *context, recode_t *recode, const plung_value_t *value) {
   plung_buf_t blob;
   size_t size = 0U;
   int rc = plung_serialized_size(value, &size);
@@ -79,6 +79,8 @@ static int return_sealed(sqlite3_context *context, const recode_t *recode,
     plung_free(blob.ptr);
     return rc;
   }
+  recode->sealed.values++;
+  recode->sealed.bytes += blob.len;
   sqlite3_result_blob64(context, blob.ptr, blob.len, plung_free);
   return PLUNG_OK;
 }
@@ -118,13 +120,12 @@ static int return_plain(sqlite3_context *context, const plung_value_t *value) {
   return PLUNG_OK;
 }
 
-static int recode_opened(sqlite3_context *context, const recode_t *recode,
-                         const plung_value_t *value) {
+static int recode_opened(sqlite3_context *context, recode_t *recode, const plung_value_t *value) {
   return plung_policy_encrypts(recode->after) ? return_sealed(context, recode, value)
                                               : return_plain(context, value);
 }
 
-static int recode_value(sqlite3_context *context, const recode_t *recode, sqlite3_value *stored) {
+static int recode_value(sqlite3_context *context, recode_t *recode, sqlite3_value *stored) {
   plung_value_t value;
   plung_buf_t plain;
   plung_bytes_t blob;
@@ -258,6 +259,7 @@ static int add_entry(sqlite3 *db, plung_policy_t *next, const plung_policy_entry
 
 static int rewrite_changed(plung_dbconn_t *writer, const plung_policy_t *current,
                            const plung_policy_t *next, const plung_policy_change_t *change) {
+  plung_policy_rewritten_t sealed = {0U, 0U};
   size_t i;
   int rc = plung_dbconn_check_writes(writer, next);
 
@@ -275,12 +277,17 @@ static int rewrite_changed(plung_dbconn_t *writer, const plung_policy_t *current
     }
     if (needs_rewrite(recode.before, recode.after)) {
       rc = rewrite(plung_dbconn_db(writer), &recode);
+      sealed.values += recode.sealed.values;
+      sealed.bytes += recode.sealed.bytes;
     }
   }
   if (rc == PLUNG_OK && plung_dbconn_write_refused(writer)) {
     rc = PLUNG_ERR_STATE;
   }
   (void)plung_dbconn_check_writes(writer, NULL);
+  if (rc == PLUNG_OK && change->rewritten != NULL) {
+    *change->rewritten = sealed;
+  }
   return rc;
 }
 

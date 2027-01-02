@@ -4,6 +4,7 @@ to a running daemon or kept away from one, and with data somebody changed.
 
 import base64
 import hashlib
+import hmac
 import os
 import re
 import shutil
@@ -94,6 +95,7 @@ def protect(setup, column, mode):
 # ---- command line ----
 
 STORE = ["--database", "x", "--master-key-file", "x"]
+ASK = ["--token-file", "x", "--port", "1"]
 
 
 @pytest.mark.parametrize("args", [
@@ -128,6 +130,20 @@ STORE = ["--database", "x", "--master-key-file", "x"]
     ["doctor", *STORE, "--token-file", "x", "--port", "1", "--bind", "0.0.0.0"],
     ["doctor", *STORE, "--bind", "::1"],
     ["doctor", "--restore", *STORE],
+    ["rotate", "--reencrypt", "--master-key-file", "x"],  # asks nobody
+    ["rotate", "--reencrypt", *STORE],
+    ["rotate", "--reencrypt", *STORE, *ASK],  # asks the daemon or looks itself, not both
+    ["rotate", "--reencrypt", *STORE, *ASK, "--dry-run"],
+    ["rotate", "--reencrypt", *STORE, "--dry-run", "--max-rows-per-second", "1"],
+    ["rotate", "--reencrypt", *ASK],
+    ["rotate", "--reencrypt", *ASK, "--master-key-file", "x", "--column", "SECRET"],
+    ["rotate", "--reencrypt", *ASK, "--master-key-file", "x", "--max-rows-per-second", "0"],
+    ["rotate", "--reencrypt", *ASK, "--master-key-file", "x", "--max-rows-per-second",
+     "4294967296"],
+    ["rotate", "--check", *STORE, "--dry-run"],
+    ["rotate", "--status"],
+    ["rotate", "--status", *ASK, "--master-key-file", "x"],  # needs no key, so it takes none
+    ["rotate", "--stop", *ASK],
     ["--version", "SECRET"],
     ["--help", "SECRET"],
 ])
@@ -142,6 +158,7 @@ def test_help():
     code, out, err = ctl("--help")
     assert (code, err) == (DONE, "")
     for word in ("policy set", "rotate --add", "rotate --check", "rotate --retire",
+                 "rotate --reencrypt", "rotate --status", "rotate --stop",
                  "audit --verify", "audit --list", "inspect", "doctor --restore", "Exit codes"):
         assert word in out
 
@@ -438,6 +455,247 @@ def test_rotation(rows):
     assert verify(setup)[0] == DONE
 
 
+# ---- re-encryption by the daemon ----
+
+def asking(setup, daemon):
+    return ["--token-file", setup.token_file, "--port", daemon.port]
+
+
+def reencrypt(setup, daemon, *options):
+    return ctl("rotate", "--reencrypt", *asking(setup, daemon),
+               "--master-key-file", setup.key_file, *options)
+
+
+def status(setup, daemon):
+    return ctl("rotate", "--status", *asking(setup, daemon))
+
+
+def wait_for_end(setup, daemon):
+    """What --status says in the end, without the time."""
+    give_up = time.monotonic() + LIMIT
+    while True:
+        code, out, err = status(setup, daemon)
+        if not out.startswith("running, "):
+            assert re.match(r"[a-z]+, \d+ s\n\n", out)
+            return code, re.sub(r", \d+ s\n\n", "\n", out, count=1), err
+        assert code == DONE and time.monotonic() < give_up
+
+
+def values(setup, daemon):
+    with Client(daemon.port) as client:
+        client.login(setup.token)
+        return client.execute("SELECT id, ssn FROM users ORDER BY id")[0]
+
+
+STATUS_HEAD = "column\tkey\tvalues\tbytes\tunreadable\tstate\n"
+
+
+def test_reencryption(rows):
+    setup = rows
+    algo = protect(setup, "users.ssn", "random").split(", ")[1]
+    size = setup.sql("SELECT sum(length(ssn)) FROM users")[0][0][0]
+    dry = ["rotate", "--reencrypt", "--dry-run", *setup.store]
+    head = "column\tvalues\tbytes\tunreadable\tstate\n"
+    assert ctl(*dry) == (DONE, f"{head}users.ssn\t0\t0\t0\twould be encrypted again\n", "")
+    assert ctl("rotate", "--add", "users.ssn", *setup.store)[0] == DONE
+    before = dump(setup.database)
+    assert ctl(*dry, "--column", "users.ssn") == (
+        DONE, f"{head}users.ssn\t5\t{size}\t0\twould be encrypted again\n", "")
+    assert ctl(*dry, "--column", "users.note")[0] == FAILED  # not encrypted
+    assert dump(setup.database) == before
+    with Daemon(setup) as daemon:
+        assert status(setup, daemon) == (DONE, "no re-encryption since the start of the daemon\n",
+                                         "")
+        assert reencrypt(setup, daemon) == (DONE, "started, columns: 1; see rotate --status\n", "")
+        assert wait_for_end(setup, daemon) == (
+            DONE, f"done\n{STATUS_HEAD}users.ssn\t2\t5\t{size}\t0\tdone\n", "")
+        assert values(setup, daemon) == [(i, f"secret-{i}") for i in range(1, 6)]
+        assert ctl("rotate", "--check", *setup.store)[0] == DONE
+        returncode, _, err = daemon.stop()
+        assert (returncode, err) == (0, "")
+    assert ctl("rotate", "--retire", *setup.store) == (DONE, "key 1: removed\n", "")
+    with Daemon(setup) as daemon:
+        assert values(setup, daemon) == [(i, f"secret-{i}") for i in range(1, 6)]
+    assert [line for line in events(setup) if "REENCRYPT" in line] == [
+        f"ROTATE_REENCRYPT column=users.ssn key=2 algo={algo} phase=started",
+        f"ROTATE_REENCRYPT column=users.ssn key=2 algo={algo} phase=finished count=5"]
+    assert verify(setup)[0] == DONE
+
+
+def test_reencryption_of_a_deterministic_column(rows):
+    setup = rows
+    protect(setup, "users.ssn", "deterministic")
+    dry = ["rotate", "--reencrypt", "--dry-run", *setup.store]
+    assert "\tleft out without --include-deterministic\n" in ctl(*dry)[1]
+    assert re.search(r"\nusers.ssn\t5\t\d+\t0\twould get a new key while writes wait\n",
+                     ctl(*dry, "--include-deterministic")[1])
+    with Daemon(setup) as daemon:
+        for column, text in (([], "there is no such encrypted column"),
+                             (["--column", "users.ssn"], "the column is deterministic")):
+            code, out, err = reencrypt(setup, daemon, *column)
+            assert (code, out) == (FAILED, "") and text in err
+        assert reencrypt(setup, daemon, "--include-deterministic")[0] == DONE
+        code, out, err = wait_for_end(setup, daemon)
+        assert (code, err) == (DONE, "") and "\nusers.ssn\t2\t5\t" in out
+        with Client(daemon.port) as client:
+            client.login(setup.token)
+            assert client.execute("SELECT id FROM users WHERE ssn = ?", ["secret-3"]) == ([(3,)], 1)
+
+
+def test_reencryption_leaves_damaged_values(rows):
+    """Their rows are shown to the operator, and are in no log."""
+    setup = rows
+    protect(setup, "users.ssn", "random")
+    assert ctl("rotate", "--add", "users.ssn", *setup.store)[0] == DONE
+    setup.sql("UPDATE users SET id = 7654321, ssn = zeroblob(60) WHERE id = 4")
+    with Daemon(setup) as daemon:
+        assert reencrypt(setup, daemon)[0] == DONE
+        code, out, err = wait_for_end(setup, daemon)
+        assert code == UNVERIFIED and err == (
+            "plungctl: some values cannot be decrypted; they were left as they are\n")
+        assert out.startswith(f"failed\n{STATUS_HEAD}users.ssn\t2\t4\t")
+        assert out.endswith("\t1\tfailed\n\nvalues that cannot be decrypted (at most 100 are "
+                            "listed):\n  users.ssn, row 7654321\n")
+        _, log, errors = daemon.stop()
+    assert setup.sql("SELECT ssn FROM users WHERE id = 7654321")[0] == [(bytes(60),)]
+    found = "\n".join(events(setup))
+    assert "DECRYPT_FAIL column=users.ssn" in found and "phase=failed count=4" in found
+    assert "7654321" not in found + log + errors
+
+
+def test_reencryption_is_stopped(rows):
+    setup = rows
+    protect(setup, "users.ssn", "random")
+    assert ctl("rotate", "--add", "users.ssn", *setup.store)[0] == DONE
+    with Daemon(setup) as daemon:
+        stop = ["rotate", "--stop", *asking(setup, daemon), "--master-key-file", setup.key_file]
+        assert ctl(*stop) == (FAILED, "", "plungctl: no re-encryption is running\n")
+        # The next value after the first would come in hours.
+        assert reencrypt(setup, daemon, "--max-rows-per-second", "1")[0] == DONE
+        code, out, err = reencrypt(setup, daemon)
+        assert (code, out) == (FAILED, "") and "is running already" in err
+        code, out, err = status(setup, daemon)
+        assert (code, err) == (DONE, "") and out.startswith("running, ")
+        assert ctl(*stop) == (DONE, "it stops after the current batch; see rotate --status\n", "")
+        code, out, err = wait_for_end(setup, daemon)
+        assert (code, err) == (DONE, "") and out.startswith("stopped\n")
+        assert values(setup, daemon) == [(i, f"secret-{i}") for i in range(1, 6)]
+    assert "phase=stopped" in "\n".join(events(setup))
+
+
+def test_who_may_start_it(rows, tmp_path):
+    setup = rows
+    protect(setup, "users.ssn", "random")
+    other = tmp_path / "other_secret"
+    write_secret(other, os.urandom(32))
+    with Daemon(setup) as daemon:
+        ask = ["rotate", "--reencrypt", "--port", daemon.port]
+        assert ctl(*ask, "--token-file", setup.token_file, "--master-key-file", other) == (
+            FAILED, "", "plungctl: the daemon uses another master key\n")
+        assert ctl(*ask, "--token-file", other, "--master-key-file", setup.key_file) == (
+            FAILED, "", "plungctl: the daemon has another token\n")
+        assert status(setup, daemon)[1].startswith("no re-encryption")
+        daemon.stop()
+        code, out, err = status(setup, daemon)
+        assert (code, out) == (FAILED, "") and "the daemon has to run" in err
+
+
+def test_older_daemon(setup):
+    """One that speaks only version 1.0 is never sent a request."""
+    received = []
+
+    def serve():
+        peer = listener.accept()[0]
+        with peer:
+            peer.sendall(HELLO + frame(3, struct.pack(">HI", 0x0100, 1)))
+            while data := peer.recv(4096):
+                received.append(data)
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        code, out, err = ctl("rotate", "--status", "--token-file", setup.token_file,
+                             "--port", listener.getsockname()[1])
+        thread.join(LIMIT)
+    assert (code, out) == (FAILED, "") and "the daemon is older than plungctl" in err
+    assert b"".join(received) == frame(1, bytes([1, 0, 1, 1])) + frame(2, setup.token)
+
+
+@pytest.mark.skipif(not HAS_CRYPTO, reason="the proof needs real cryptography")
+def test_control_messages_as_documented(rows):
+    """A client of its own, written from docs/v1.1.0/control.md."""
+    setup = rows
+    protect(setup, "users.ssn", "random")
+    assert ctl("rotate", "--add", "users.ssn", *setup.store)[0] == DONE
+    master_key = base64.b64decode(setup.key_file.read_bytes())
+    extracted = hmac.digest(bytes(32), master_key, "sha256")
+    auth_key = hmac.digest(extracted, b"plung.policy-auth\x01", "sha256")
+
+    def ask(request, challenge=None):
+        if challenge is not None:
+            request += hmac.digest(auth_key, b"plung.control.rq.v1\0" + challenge + request, "sha256")
+        client.send(11, request)
+        kind, payload = client.receive()
+        assert kind == 12
+        return payload[0], payload[1:17], payload[17:]
+
+    with Daemon(setup) as daemon, Client(daemon.port) as client:
+        client.hello(high=(1, 1))
+        assert client.receive() == (1, bytes([1, 0, 1, 1]))
+        client.send(2, setup.token)
+        kind, payload = client.receive()
+        assert kind == 3 and payload[:2] == bytes([1, 1])
+        result, challenge, rest = ask(b"\x01")
+        assert (result, rest) == (0, bytes(2 + 8 + 2 + 2))
+        name = b"users.ssn"
+        start = b"\x02\x00" + struct.pack(">I", 0) + b"\x03" + struct.pack(">I", len(name)) + name
+        assert ask(start, bytes(16))[0] == 1  # not the challenge
+        result, challenge, _ = ask(b"\x01")
+        result, used, rest = ask(start, challenge)
+        assert result == 0 and used != challenge
+        while rest[0] == 1:
+            result, _, rest = ask(b"\x01")
+        state, reason, _, count = struct.unpack(">BBQH", rest[:12])
+        assert (state, reason, count) == (2, 0, 1)
+        assert rest[12:17 + len(name)] == b"\x03" + struct.pack(">I", len(name)) + name
+        state, reason, key, done, _, failed = struct.unpack(">BBQQQQ", rest[17 + len(name):-2])
+        assert (state, reason, key, done, failed) == (2, 0, 2, 5, 0)
+        assert rest[-2:] == bytes(2)
+
+
+def test_reencryption_survives_kills(setup):
+    """The daemon is killed in the middle, again and again. Nothing is lost, and
+    in the end everything has the new key."""
+    count = 3000
+    setup.sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < "
+              f"{count}) INSERT INTO users SELECT i, 'secret-' || i, NULL FROM n")
+    protect(setup, "users.ssn", "random")
+    assert ctl("rotate", "--add", "users.ssn", *setup.store)[0] == DONE
+    expected = [(i, f"secret-{i}") for i in range(1, count + 1)]
+    current = "SELECT count(*) FROM users WHERE substr(ssn, 6, 8) = x'0000000000000002'"
+    done = 0
+    for delay in (0, 0.05, 0.1):
+        with Daemon(setup) as daemon:
+            assert reencrypt(setup, daemon, "--max-rows-per-second", "2000")[0] == DONE
+            give_up = time.monotonic() + LIMIT
+            while setup.sql(current)[0][0][0] <= done:
+                assert time.monotonic() < give_up
+            time.sleep(delay)  # only to be killed at another point each time
+            daemon.process.kill()
+            daemon.process.wait(LIMIT)
+        before, done = done, setup.sql(current)[0][0][0]
+        assert before < done
+        with Daemon(setup) as daemon:
+            assert values(setup, daemon) == expected
+    with Daemon(setup) as daemon:
+        assert reencrypt(setup, daemon)[0] == DONE
+        code, out, _ = wait_for_end(setup, daemon)
+        assert code == DONE and f"users.ssn\t2\t{count - done}\t" in out
+        assert values(setup, daemon) == expected
+    assert setup.sql(current)[0][0][0] == count
+    assert verify(setup)[0] == DONE
+
+
 def test_numbers_of_keys_never_return(rows):
     setup = rows
     protect(setup, "users.ssn", "random")
@@ -557,7 +815,7 @@ def test_log_as_an_outsider_reads_it(setup):
         assert stored == previous
         previous = digest(previous, seq, kind, ts, metadata)
         assert mine == previous
-    for kind, metadata in ((12, b""), (1 << 40, b"\xc8\x00\x03abc\x01\x00\x08" + bytes(8))):
+    for kind, metadata in ((13, b""), (1 << 40, b"\xc8\x00\x03abc\x01\x00\x08" + bytes(8))):
         seq = chain(setup)[-1][0] + 1
         mine = digest(previous, seq, kind, 1, metadata)
         setup.sql(f"INSERT INTO plunged_audit VALUES ({seq}, x'{previous.hex()}', "
@@ -566,7 +824,7 @@ def test_log_as_an_outsider_reads_it(setup):
         previous = mine
     assert verify(setup)[0] == DONE
     out = ctl("audit", "--list", "--database", setup.database)[1]
-    assert " 1970-01-01T00:00:00.000001Z event 12 hash=" in out
+    assert " 1970-01-01T00:00:00.000001Z event 13 hash=" in out
     assert f" event {1 << 40} hash=" in out
     fill_log(setup, 1)
     assert verify(setup)[0] == DONE

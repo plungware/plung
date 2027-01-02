@@ -26,6 +26,7 @@ add_library(plung_engine STATIC
   auditor.c
   engine.c
   engine_run.c
+  reencrypt.c
   session.c
 )
 plung_set_target_flags(plung_engine)

@@ -22,6 +22,12 @@
 #define OPT_SNAPSHOT (1U << 5)
 #define OPT_LAST (1U << 6)
 #define OPT_PLAINTEXT (1U << 7)
+#define OPT_COLUMN (1U << 8)
+#define OPT_RATE (1U << 9)
+#define OPT_DETERMINISTIC (1U << 10)
+#define OPT_DRY_RUN (1U << 11)
+/* These have no value. */
+#define OPT_SWITCHES (OPT_PLAINTEXT | OPT_DETERMINISTIC | OPT_DRY_RUN)
 
 typedef struct command {
   const char *group;
@@ -37,6 +43,12 @@ static const command_t commands[] = {
     {"rotate", "--check", 0U, OPT_DATABASE | OPT_KEY, 0U, ctl_rotate_check},
     {"rotate", "--add", 1U, OPT_DATABASE | OPT_KEY, 0U, ctl_rotate_add},
     {"rotate", "--retire", 0U, OPT_DATABASE | OPT_KEY, 0U, ctl_rotate_retire},
+    {"rotate", "--reencrypt", 0U, OPT_KEY,
+     OPT_DATABASE | OPT_TOKEN | OPT_PORT | OPT_BIND | OPT_COLUMN | OPT_RATE | OPT_DETERMINISTIC |
+         OPT_DRY_RUN,
+     ctl_rotate_reencrypt},
+    {"rotate", "--status", 0U, OPT_TOKEN | OPT_PORT, OPT_BIND, ctl_rotate_status},
+    {"rotate", "--stop", 0U, OPT_KEY | OPT_TOKEN | OPT_PORT, OPT_BIND, ctl_rotate_stop},
     {"audit", "--verify", 0U, OPT_DATABASE, 0U, ctl_audit_verify},
     {"audit", "--list", 0U, OPT_DATABASE, OPT_LAST, ctl_audit_list},
     {"inspect", NULL, 0U, OPT_DATABASE | OPT_KEY, 0U, ctl_inspect},
@@ -54,6 +66,16 @@ static void print_usage(FILE *stream) {
               "  audit --list [--last N]   show the audit log (needs no master key)\n"
               "  doctor [--port PORT --token-file PATH [--bind 127.0.0.1|::1]]\n"
               "                            check everything, with a port also the daemon\n"
+              "  rotate --reencrypt --dry-run [--column TABLE.COLUMN] [--include-deterministic]\n"
+              "                            count what a re-encryption would do\n"
+              "\n"
+              "These ask the running daemon, and need --port PORT --token-file PATH\n"
+              "[--bind 127.0.0.1|::1] in place of --database:\n"
+              "  rotate --reencrypt [--column TABLE.COLUMN] [--max-rows-per-second N]\n"
+              "                     [--include-deterministic]\n"
+              "                            give old values the current key of their column\n"
+              "  rotate --status           show how that is going (needs no master key)\n"
+              "  rotate --stop             stop it\n"
               "\n"
               "For these no other program may use the database:\n"
               "  policy set TABLE.COLUMN random|deterministic|plaintext [--allow-plaintext]\n"
@@ -154,10 +176,18 @@ static unsigned int option_bit(const char *name) {
   static const struct {
     const char *name;
     unsigned int bit;
-  } known[] = {{"--database", OPT_DATABASE}, {"--master-key-file", OPT_KEY},
-               {"--token-file", OPT_TOKEN},  {"--port", OPT_PORT},
-               {"--bind", OPT_BIND},         {"--from", OPT_SNAPSHOT},
-               {"--last", OPT_LAST},         {"--allow-plaintext", OPT_PLAINTEXT}};
+  } known[] = {{"--database", OPT_DATABASE},
+               {"--master-key-file", OPT_KEY},
+               {"--token-file", OPT_TOKEN},
+               {"--port", OPT_PORT},
+               {"--bind", OPT_BIND},
+               {"--from", OPT_SNAPSHOT},
+               {"--last", OPT_LAST},
+               {"--allow-plaintext", OPT_PLAINTEXT},
+               {"--column", OPT_COLUMN},
+               {"--max-rows-per-second", OPT_RATE},
+               {"--include-deterministic", OPT_DETERMINISTIC},
+               {"--dry-run", OPT_DRY_RUN}};
   size_t i;
 
   for (i = 0U; i < sizeof(known) / sizeof(known[0]); i++) {
@@ -192,11 +222,29 @@ static int set_option(unsigned int bit, const char *value, ctl_options_t *option
     }
     options->port = (uint16_t)number;
     return 0;
+  case OPT_COLUMN:
+    return parse_column(value, &options->rule);
+  case OPT_RATE:
+    if (parse_number(value, UINT32_MAX, &number) != 0 || number == 0U) {
+      return refuse("--max-rows-per-second must be a number from 1");
+    }
+    options->rate = (uint32_t)number;
+    return 0;
   default: /* OPT_LAST */
     if (parse_number(value, INT64_MAX, &options->last) != 0 || options->last == 0U) {
       return refuse("--last must be a number from 1");
     }
     return 0;
+  }
+}
+
+static void set_switch(unsigned int bit, ctl_options_t *options) {
+  if (bit == OPT_PLAINTEXT) {
+    options->allow_plaintext = 1;
+  } else if (bit == OPT_DETERMINISTIC) {
+    options->allow_deterministic = 1;
+  } else {
+    options->dry_run = 1;
   }
 }
 
@@ -253,8 +301,8 @@ static int parse_arguments(const command_t *command, char **args, ctl_options_t 
       return refuse("an option was given twice");
     }
     given |= bit;
-    if (bit == OPT_PLAINTEXT) {
-      options->allow_plaintext = 1;
+    if ((bit & OPT_SWITCHES) != 0U) {
+      set_switch(bit, options);
       i++;
       continue;
     }

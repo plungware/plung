@@ -123,7 +123,7 @@ static void test_rejections(void) {
     }
     head[4] = PLUNG_FRAME_VERSION;
     head[5] = (uint8_t)value;
-    if (value < 0x01U || value > 0x0AU) {
+    if (value < 0x01U || value > 0x0CU) {
       check_head(6U, head, PLUNG_FRAME_ERR_BAD_TYPE);
     }
   }

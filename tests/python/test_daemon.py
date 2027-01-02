@@ -81,7 +81,7 @@ class Client:
 
     def login(self, token):
         self.hello()
-        assert self.receive() == (1, bytes([1, 0, 1, 0]))
+        assert self.receive() == (1, bytes([1, 0, 1, 1]))
         self.send(2, token)
         kind, payload = self.receive()
         assert kind == 3 and payload[:2] == bytes([1, 0]) and len(payload) == 6

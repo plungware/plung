@@ -97,7 +97,7 @@ static void allow_deterministic(const plung_policy_t *policy, const plung_policy
 
 /* Put a rule in force, together with the values of its column, and record it. */
 static ctl_exit_t apply(ctl_store_t *store, const plung_policy_entry_t *rule) {
-  const plung_policy_change_t change = {rule, 1U};
+  const plung_policy_change_t change = {rule, 1U, NULL};
   plung_policy_t *next = NULL;
   ctl_exit_t code;
   int rc;

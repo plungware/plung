@@ -47,7 +47,7 @@ typedef enum plung_conn_state {
 #define PLUNG_CONN_OUTPUT_MAX (PLUNG_FRAME_MAX_WIRE + PLUNG_CONN_OUTPUT_SLACK)
 
 /**
- * Handler for PREPARE, EXEC and statement-scoped CLOSE frames on an
+ * Handler for PREPARE, EXEC, CONTROL and statement-scoped CLOSE frames on an
  * authenticated connection. The payload is borrowed for the duration of the
  * call. Return 0 to keep the connection open; non-zero closes it after
  * already-queued frames are flushed. Must not block or do CPU-bound work

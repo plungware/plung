@@ -377,7 +377,7 @@ def refused_login(port, code, token=known_database.TOKEN):
 
 
 @pytest.mark.parametrize(
-    ("low", "high"), [(0x0200, 0x0200), (0x0200, 0x0305), (0x0001, 0x00FF), (0x0101, 0x0107)]
+    ("low", "high"), [(0x0200, 0x0200), (0x0200, 0x0305), (0x0001, 0x00FF), (0x0102, 0x0107)]
 )
 def test_no_version_in_common(golden, results, monkeypatch, low, high):
     offer = make_vectors.hello(low, high)[6:]
@@ -393,7 +393,8 @@ def test_a_range_that_contains_the_version(golden, results, monkeypatch):
     with Recorder(golden.port) as recorder, closing(log_in(recorder.port)) as connection:
         assert connection.cursor().execute("SELECT 1").fetchone() == (1,)
     answers = recorder.sent_by("daemon")
-    assert answers[0][1] == make_vectors.hello()[6:] and answers[1][1][:2] == b"\x01\x00"
+    assert answers[0][1] == make_vectors.hello(0x0100, 0x0101)[6:]
+    assert answers[1][1][:2] == b"\x01\x01"
     results.add("versions 0001 to 0300", [summarize("daemon", *answers[0])])
 
 

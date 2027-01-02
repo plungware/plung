@@ -198,6 +198,8 @@ Each event records only metadata:
 | `AUDIT_OVERFLOW` | Audit cap reached or queue full; oldest entries or events dropped. |
 | `RATE_LIMITED` | Authentication rate limit tripped. |
 
+From v1.1 on there is also `ROTATE_REENCRYPT`, see [reencrypt.md](../v1.1.0/reencrypt.md#7-audit).
+
 ## 8. Memory Safety (principle: pointless)
 
 The **pointless (memory security)** principle requires the daemon's C core to be memory-hardened, as defined in §1. The controls below enforce it (see [decisions.md](decisions.md) §14), and violation of invariant I8 is a release blocker.

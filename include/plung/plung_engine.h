@@ -68,7 +68,10 @@ typedef struct plung_engine_limits {
 
 /** Points at which a test may want to do something. */
 typedef enum plung_engine_point {
-  PLUNG_POINT_EXPIRED = 0 /**< the writer is about to roll back a client's old transaction */
+  PLUNG_POINT_EXPIRED = 0, /**< the writer is about to roll back a client's old transaction */
+  PLUNG_POINT_SEALED,      /**< re-encryption: a batch is encrypted and waits for the writer */
+  PLUNG_POINT_UNCOMMITTED, /**< re-encryption: it is written, and the transaction is open */
+  PLUNG_POINT_COMMITTED    /**< re-encryption: it is committed */
 } plung_engine_point_t;
 
 /** Settings for plung_engine_create(). */

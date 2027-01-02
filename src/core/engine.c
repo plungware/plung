@@ -19,6 +19,7 @@
 #include <plung/plung_wire.h>
 
 #include "engine_impl.h"
+#include "reencrypt.h"
 
 #include <sqlite3.h>
 #include <stdatomic.h>
@@ -200,10 +201,17 @@ static void worker_main(void *arg) {
 
   plung_mutex_lock(&engine->mutex);
   while (!atomic_load(&engine->stopping)) {
-    session_t *session = pop(&engine->reads);
+    session_t *session;
 
+    if (reencrypt_claim_scan(engine, engine->reads.head != NULL)) {
+      plung_mutex_unlock(&engine->mutex);
+      reencrypt_scan(runner);
+      plung_mutex_lock(&engine->mutex);
+      continue;
+    }
+    session = pop(&engine->reads);
     if (session == NULL) {
-      plung_cond_wait(&engine->read_ready, &engine->mutex);
+      plung_cond_wait_ms(&engine->read_ready, &engine->mutex, reencrypt_wait_ms(engine, STEP_SCAN));
       continue;
     }
     plung_mutex_unlock(&engine->mutex);
@@ -219,7 +227,15 @@ static void worker_main(void *arg) {
 
 /* What the writer does next. */
 typedef struct task {
-  enum { TASK_WAIT = 0, TASK_SERVE, TASK_REFUSE, TASK_ABANDON, TASK_CHANGE, TASK_AUDIT } kind;
+  enum {
+    TASK_WAIT = 0,
+    TASK_SERVE,
+    TASK_REFUSE,
+    TASK_ABANDON,
+    TASK_CHANGE,
+    TASK_AUDIT,
+    TASK_REENCRYPT
+  } kind;
   session_t *session;
   change_request_t *change;
   uint64_t wait_ms;
@@ -293,10 +309,16 @@ static task_t choose_task(plung_engine_t *engine) {
     task.change = engine->changes;
     engine->changes = task.change->next;
     return task;
+  } else if (reencrypt_claim_write(engine, engine->writes.head != NULL)) {
+    task.kind = TASK_REENCRYPT;
+    return task;
   } else if (engine->writes.head != NULL) {
     task.kind = TASK_SERVE;
     task.session = pop(&engine->writes);
     return task;
+  } else {
+    uint32_t left = reencrypt_wait_ms(engine, STEP_WRITE);
+    task.wait_ms = (left < task.wait_ms) ? left : task.wait_ms;
   }
   if (engine->writes.head != NULL) {
     wait_until(&task, engine->writes.head->queued_at + engine->limits.queue_ms, now);
@@ -357,6 +379,9 @@ static void run_task(runner_t *runner, const task_t *task) {
     break;
   case TASK_AUDIT:
     write_audit(runner->engine);
+    break;
+  case TASK_REENCRYPT:
+    reencrypt_write(runner);
     break;
   default:
     break;
@@ -672,6 +697,7 @@ static void tear_down(plung_engine_t *engine) {
       plung_thread_join(&engine->runners[i].thread);
     }
   }
+  reencrypt_destroy(engine);
   if (engine->auditor != NULL) {
     plung_auditor_set_wake(engine->auditor, NULL, NULL); /* the rest is written by its destroy */
   }
@@ -689,6 +715,7 @@ static void tear_down(plung_engine_t *engine) {
   plung_cond_destroy(&engine->changed);
   plung_mutex_destroy(&engine->mutex);
   plung_secret_free(engine->auth_key, sizeof(*engine->auth_key));
+  plung_free(engine->path);
 }
 
 static int start_threads(plung_engine_t *engine) {
@@ -705,6 +732,16 @@ static int start_threads(plung_engine_t *engine) {
     runner->started = 1;
   }
   return PLUNG_OK;
+}
+
+static char *copy_text(const char *text) {
+  const size_t size = strlen(text) + 1U;
+  char *copy = (char *)plung_malloc(size);
+
+  if (copy != NULL) {
+    memcpy(copy, text, size);
+  }
+  return copy;
 }
 
 int plung_engine_create(const plung_engine_opts_t *opts, plung_engine_t **out) {
@@ -737,6 +774,8 @@ int plung_engine_create(const plung_engine_opts_t *opts, plung_engine_t **out) {
   engine->auditor = opts->auditor;
   engine->test_point = opts->test_point;
   engine->test_user = opts->test_user;
+  engine->path = copy_text(opts->path);
+  rc = (engine->path != NULL) ? PLUNG_OK : PLUNG_ERR_NOMEM;
   engine->checkpoint_due = 1; /* a crash may have come before the one of a policy change */
   engine->worker_count = choose_worker_count(opts->workers);
   (void)sqlite3_hard_heap_limit64(PLUNG_ENGINE_DB_MEMORY); /* for the whole process */

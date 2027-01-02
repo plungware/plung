@@ -1,7 +1,7 @@
 # Backlog after v1.0
 
 What is planned after v1.0.0, and where it is described. v1.0.0 has none of it, and the
-order can change.
+order can change. v1.1.0 is implemented and not released yet.
 
 | Proposal | In one line |
 | --- | --- |
@@ -16,6 +16,7 @@ order can change.
 
 Smaller things without a proposal of their own:
 
+- a new master key for an existing database
 - an option of `plungctl` to choose ChaCha20-Poly1305 for a column
 - room for more than 64 keys in a database
 - a clearer message of `plungctl` if a `CHECK` constraint refuses an encrypted value

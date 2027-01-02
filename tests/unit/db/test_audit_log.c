@@ -184,12 +184,12 @@ static void test_metadata_refused(void) {
 static void test_names(void) {
   int64_t kind;
 
-  for (kind = 1; kind <= PLUNG_EVENT_RATE_LIMITED; kind++) {
+  for (kind = 1; kind <= PLUNG_EVENT_ROTATE_REENCRYPT; kind++) {
     PT_CHECK(strcmp(plung_event_name(kind), "UNKNOWN") != 0);
     PT_CHECK(kind == 1 || strcmp(plung_event_name(kind), plung_event_name(kind - 1)) != 0);
   }
   PT_CHECK_STR_EQ("UNKNOWN", plung_event_name(0));
-  PT_CHECK_STR_EQ("UNKNOWN", plung_event_name(PLUNG_EVENT_RATE_LIMITED + 1));
+  PT_CHECK_STR_EQ("UNKNOWN", plung_event_name(PLUNG_EVENT_ROTATE_REENCRYPT + 1));
   PT_CHECK_STR_EQ("UNKNOWN", plung_event_name(-1));
 }
 
@@ -388,7 +388,7 @@ static void test_every_byte(void) {
 /* An event of a later version does not disturb the chain. */
 static void test_unknown_event(void) {
   static const uint8_t field[] = {0xC8U, 0U, 1U, 'z'};
-  /* hash of entry 2, seq 3, type 12, ts 0, one unknown field */
+  /* hash of entry 2, seq 3, type 13, ts 0, one unknown field */
   uint8_t content[PLUNG_AUDIT_HASH_LEN + 24U + sizeof(field)] = {0U};
   uint8_t hash[PLUNG_AUDIT_HASH_LEN];
   plung_audit_writer_t writer;
@@ -401,13 +401,13 @@ static void test_unknown_event(void) {
   memcpy(content, sqlite3_column_blob(stmt, 0), PLUNG_AUDIT_HASH_LEN);
   (void)sqlite3_finalize(stmt);
   content[PLUNG_AUDIT_HASH_LEN + 7U] = 3U;
-  content[PLUNG_AUDIT_HASH_LEN + 15U] = PLUNG_EVENT_RATE_LIMITED + 1;
+  content[PLUNG_AUDIT_HASH_LEN + 15U] = PLUNG_EVENT_ROTATE_REENCRYPT + 1;
   memcpy(content + PLUNG_AUDIT_HASH_LEN + 24U, field, sizeof(field));
   PT_CHECK_EQ_INT(PLUNG_OK, plung_crypto_sha256(plung_bytes(content, sizeof(content)), hash));
   PT_CHECK_EQ_INT(SQLITE_OK,
                   sqlite3_prepare_v2(db,
                                      "INSERT INTO plunged_audit VALUES(3, (SELECT hash FROM "
-                                     "plunged_audit WHERE seq = 2), ?1, 12, 0, x'C800017A')",
+                                     "plunged_audit WHERE seq = 2), ?1, 13, 0, x'C800017A')",
                                      -1, &stmt, NULL));
   (void)sqlite3_bind_blob(stmt, 1, hash, (int)sizeof(hash), SQLITE_STATIC);
   PT_CHECK_EQ_INT(SQLITE_DONE, sqlite3_step(stmt));

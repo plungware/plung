@@ -62,7 +62,10 @@ typedef enum plung_msg_type {
   PLUNG_MSG_ROWS = 0x07,     /**< one chunk of result rows */
   PLUNG_MSG_DONE = 0x08,     /**< end of a result */
   PLUNG_MSG_CLOSE = 0x09,    /**< close a statement or the connection */
-  PLUNG_MSG_ERR = 0x0A       /**< error frame */
+  PLUNG_MSG_ERR = 0x0A,      /**< error frame */
+  /* Since 1.1 (docs/v1.1.0/control.md): */
+  PLUNG_MSG_CONTROL = 0x0B,       /**< plungctl asks the daemon for something */
+  PLUNG_MSG_CONTROL_ANSWER = 0x0C /**< answer to CONTROL */
 } plung_msg_type_t;
 
 /* ------------------------------------------------------------------ */
@@ -79,7 +82,7 @@ typedef enum plung_msg_type {
 /** Lowest protocol version the daemon advertises in HELLO. */
 #define PLUNG_PROTO_MIN PLUNG_VER(1, 0)
 /** Highest protocol version the daemon advertises in HELLO. */
-#define PLUNG_PROTO_MAX PLUNG_VER(1, 0)
+#define PLUNG_PROTO_MAX PLUNG_VER(1, 1)
 
 /**
  * Highest version inside both ranges. Returns 0 and stores it in *chosen,

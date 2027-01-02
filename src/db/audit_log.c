@@ -58,6 +58,8 @@ const char *plung_event_name(int64_t kind) {
     return "AUDIT_OVERFLOW";
   case PLUNG_EVENT_RATE_LIMITED:
     return "RATE_LIMITED";
+  case PLUNG_EVENT_ROTATE_REENCRYPT:
+    return "ROTATE_REENCRYPT";
   default:
     return "UNKNOWN";
   }
@@ -77,7 +79,8 @@ enum field {
   FIELD_CT_LEN = 6,
   FIELD_COUNT = 7,
   FIELD_DROPPED_THROUGH = 8,
-  FIELD_DROPPED_HASH = 9
+  FIELD_DROPPED_HASH = 9,
+  FIELD_PHASE = 10
 };
 
 #define FIELD_HEAD 3U
@@ -129,6 +132,7 @@ int plung_audit_encode(const plung_audit_entry_t *entry, plung_buf_t *out) {
   put_number(out, (number_t){FIELD_ALGO, event->algo});
   put_number(out, (number_t){FIELD_CT_LEN, event->ct_len});
   put_number(out, (number_t){FIELD_COUNT, event->count});
+  put_number(out, (number_t){FIELD_PHASE, event->phase});
   if (entry->dropped_through != 0U) {
     put_number(out, (number_t){FIELD_DROPPED_THROUGH, entry->dropped_through});
     put_field(out, FIELD_DROPPED_HASH, plung_bytes(entry->dropped_hash, HASH_LEN));
@@ -187,6 +191,10 @@ static int take_field(unsigned int tag, plung_bytes_t value, plung_audit_entry_t
     return rc;
   case FIELD_COUNT:
     return take_number(value, UINT64_MAX, &event->count);
+  case FIELD_PHASE:
+    rc = take_number(value, UINT8_MAX, &number);
+    event->phase = (uint8_t)number;
+    return rc;
   case FIELD_DROPPED_THROUGH:
     return take_number(value, UINT64_MAX, &entry->dropped_through);
   case FIELD_DROPPED_HASH:
@@ -205,7 +213,7 @@ int plung_audit_decode(plung_bytes_t metadata, plung_audit_entry_t *entry) {
 
   memset(&entry->event, 0, sizeof(entry->event));
   entry->event.stmt_id = PLUNG_ERR_STMT_NONE;
-  entry->event.kind = (entry->type > 0 && entry->type <= PLUNG_EVENT_RATE_LIMITED)
+  entry->event.kind = (entry->type > 0 && entry->type <= PLUNG_EVENT_ROTATE_REENCRYPT)
                           ? (plung_event_kind_t)entry->type
                           : PLUNG_EVENT_NONE;
   entry->dropped_through = 0U;

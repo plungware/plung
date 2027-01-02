@@ -15,6 +15,7 @@ function(plung_add_perf_test name)
 endfunction()
 
 plung_add_perf_test(test_isolation test_isolation.c)
+plung_add_perf_test(test_rotation test_rotation.c)
 plung_add_perf_test(test_load test_load.c counting_alloc.c)
 
 add_executable(plung_baseline baseline.c)

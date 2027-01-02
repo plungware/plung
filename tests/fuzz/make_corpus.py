@@ -25,6 +25,15 @@ AUTH = frame(2, TOKEN)
 EXEC = frame(6, struct.pack(">I", 7) + bytes([3, 0, 0, 0, 2]) + b"hi")
 PREPARE = frame(4, struct.pack(">I", 8) + b"SELECT 1" + bytes([0, 0]))
 CLOSE = frame(9, b"\xff" * 4)
+# Requests of plungctl, from version 1.1 on, and an answer: plung_control.h.
+COLUMN = b"\x03" + struct.pack(">I", 5) + b"t.ssn"
+START = b"\x02\x01" + struct.pack(">I", 500) + COLUMN + b"P" * 32
+STOP = b"\x03" + b"P" * 32
+ANSWER = (
+    b"\x00" + b"C" * 16 + b"\x04\x01" + struct.pack(">Q", 1234)
+    + struct.pack(">H", 1) + COLUMN + b"\x04\x01" + struct.pack(">4Q", 2, 100, 9000, 2)
+    + struct.pack(">H", 2) + struct.pack(">HqHq", 0, 7, 0, -1)
+)
 
 SEEDS = {
     "session": HELLO + AUTH + PREPARE + EXEC + frame(9, struct.pack(">I", 7)) + CLOSE,
@@ -40,7 +49,7 @@ SEEDS = {
     "many-frames": (EXEC + PREPARE) * 12,
     "server-types": frame(3, b"\x01\x00" + b"\x00" * 4) + frame(8, b"\x00" * 8),
     "error-from-client": frame(10, b"\x00\x0a\x00\x00\x00" + b"\xff" * 4),
-    "unknown-type": frame(11) + frame(0) + frame(255),
+    "unknown-type": frame(13) + frame(0) + frame(255),
     "bad-version": frame(6, b"abc", version=2),
     "length-zero": struct.pack(">I", 0) + b"\x01\x06",
     "length-one": struct.pack(">I", 1) + b"\x01\x06",
@@ -50,6 +59,13 @@ SEEDS = {
     "truncated-head": HELLO[:3],
     "truncated-payload": EXEC[:-1],
     "empty": b"",
+    "control": frame(1, bytes([1, 0, 1, 1])) + AUTH + frame(11, b"\x01") + frame(11, START),
+    "control-1-0": HELLO + AUTH + frame(11, b"\x01"),
+    "control-frames": frame(11, STOP) + frame(12, ANSWER),
+    "control-status": b"\x01",
+    "control-start": START,
+    "control-stop": STOP,
+    "control-answer": ANSWER,
 }
 
 

@@ -3,6 +3,7 @@
 add_library(plung_transport STATIC
   plung_auth.c
   plung_conn.c
+  plung_control.c
   plung_error_frame.c
   plung_frame.c
   plung_io.c

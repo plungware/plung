@@ -291,7 +291,9 @@ def test_codec_of_the_daemon_reads_the_frames():
     assert codec([("frames", raw) for raw in good]) == [
         f"{raw[5]}:{len(raw) - 6}" for raw in good
     ]
-    bad = [expand(entry["frame"]) for entry in FRAMES["invalid"]]
+    # Type 0x0b came with version 1.1. Clients that speak 1.0 have to refuse it.
+    invalid = [entry for entry in FRAMES["invalid"] if entry["name"] != "type 0x0b"]
+    bad = [expand(entry["frame"]) for entry in invalid]
     assert codec([("frames", raw) for raw in bad]) == ["refused"] * len(bad)
     errors = [
         expand(entry["frame"])[6:] for entry in FRAMES["daemon"] if entry["message"] == "ERR"

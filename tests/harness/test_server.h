@@ -6,6 +6,8 @@
 #define PLUNG_TEST_SERVER_H
 
 #include <plung/plung_auditor.h>
+#include <plung/plung_bytes.h>
+#include <plung/plung_control.h>
 #include <plung/plung_engine.h>
 #include <plung/plung_event.h>
 #include <plung/plung_io.h>
@@ -19,7 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PT_EVENT_KINDS 12U
+#define PT_EVENT_KINDS 13U
 
 /* Holds a thread of the engine at a point, so that the test can do something
  * meanwhile. */
@@ -27,6 +29,7 @@ typedef struct pt_gate {
   plung_mutex_t mutex;
   plung_cond_t changed;
   plung_engine_point_t point;
+  int skip;    /* let it pass that often first */
   int armed;   /* stop there */
   int arrived; /* it waits */
 } pt_gate_t;
@@ -35,6 +38,8 @@ int pt_gate_init(pt_gate_t *gate);
 void pt_gate_destroy(pt_gate_t *gate);
 /* Stop at this point. */
 void pt_gate_arm(pt_gate_t *gate, plung_engine_point_t point);
+/* Pass the point that often first; call it before pt_gate_arm(). */
+void pt_gate_skip(pt_gate_t *gate, int times);
 /* Wait until the thread is held; gives up the test if that does not happen. */
 void pt_gate_wait(pt_gate_t *gate);
 /* Let it go on; `again` holds it at the same point the next time. */
@@ -68,6 +73,8 @@ unsigned int pt_server_events(pt_server_t *server, plung_event_kind_t kind, plun
 
 /* Connect and log in. */
 int pt_server_connect(const pt_server_t *server, pt_client_t *client);
+/* The same as plungctl does it, with the newest protocol version. */
+int pt_server_connect_newest(const pt_server_t *server, pt_client_t *client);
 
 #define PT_FRAMES_MAX 64U
 
@@ -102,5 +109,25 @@ int pt_query(pt_client_t *client, const char *sql, const char *map, const plung_
              size_t count, pt_result_t *result);
 /* The same without parameters and map. */
 int pt_run(pt_client_t *client, const char *sql, pt_result_t *result);
+
+/* ---- re-encryption, over a connection of pt_server_connect_newest() ---- */
+
+#define PT_JOB_COLUMNS 4U
+
+/* What the daemon answered to a CONTROL request. */
+typedef struct pt_job {
+  plung_control_answer_t answer; /* without its two lists, which are here: */
+  plung_control_column_t columns[PT_JOB_COLUMNS];
+  plung_control_failed_t failed[PLUNG_CONTROL_FAILED_MAX];
+} pt_job_t;
+
+/* Send a payload and read the answer. Returns 0 or -1. */
+int pt_control_send(pt_client_t *client, plung_bytes_t payload, pt_job_t *job);
+/* Ask how the job is doing. Returns 0 or -1. */
+int pt_job_status(pt_client_t *client, pt_job_t *job);
+/* Send a request with a proof. Returns its plung_control_result_t, or -1. */
+int pt_control(pt_client_t *client, const plung_control_request_t *request, pt_job_t *job);
+/* Wait until no job is running. Returns 0 or -1. */
+int pt_job_wait(pt_client_t *client, pt_job_t *job);
 
 #endif /* PLUNG_TEST_SERVER_H */

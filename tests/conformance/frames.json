@@ -41,6 +41,7 @@
   {"name": "version 2", "frame": "0000000a02080000000000000000"},
   {"name": "type 0x00", "frame": "000000020100"},
   {"name": "type 0x0b", "frame": "00000002010b"},
+  {"name": "type 0x0d", "frame": "00000002010d"},
   {"name": "type 0xff", "frame": "0000000201ff"}
  ]
 }

@@ -22,6 +22,7 @@ typedef struct tally {
   uint64_t by_key[PLUNG_KEYRING_MAX_DEKS]; /* in the order of the keyring */
   uint64_t unknown_key;
   uint64_t not_ciphertext;
+  uint64_t bytes_by_key[PLUNG_KEYRING_MAX_DEKS];
 } tally_t;
 
 static void count_value(const plung_keyring_t *ring, sqlite3_stmt *row, tally_t *tally) {
@@ -38,6 +39,7 @@ static void count_value(const plung_keyring_t *ring, sqlite3_stmt *row, tally_t 
   for (i = 0U; i < ring->dek_count; i++) {
     if (ring->deks[i].key_id == header.key_id) {
       tally->by_key[i]++;
+      tally->bytes_by_key[i] += (uint64_t)sqlite3_column_bytes(row, 0);
       return;
     }
   }
@@ -135,4 +137,21 @@ int ctl_take_inventory(const ctl_store_t *store, int print, ctl_inventory_t *inv
     }
   }
   return PLUNG_OK;
+}
+
+int ctl_count_old(const ctl_store_t *store, const plung_policy_entry_t *rule,
+                  ctl_old_values_t *old) {
+  const plung_keyring_t *ring = store->policy->keyring;
+  tally_t tally;
+  uint32_t i;
+  int rc = count_column(store, rule, &tally);
+
+  for (i = 0U; rc == PLUNG_OK && i < ring->dek_count; i++) {
+    if (ring->deks[i].key_id != rule->key_id || rule->mode == (uint8_t)PLUNG_MODE_DETERMINISTIC) {
+      old->values += tally.by_key[i];
+      old->bytes += tally.bytes_by_key[i];
+    }
+  }
+  old->unreadable = tally.unknown_key + tally.not_ciphertext;
+  return rc;
 }

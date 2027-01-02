@@ -179,7 +179,7 @@ int pt_db_protect(const char *path, const plung_policy_entry_t *rules, size_t co
 
 int pt_db_protect_with(const char *path, const uint8_t master_key[PLUNG_KEY_LEN],
                        const plung_policy_entry_t *rules, size_t count) {
-  plung_policy_change_t change = {rules, count};
+  plung_policy_change_t change = {rules, count, NULL};
   plung_policy_t *current = NULL;
   plung_policy_t *next = NULL;
   plung_dbconn_t *conn = NULL;

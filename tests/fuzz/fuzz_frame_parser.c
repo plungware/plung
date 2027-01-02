@@ -8,12 +8,17 @@
  *   - no payload exceeds the cap and the buffer stays inside its bound;
  *   - everything the daemon answers is a well-formed frame, and each error
  *     message is one of the fixed texts below, so input bytes cannot be in it.
+ * The same bytes are also read as the payloads of CONTROL and CONTROL_ANSWER.
+ * There is one way to encode an answer, so what was read gives the same bytes.
  *
  * Built with libFuzzer by the `fuzz` preset. Every other build links
  * fuzz_replay_main.c instead and replays the committed corpus.
  */
 #include <plung/plung_auth.h>
+#include <plung/plung_bytes.h>
 #include <plung/plung_conn.h>
+#include <plung/plung_control.h>
+#include <plung/plung_status.h>
 #include <plung/plung_wire.h>
 
 #include "fuzz_target.h"
@@ -146,7 +151,7 @@ static void check_output(plung_conn_t *conn, plung_frame_reader_t *replies) {
 }
 
 static void converse(const stream_t *in, cutter_t cutter, int logged_in) {
-  static const uint8_t hello[] = {0, 0, 0, 6, 1, 1, 1, 0, 1, 0};
+  static const uint8_t hello[] = {0, 0, 0, 6, 1, 1, 1, 0, 1, 1};
   static const plung_rate_limits_t limits = {.max_failures = 2, .backoff_ms = 1000};
   plung_auth_t auth;
   plung_rate_limiter_t limiter;
@@ -190,6 +195,50 @@ static void converse(const stream_t *in, cutter_t cutter, int logged_in) {
   plung_conn_destroy(conn);
 }
 
+static void read_request(plung_bytes_t payload) {
+  plung_control_request_t request;
+  plung_bytes_t proof;
+
+  if (plung_control_request_decode(payload, &request, &proof) == PLUNG_OK) {
+    REQUIRE(payload.len <= PLUNG_CONTROL_REQUEST_MAX);
+    REQUIRE(memchr(request.column, '\0', sizeof(request.column)) != NULL);
+    REQUIRE(proof.len ==
+            ((request.op == (uint8_t)PLUNG_CONTROL_STATUS) ? 0U : PLUNG_CONTROL_PROOF_LEN));
+  }
+}
+
+static void read_answer(plung_bytes_t payload) {
+  plung_control_answer_t answer;
+  plung_control_column_t *columns;
+  plung_control_failed_t *failed;
+  plung_buf_t out;
+  size_t i;
+
+  if (plung_control_answer_decode(payload, &answer) != PLUNG_OK) {
+    return;
+  }
+  out.cap = PLUNG_CONTROL_ANSWER_MAX(answer.column_count, answer.failed_count);
+  out.len = 0U;
+  out.ptr = (uint8_t *)malloc(out.cap);
+  columns = (plung_control_column_t *)calloc(answer.column_count + 1U, sizeof(*columns));
+  failed = (plung_control_failed_t *)calloc(answer.failed_count + 1U, sizeof(*failed));
+  if (out.ptr != NULL && columns != NULL && failed != NULL) {
+    for (i = 0U; i < answer.column_count; i++) {
+      REQUIRE(plung_control_next_column(&answer.columns, &columns[i]));
+    }
+    for (i = 0U; i < answer.failed_count; i++) {
+      REQUIRE(plung_control_next_failed(&answer.failed, &failed[i]));
+      REQUIRE(failed[i].column < answer.column_count);
+    }
+    REQUIRE(answer.columns.len == 0U && answer.failed.len == 0U);
+    REQUIRE(plung_control_answer_encode(&answer, columns, failed, &out) == PLUNG_OK);
+    REQUIRE(out.len == payload.len && memcmp(out.ptr, payload.ptr, out.len) == 0);
+  }
+  free(out.ptr);
+  free(columns);
+  free(failed);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   stream_t in;
   cutter_t cutter;
@@ -203,5 +252,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   REQUIRE(parse(&in, cutter.state) == parse(&in, 0U));
   converse(&in, cutter, 0);
   converse(&in, cutter, 1);
+  read_request(plung_bytes(in.data, in.size));
+  read_answer(plung_bytes(in.data, in.size));
   return 0;
 }

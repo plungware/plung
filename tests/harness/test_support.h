@@ -57,6 +57,8 @@ int pt_client_send_frame(pt_client_t *client, uint8_t type, const uint8_t *paylo
 int pt_client_recv(pt_client_t *client, plung_frame_view_t *out);
 /* HELLO [1.0, 1.0] and AUTH. Returns 0 once AUTH_OK arrived. */
 int pt_client_login(pt_client_t *client, const uint8_t token[32]);
+/* The same with HELLO [1.0, newest], such as PLUNG_VER(1, 1). */
+int pt_client_login_up_to(pt_client_t *client, const uint8_t token[32], uint16_t newest);
 void pt_client_close(pt_client_t *client);
 /* Close with a TCP reset instead of an orderly shutdown. */
 void pt_client_reset(pt_client_t *client);

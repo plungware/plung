@@ -4,6 +4,7 @@
 #include <plung/plung_auditor.h>
 #include <plung/plung_auth.h>
 #include <plung/plung_bytes.h>
+#include <plung/plung_control.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_db.h>
 #include <plung/plung_engine.h>
@@ -57,10 +58,14 @@ static void on_point(void *user, plung_engine_point_t point) {
 
   plung_mutex_lock(&gate->mutex);
   if (gate->armed && point == gate->point) {
-    gate->arrived = 1;
-    plung_cond_broadcast(&gate->changed);
-    while (gate->arrived) {
-      plung_cond_wait(&gate->changed, &gate->mutex);
+    if (gate->skip > 0) {
+      gate->skip--;
+    } else {
+      gate->arrived = 1;
+      plung_cond_broadcast(&gate->changed);
+      while (gate->arrived) {
+        plung_cond_wait(&gate->changed, &gate->mutex);
+      }
     }
   }
   plung_mutex_unlock(&gate->mutex);
@@ -70,6 +75,12 @@ void pt_gate_arm(pt_gate_t *gate, plung_engine_point_t point) {
   plung_mutex_lock(&gate->mutex);
   gate->point = point;
   gate->armed = 1;
+  plung_mutex_unlock(&gate->mutex);
+}
+
+void pt_gate_skip(pt_gate_t *gate, int times) {
+  plung_mutex_lock(&gate->mutex);
+  gate->skip = times;
   plung_mutex_unlock(&gate->mutex);
 }
 
@@ -261,6 +272,12 @@ int pt_server_connect(const pt_server_t *server, pt_client_t *client) {
                                                                     : -1;
 }
 
+int pt_server_connect_newest(const pt_server_t *server, pt_client_t *client) {
+  return (pt_client_connect(client, server->port, NULL, NULL) == 0)
+             ? pt_client_login_up_to(client, token, PLUNG_PROTO_MAX)
+             : -1;
+}
+
 /* ---- client ---- */
 
 static void take_first_value(const plung_frame_view_t *frame, pt_result_t *result) {
@@ -430,4 +447,57 @@ int pt_query(pt_client_t *client, const char *sql, const char *map, const plung_
 
 int pt_run(pt_client_t *client, const char *sql, pt_result_t *result) {
   return pt_query(client, sql, "", NULL, 0U, result);
+}
+
+/* ---- re-encryption ---- */
+
+int pt_control_send(pt_client_t *client, plung_bytes_t payload, pt_job_t *job) {
+  plung_frame_view_t frame;
+  size_t i;
+
+  memset(job, 0, sizeof(*job));
+  if (pt_client_send_frame(client, (uint8_t)PLUNG_MSG_CONTROL, payload.ptr, payload.len) != 0 ||
+      pt_client_recv(client, &frame) != 1 || frame.type != (uint8_t)PLUNG_MSG_CONTROL_ANSWER ||
+      plung_control_answer_decode(plung_bytes(frame.payload, frame.payload_len), &job->answer) !=
+          PLUNG_OK ||
+      job->answer.column_count > PT_JOB_COLUMNS ||
+      job->answer.failed_count > PLUNG_CONTROL_FAILED_MAX) {
+    return -1;
+  }
+  for (i = 0U; i < job->answer.column_count; i++) {
+    (void)plung_control_next_column(&job->answer.columns, &job->columns[i]);
+  }
+  for (i = 0U; i < job->answer.failed_count; i++) {
+    (void)plung_control_next_failed(&job->answer.failed, &job->failed[i]);
+  }
+  return 0;
+}
+
+int pt_job_status(pt_client_t *client, pt_job_t *job) {
+  static const uint8_t status = (uint8_t)PLUNG_CONTROL_STATUS;
+  return pt_control_send(client, plung_bytes(&status, 1U), job);
+}
+
+int pt_control(pt_client_t *client, const plung_control_request_t *request, pt_job_t *job) {
+  uint8_t bytes[PLUNG_CONTROL_REQUEST_MAX];
+  plung_buf_t out = plung_buf(bytes, sizeof(bytes));
+  plung_crypto_key_t key;
+
+  if (plung_policy_auth_key(pt_master_key, &key) != PLUNG_OK || pt_job_status(client, job) != 0 ||
+      plung_control_request_encode(request, &key, job->answer.challenge, &out) != PLUNG_OK ||
+      pt_control_send(client, plung_bytes(out.ptr, out.len), job) != 0) {
+    return -1;
+  }
+  return job->answer.result;
+}
+
+int pt_job_wait(pt_client_t *client, pt_job_t *job) {
+  const uint64_t limit = plung_now_ms() + 5U * (uint64_t)PT_WAIT_LIMIT_MS;
+
+  do {
+    if (pt_job_status(client, job) != 0) {
+      return -1;
+    }
+  } while (job->answer.state == (uint8_t)PLUNG_JOB_RUNNING && plung_now_ms() < limit);
+  return (job->answer.state != (uint8_t)PLUNG_JOB_RUNNING) ? 0 : -1;
 }

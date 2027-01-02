@@ -17,10 +17,19 @@
 extern "C" {
 #endif
 
+/** What a change did to stored values. */
+typedef struct plung_policy_rewritten {
+  uint64_t values; /**< values that were encrypted */
+  uint64_t bytes;  /**< bytes they have now */
+} plung_policy_rewritten_t;
+
 /** Several changes that belong together. */
 typedef struct plung_policy_change {
   const plung_policy_entry_t *entries; /**< new rules; see plung_policy_change_apply() */
   size_t count;                        /**< number of rules */
+  /** Receives how much was rewritten, if it is not NULL and the change
+   * succeeds. */
+  plung_policy_rewritten_t *rewritten;
 } plung_policy_change_t;
 
 /**

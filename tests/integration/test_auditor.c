@@ -433,7 +433,7 @@ static void fail_statements(void *arg) {
  * verifies, and the next daemon goes on from there. */
 static void test_daemon(void) {
   plung_policy_entry_t rule = pt_rule("hidden.secret", PLUNG_MODE_RANDOM);
-  plung_policy_change_t change = {&rule, 1U};
+  plung_policy_change_t change = {&rule, 1U, NULL};
   pt_thread_t *threads[6];
   uint64_t expected[PT_EVENT_KINDS] = {0U};
   uint64_t all = 0U;

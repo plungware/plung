@@ -21,11 +21,13 @@ plung_add_unit_test(test_ring)
 plung_add_unit_test(test_auth)
 plung_add_unit_test(test_conn)
 plung_add_unit_test(test_constant_time)
+plung_add_unit_test(test_control)
 foreach(_plung_test IN ITEMS test_error_frame test_wire test_frame test_ring test_auth test_conn
     test_constant_time)
   target_link_libraries(${_plung_test} PRIVATE plung_transport)
 endforeach()
 target_link_libraries(test_auth PRIVATE plung_test_support)
+target_link_libraries(test_control PRIVATE plung_test_db)
 
 if(WIN32)
   plung_add_unit_test(test_service_win)

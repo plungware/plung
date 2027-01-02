@@ -174,6 +174,12 @@ instead of answering wrongly. In `data.db` neither value can be read.
 
 ### Not released yet
 
+- `plungctl rotate --reencrypt` lets the daemon
+  [encrypt old values again](docs/installation.md#encrypt-old-values-again) after a key
+  change, while applications go on. `--dry-run`, `--status` and `--stop` belong to it.
+- Protocol version 1.1, with two messages that only `plungctl` uses. SDKs for version 1.0
+  work as before.
+- Audit event `ROTATE_REENCRYPT`.
 - Fixed: a statement that arrived at the moment its transaction passed a time limit
   never got an answer, and the client waited until it gave up. It gets
   `TXN_ROLLED_BACK` now, as documented. v1.0.0 has this fault.

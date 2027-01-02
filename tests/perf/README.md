@@ -2,8 +2,8 @@
 
 What the reactor and the pool of workers do under pressure (roadmap
 [phase 6](../../docs/v1/roadmap/phase-6-hardening-and-conformance.md)). CTest
-runs all of it: `perf.test_isolation`, `perf.test_load` and `perf.baseline`.
-The two tests assert, the baseline only measures.
+runs all of it: `perf.test_isolation`, `perf.test_load`, `perf.test_rotation` and
+`perf.baseline`. The tests assert, the baseline only measures.
 
 No test waits for time to pass. Clients meet at a barrier, results are known to
 run because their rows arrive, and the only limits are far above any normal
@@ -15,6 +15,7 @@ value: a check that depended on the speed of the machine would be a flaky test.
 | --- | --- |
 | `test_isolation.c` | A result without an end takes exactly one worker. The other clients keep their latency (p99 under a generous bound, 200 requests read and written while a stream runs), every stream goes on, and with as many streams as workers the daemon still answers and drops the slowest stream instead of wedging. |
 | `test_load.c` | 32 clients against 4–8 workers: every request gets its own answer (never the answer of another client), memory stays under a bound that grows only with the number of connections, a client that sends without reading cannot stall the others, a busy writer makes the others retry without losing their writes, a full connection table makes the next client wait, and a guessing attacker is rate-limited without touching the clients that are logged in. |
+| `test_rotation.c` | While the daemon encrypts a column again, clients that write keep their latency (p99 under a generous bound), none of their writes fails, and the job comes to its end. It also prints the numbers below. |
 | `baseline.c` | Nothing. It prints the table below. |
 
 ## The numbers of `plung_baseline`
@@ -48,6 +49,28 @@ regresses is the shape of the table, so compare with tolerance, not equality.
 The shape worth remembering: sixteen clients multiply the small reads by about
 four (the workers), a large decrypting read is bound by the one worker that
 computes it, and p99 grows where statements queue behind that worker.
+
+## Clients next to a re-encryption
+
+```sh
+test_rotation [ROWS]     # default 5000
+```
+
+Each client writes one encrypted value after the other while the daemon gives all rows
+a new key ([v1.1.0](../../docs/v1.1.0/reencrypt.md)). Same system and options, 100 000
+rows, medians of three runs:
+
+| | clients | per second | p50 us | p99 us |
+| --- | ---: | ---: | ---: | ---: |
+| without the job | 1 | 1 716 | 446 | 1 258 |
+| next to the job | 1 | 1 819 | 281 | 3 023 |
+| without the job | 16 | 10 258 | 1 177 | 13 672 |
+| next to the job | 16 | 7 468 | 1 107 | 20 066 |
+
+The job rewrites about 50 000 values per second, alone and next to the clients. Single
+writes waited for up to 100 ms, without the job for up to 50 ms. The bound for release
+gate 5 is that most writes do not notice the job, and that p99 stays below twice the
+p99 without it or below 5 ms.
 
 ## The numbers of the Python SDK
 

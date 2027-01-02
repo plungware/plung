@@ -23,6 +23,7 @@
 #include <plung/plung_wire.h>
 
 #include "engine_impl.h"
+#include "reencrypt.h"
 
 #include <sqlite3.h>
 
@@ -291,6 +292,19 @@ static int commit(const runner_t *runner, plung_fault_t *fault) {
     return rc;
   }
   return PLUNG_OK;
+}
+
+int run_begin(runner_t *runner, const plung_policy_t **policy, plung_fault_t *fault) {
+  return begin(runner, policy, fault);
+}
+
+void run_release(const runner_t *runner) { release(runner); }
+
+void run_end(const runner_t *runner, const plung_policy_t *policy) {
+  rollback(runner);
+  if (policy != NULL) {
+    release(runner);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -674,10 +688,32 @@ static int serve_exec(runner_t *runner, plung_stmt_class_t kind, execution_t *ru
   }
 }
 
+/* A request of plungctl. It has nothing to do with a transaction. */
+static int serve_control(runner_t *runner, frame_list_t *reply, plung_fault_t *fault) {
+  const session_t *session = runner->session;
+  plung_buf_t answer = plung_buf(NULL, 0U);
+  int rc = reencrypt_control(runner, plung_bytes(session->payload, session->payload_len), &answer);
+
+  if (rc == PLUNG_ERR_FORMAT) {
+    (void)fail(fault, PLUNG_ERR_INTERNAL, "malformed CONTROL");
+    fault->fatal = 1;
+    return rc;
+  }
+  if (rc == PLUNG_OK &&
+      add_reply(reply, PLUNG_MSG_CONTROL_ANSWER, plung_bytes(answer.ptr, answer.len)) != 0) {
+    rc = PLUNG_ERR_NOMEM;
+  }
+  plung_free(answer.ptr);
+  return (rc == PLUNG_OK) ? rc : fail(fault, PLUNG_ERR_INTERNAL, "out of memory");
+}
+
 static int serve(runner_t *runner, execution_t *run, frame_list_t *reply, plung_fault_t *fault) {
   session_t *session = runner->session;
   const handle_t *handle;
 
+  if (session->type == (uint8_t)PLUNG_MSG_CONTROL) {
+    return serve_control(runner, reply, fault);
+  }
   if (session->type == (uint8_t)PLUNG_MSG_PREPARE) {
     return (session->txn == TXN_ACTIVE) ? serve_in_txn(runner, PLUNG_STMT_READ, run, reply, fault)
                                         : serve_read(runner, run, reply, fault);

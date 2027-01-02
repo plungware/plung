@@ -25,7 +25,7 @@ from test_daemon import Client, encode
 ALL_CODES = set(range(1, 13))
 # ENCRYPT_FAIL cannot be caused from outside; test_encrypt_fail() in
 # integration/test_auditor.c does the same for it.
-ALL_EVENTS = set(range(1, 12)) - {6}
+ALL_EVENTS = set(range(1, 13)) - {6}
 QUEUE = 10000
 
 
@@ -267,6 +267,25 @@ def use_plungctl(setup, watch, canary):
     assert watch.ctl("rotate", "--check", *other) == 4
     assert watch.ctl("audit", "--verify", "--database", copy) == 4
     assert watch.ctl("doctor", "--restore", *store, "--from", copy) == 4
+    reencrypt(setup, watch, canary)
+
+
+def reencrypt(setup, watch, canary):
+    """The job of the daemon, with values that it cannot decrypt."""
+    store = setup.store
+    setup.sql(f"INSERT INTO people(ssn) VALUES ('{canary}')")
+    assert watch.ctl("rotate", "--reencrypt", "--dry-run", *store) == 0
+    with Daemon(setup) as daemon:
+        ask = ["--token-file", setup.token_file, "--port", daemon.port]
+        start = ["rotate", "--reencrypt", *ask, "--master-key-file", setup.key_file]
+        assert watch.ctl(*start, "--column", f"people.{canary.lower()}") == 1
+        assert watch.ctl(*start, "--max-rows-per-second", canary) == 2
+        assert watch.ctl(*start, "--include-deterministic") == 0
+        while (code := watch.ctl("rotate", "--status", *ask)) == 0:
+            pass  # ends with the value that is not encrypted
+        assert code == 4
+        assert watch.ctl("rotate", "--stop", *ask, "--master-key-file", setup.key_file) == 1
+        watch.finish(daemon)
 
 
 @pytest.fixture

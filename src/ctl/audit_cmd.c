@@ -120,6 +120,11 @@ static void print_number(const char *name, uint64_t value) {
   }
 }
 
+static const char *phase_name(uint8_t phase) {
+  static const char *const names[] = {"unknown", "started", "finished", "stopped", "failed"};
+  return (phase < sizeof(names) / sizeof(names[0])) ? names[phase] : names[0];
+}
+
 static int print_entry(void *user, const plung_audit_entry_t *entry) {
   const plung_event_t *event = &entry->event;
 
@@ -144,6 +149,9 @@ static int print_entry(void *user, const plung_audit_entry_t *entry) {
     (void)printf(" algo=%s", ctl_algo_name(event->algo));
   }
   print_number("ciphertext_bytes", event->ct_len);
+  if (event->kind == PLUNG_EVENT_ROTATE_REENCRYPT) {
+    (void)printf(" phase=%s", phase_name(event->phase));
+  }
   print_number("count", event->count);
   print_number("deleted_through", entry->dropped_through);
   (void)fputs(" hash=", stdout);

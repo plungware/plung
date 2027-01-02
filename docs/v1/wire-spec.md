@@ -89,6 +89,9 @@ HELLO ──► AUTH ──► PREPARE ──► EXEC ──► ROWS* ──► 
 | `0x09` | `CLOSE` | C→S |
 | `0x0A` | `ERR` | S→C |
 
+Version 1.1 of the protocol adds two messages for `plungctl`, see
+[control.md](../v1.1.0/control.md). An SDK does not need them.
+
 ## 5. Tagged Type System
 
 Every value on the wire is `tag(u8) + body`. Tags:

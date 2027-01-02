@@ -510,7 +510,7 @@ static void test_columns_of_kept_statements(void) {
 static void test_handles(void) {
   static uint32_t ids[PLUNG_STMT_CACHE_CAP + 1U];
   plung_policy_entry_t rule = pt_rule("people.note", PLUNG_MODE_PLAINTEXT);
-  plung_policy_change_t change = {&rule, 1U};
+  plung_policy_change_t change = {&rule, 1U, NULL};
   pt_client_t client;
   pt_client_t other;
   pt_result_t result;
@@ -932,7 +932,7 @@ static void test_policy_change_under_load(void) {
   }
   for (i = 0U; i < POLICY_CHANGES; i++) {
     plung_policy_entry_t rules[2];
-    plung_policy_change_t change = {rules, 2U};
+    plung_policy_change_t change = {rules, 2U, NULL};
 
     /* A keyring has room for 64 keys, so do not make new ones each time. */
     rules[0] = pt_rule("people.ssn", modes[i % 3U]);
@@ -956,7 +956,7 @@ static void test_policy_change_under_load(void) {
 /* Exit criterion 7, with a client watching. */
 static void test_failed_change(void) {
   plung_policy_entry_t rules[2];
-  plung_policy_change_t change = {rules, 2U};
+  plung_policy_change_t change = {rules, 2U, NULL};
   pt_client_t client;
   pt_result_t result;
 
@@ -1009,7 +1009,7 @@ static void check_wal_forgets(const char *text) {
  * The next start empties it. */
 static void test_wal_is_emptied(void) {
   plung_policy_entry_t rule = pt_rule("plain.b", PLUNG_MODE_RANDOM);
-  plung_policy_change_t change = {&rule, 1U};
+  plung_policy_change_t change = {&rule, 1U, NULL};
   sqlite3 *db = NULL;
 
   setup();
@@ -1060,7 +1060,7 @@ static void test_refused_row_in_transaction(void) {
 static void test_change_and_transaction(void) {
   plung_engine_limits_t limits = {0U, 60000U, 60000U, 300U, 0U};
   plung_policy_entry_t rule = pt_rule("plain.b", PLUNG_MODE_RANDOM);
-  plung_policy_change_t change = {&rule, 1U};
+  plung_policy_change_t change = {&rule, 1U, NULL};
   pt_client_t client;
 
   setup();
@@ -1114,7 +1114,7 @@ static void check_event(plung_event_kind_t kind, unsigned int count, const char 
 
 static void test_events(void) {
   plung_policy_entry_t rule = pt_rule("plain.b", PLUNG_MODE_RANDOM);
-  const plung_policy_change_t change = {&rule, 1U};
+  const plung_policy_change_t change = {&rule, 1U, NULL};
   plung_event_t event;
   pt_client_t client;
   pt_result_t result;

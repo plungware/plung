@@ -31,8 +31,18 @@ typedef enum plung_event_kind {
   PLUNG_EVENT_ROTATE_CHECK,    /**< plungctl looked for old keys */
   PLUNG_EVENT_ROTATE_RETIRE,   /**< plungctl removed a key */
   PLUNG_EVENT_AUDIT_OVERFLOW,  /**< events or old entries of the audit log were dropped */
-  PLUNG_EVENT_RATE_LIMITED     /**< failed attempts have just blocked authentication */
+  PLUNG_EVENT_RATE_LIMITED,    /**< failed attempts have just blocked authentication */
+  PLUNG_EVENT_ROTATE_REENCRYPT /**< work on the values of a column began or ended; see `phase` */
 } plung_event_kind_t;
+
+/** What ROTATE_REENCRYPT reports. */
+typedef enum plung_event_phase {
+  PLUNG_PHASE_NOT_KNOWN = 0, /**< not such an event */
+  PLUNG_PHASE_STARTED = 1,   /**< the work on the column began */
+  PLUNG_PHASE_FINISHED = 2,  /**< every value has the key */
+  PLUNG_PHASE_STOPPED = 3,   /**< stopped on request or with the daemon */
+  PLUNG_PHASE_FAILED = 4     /**< ended with values left under old keys, or by a failure */
+} plung_event_phase_t;
 
 /** One event with what is known about it. */
 typedef struct plung_event {
@@ -43,6 +53,7 @@ typedef struct plung_event {
   uint64_t key_id;                 /**< DEK; 0 = not known */
   size_t ct_len;                   /**< length of the ciphertext blob in bytes; 0 = not known */
   uint64_t count;                  /**< values or events this is about; 0 = not known */
+  uint8_t phase;                   /**< plung_event_phase_t */
   char column[PLUNG_AAD_MAX + 1u]; /**< "table.column"; empty = not known */
 } plung_event_t;
 
