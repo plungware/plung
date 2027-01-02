@@ -6,6 +6,7 @@
  * Clients start together at a barrier, and every check is about what was
  * answered, never about how fast.
  */
+#include <plung/plung_address.h>
 #include <plung/plung_auth.h>
 #include <plung/plung_crypto.h>
 #include <plung/plung_engine.h>
@@ -39,6 +40,9 @@
  * and one that it is sending, a request, and the statements with what belongs to
  * them. The client is in this process, too, with its own buffer. */
 #define CONNECTION_MAX (KIB * 384U)
+/* Both ends of a named pipe have two buffers of 64 KiB. Those of a socket belong to
+ * the system. */
+#define PIPE_ENDS_MAX (KIB * 256U)
 /* The threads with the rows they are working on, whatever the number of
  * connections. */
 #define ENGINE_MAX (4U * MIB)
@@ -59,10 +63,12 @@ static void stop(void) {
 /* `idle` is what the daemon had without connections. */
 static void check_memory(size_t idle, const char *what, size_t connections) {
   const size_t peak = pf_alloc_peak() - idle;
+  const size_t each =
+      CONNECTION_MAX + ((pt_transport() == PLUNG_TRANSPORT_PIPE) ? PIPE_ENDS_MAX : 0U);
 
   (void)printf("%s: %u KiB at most for %u connections\n", what, (unsigned int)(peak / KIB),
                (unsigned int)connections);
-  PT_CHECK(peak < ENGINE_MAX + connections * CONNECTION_MAX);
+  PT_CHECK(peak < ENGINE_MAX + connections * each);
 }
 
 /* ---- many clients ---- */
@@ -188,33 +194,60 @@ static void test_many_clients(uint32_t workers) {
 typedef struct sender {
   pt_client_t client;
   uint32_t id;
-  int failed;
+  uint32_t sent; /* whole requests */
+  uint8_t frame[PIECE + 64U];
+  size_t len;
+  size_t off;
 } sender_t;
 
-/* Sends far more than all buffers hold, in both directions: each answer has the
- * text of its request. */
-static void send_all(void *arg) {
-  sender_t *sender = (sender_t *)arg;
+static void next_request(sender_t *sender) {
   char text[PIECE + 1U];
-  uint32_t i;
+  plung_value_t params[2];
 
   memset(text, 'x', sizeof(text));
   text[PIECE] = '\0';
-  for (i = 0U; i < PIPELINED && !sender->failed; i++) {
-    plung_value_t params[2];
-
-    params[0] = pt_int((int64_t)i);
-    params[1] = pt_text(text);
-    sender->failed = pt_send_exec(&sender->client, sender->id, params, 2U) != 0;
+  params[0] = pt_int((int64_t)sender->sent);
+  params[1] = pt_text(text);
+  sender->len = pt_make_exec(sender->id, params, 2U, sender->frame, sizeof(sender->frame));
+  sender->off = 0U;
+  if (sender->len == 0U) {
+    pt_give_up();
   }
 }
 
+static void request_sent(sender_t *sender) {
+  sender->sent++;
+  sender->len = 0U;
+  sender->off = 0U;
+}
+
+/* Send what goes out without waiting. */
+static void send_more(sender_t *sender) {
+  while (sender->sent < PIPELINED) {
+    size_t taken;
+
+    if (sender->len == 0U) {
+      next_request(sender);
+    }
+    taken = pt_client_send_some(&sender->client, sender->frame + sender->off,
+                                sender->len - sender->off);
+    if (taken == 0U) {
+      return;
+    }
+    sender->off += taken;
+    if (sender->off == sender->len) {
+      request_sent(sender);
+    }
+  }
+}
+
+/* All requests together are far more than all buffers hold, in both directions. A
+ * stream belongs to one thread, so the same thread sends and receives. */
 static void test_pipelining(void) {
   const size_t at_start = pf_alloc_used();
   size_t idle;
   sender_t sender;
   pt_client_t other;
-  pt_thread_t *thread;
   pt_result_t result;
   uint32_t wrong = 0U;
   uint32_t i;
@@ -226,21 +259,24 @@ static void test_pipelining(void) {
   PT_CHECK_EQ_INT(0, pt_server_connect(&server, &sender.client));
   PT_CHECK_EQ_INT(0, pt_server_connect(&server, &other));
   sender.id = pt_prepare(&sender.client, "SELECT ?, ?", "", &result);
-  thread = pt_thread_start(send_all, &sender);
-  if (thread == NULL) {
-    pt_give_up();
-  }
-  /* Meanwhile the others are served. */
+  /* While this client does not read, the others are served. */
   for (i = 0U; i < 200U; i++) {
+    send_more(&sender);
     PT_CHECK_EQ_INT(0, pt_run(&other, "SELECT 1", &result));
   }
+  PT_CHECK(sender.sent < PIPELINED);
   /* Every answer, in the order of the requests. */
   for (i = 0U; i < PIPELINED; i++) {
+    send_more(&sender);
+    if (sender.sent == i) {
+      /* No request is on its way, so wait until this one is. */
+      PT_CHECK_EQ_INT(
+          0, pt_client_send(&sender.client, sender.frame + sender.off, sender.len - sender.off));
+      request_sent(&sender);
+    }
     pt_receive(&sender.client, &result);
     wrong += (result.error != 0 || result.number != (int64_t)i) ? 1U : 0U;
   }
-  pt_thread_join(thread);
-  PT_CHECK_EQ_INT(0, sender.failed);
   PT_CHECK_EQ_INT(0, wrong);
   check_memory(idle, "requests without reading", 2U);
   pt_client_close(&sender.client);
@@ -329,6 +365,8 @@ static void test_busy_writer(void) {
 static void test_all_connections_taken(void) {
   enum { MOST = PLUNG_REACTOR_DEFAULT_CONNECTIONS };
   static const uint8_t range[4] = {1, 0, 1, 0};
+  /* Over TLS nothing can be sent before the daemon has taken the connection. */
+  const int sends_early = pt_transport() != PLUNG_TRANSPORT_TLS;
   pt_client_t clients[MOST];
   pt_client_t late;
   plung_frame_view_t frame;
@@ -341,12 +379,17 @@ static void test_all_connections_taken(void) {
     PT_CHECK_EQ_INT(0, pt_server_connect(&server, &clients[i]));
   }
   PT_CHECK_EQ_INT(0, pt_client_connect(&late, &server.address, NULL, NULL));
-  PT_CHECK_EQ_INT(0, pt_client_send_frame(&late, PLUNG_MSG_HELLO, range, sizeof(range)));
+  if (sends_early) {
+    PT_CHECK_EQ_INT(0, pt_client_send_frame(&late, PLUNG_MSG_HELLO, range, sizeof(range)));
+  }
   for (i = 0; i < MOST; i++) {
     PT_CHECK_EQ_INT(0, pt_run(&clients[i], "SELECT 1", &result));
   }
   PT_CHECK_EQ_INT(MOST, pt_server_events(&server, PLUNG_EVENT_AUTH_OK, &event));
   pt_client_close(&clients[0]);
+  if (!sends_early) {
+    PT_CHECK_EQ_INT(0, pt_client_send_frame(&late, PLUNG_MSG_HELLO, range, sizeof(range)));
+  }
   PT_CHECK_EQ_INT(1, pt_client_recv(&late, &frame));
   PT_CHECK_EQ_INT(PLUNG_MSG_HELLO, frame.type);
   pt_client_close(&late);

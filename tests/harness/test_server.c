@@ -413,15 +413,34 @@ uint32_t pt_prepare(pt_client_t *client, const char *sql, const char *map, pt_re
   return (result->error == 0) ? result->stmt_id : 0U;
 }
 
-int pt_send_exec(pt_client_t *client, uint32_t id, const plung_value_t *params, size_t count) {
+static pt_message_t *exec_message(uint32_t id, const plung_value_t *params, size_t count) {
   pt_message_t *message = new_message();
   size_t i;
-  int rc;
 
   pt_add_u32(message, id);
   for (i = 0U; i < count; i++) {
     pt_add_value(message, params[i]);
   }
+  return message;
+}
+
+size_t pt_make_exec(uint32_t id, const plung_value_t *params, size_t count, uint8_t *frame,
+                    size_t size) {
+  pt_message_t *message = exec_message(id, params, count);
+  const size_t len = PLUNG_FRAME_OVERHEAD + message->len;
+
+  if (len <= size) {
+    plung_frame_put_head((uint8_t)PLUNG_MSG_EXEC, frame, message->len);
+    memcpy(frame + PLUNG_FRAME_OVERHEAD, message->bytes, message->len);
+  }
+  free(message);
+  return (len <= size) ? len : 0U;
+}
+
+int pt_send_exec(pt_client_t *client, uint32_t id, const plung_value_t *params, size_t count) {
+  pt_message_t *message = exec_message(id, params, count);
+  int rc;
+
   rc = pt_client_send_frame(client, (uint8_t)PLUNG_MSG_EXEC, message->bytes, message->len);
   free(message);
   return rc;

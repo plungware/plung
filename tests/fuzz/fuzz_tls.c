@@ -27,6 +27,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define EDITS_MAX 16U
@@ -64,6 +65,11 @@ static plung_tls_context_t *contexts[2];
 
 static plung_bytes_t text(const char *pem) { return plung_bytes(pem, strlen(pem)); }
 
+static void remove_contexts(void) {
+  contexts[PLUNG_TLS_SERVER]->ops->destroy(contexts[PLUNG_TLS_SERVER]);
+  contexts[PLUNG_TLS_CLIENT]->ops->destroy(contexts[PLUNG_TLS_CLIENT]);
+}
+
 static void prepare(void) {
   static pt_pki_t pki;
 
@@ -79,6 +85,7 @@ static void prepare(void) {
               PLUNG_OK);
       REQUIRE(plung_tls_context_create(PLUNG_TLS_CLIENT, &client, &contexts[PLUNG_TLS_CLIENT]) ==
               PLUNG_OK);
+      REQUIRE(atexit(remove_contexts) == 0);
     }
   }
 }

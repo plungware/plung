@@ -183,6 +183,9 @@ They run with the real crypto in the presets `openssl-asan-ubsan` and
 `openssl-tsan`; `openssl-debug` is the build for valgrind. All three need
 `VCPKG_ROOT`.
 
+`tests/tsan.supp` and `tests/valgrind.supp` list the reports that are wrong, each
+with its reason. They are only for code of others, never for plung's own.
+
 Zero sanitizer findings are required to merge
 ([release-clearance gate 6](v1/release-clearance.md)).
 

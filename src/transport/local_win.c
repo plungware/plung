@@ -13,6 +13,8 @@
  * An end whose operations the system has not given back yet outlives its
  * closing; whichever of the two threads is the last one frees it.
  */
+#ifdef _WIN32
+
 #include <plung/plung_address.h>
 #include <plung/plung_alloc.h>
 #include <plung/plung_auth.h>
@@ -853,3 +855,5 @@ plung_open_result_t local_connect(const plung_connect_opts_t *opts, plung_stream
   *out = make_client(pipe, opts->wakeup);
   return (*out != NULL) ? PLUNG_OPEN_OK : PLUNG_OPEN_FAILED;
 }
+
+#endif /* _WIN32 */

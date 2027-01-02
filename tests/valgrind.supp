@@ -1,0 +1,13 @@
+# What valgrind reports although nothing is wrong.
+#
+# To look up the name of a group, glibc loads a library. What the loader of the
+# system allocates for it stays until the process ends. plung loads no libraries
+# itself.
+{
+   glibc_loads_a_library_to_look_up_a_group
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   ...
+   fun:dl_open_worker_begin
+   ...
+}

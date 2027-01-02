@@ -71,6 +71,11 @@ connection state machine did not change.
 16 server ends wait for clients. The next one is created before one is handed over, so the
 name always belongs to the daemon while it runs.
 
+Every end has two buffers of 64 KiB, one for each direction, because the system writes and
+reads them while an operation is pending. So a connection over a pipe takes 128 KiB more
+in the daemon than one over a socket, whose buffers belong to the system. Like all buffers
+of a connection, they never grow.
+
 #### Result of the spike
 
 | Question | Answer |

@@ -311,18 +311,31 @@ typedef struct account {
 
 /* Call body(path) in a process of another user. Returns what it returned. */
 static int run_as(const account_t *who, int (*body)(const char *path), const char *path) {
-  int status = -1;
-  const pid_t child = fork();
+  int result = -1;
+  int answer[2] = {-1, -1};
+  int status = 0;
+  pid_t child;
 
+  PT_CHECK_EQ_INT(0, pipe(answer));
+  child = fork();
   if (child == 0) {
-    if (setgroups((who->additional != 0U) ? 1U : 0U, &who->additional) != 0 ||
-        setgid(who->group) != 0 || setuid(who->user) != 0) {
-      _exit(99);
+    if (setgroups((who->additional != 0U) ? 1U : 0U, &who->additional) == 0 &&
+        setgid(who->group) == 0 && setuid(who->user) == 0) {
+      result = body(path);
     }
-    _exit(body(path));
+    if (write(answer[1], &result, sizeof(result)) != (ssize_t)sizeof(result)) {
+      _exit(1);
+    }
+    /* If it ended by itself, valgrind would count the memory of the parent as lost. */
+    for (;;) {
+      (void)pause();
+    }
   }
-  PT_CHECK(child > 0 && waitpid(child, &status, 0) == child);
-  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  PT_CHECK_EQ_INT(0, close(answer[1]));
+  PT_CHECK_EQ_INT((int)sizeof(result), read(answer[0], &result, sizeof(result)));
+  PT_CHECK_EQ_INT(0, close(answer[0]));
+  PT_CHECK(child > 0 && kill(child, SIGKILL) == 0 && waitpid(child, &status, 0) == child);
+  return result;
 }
 
 /* Returns the plung_open_result_t. */

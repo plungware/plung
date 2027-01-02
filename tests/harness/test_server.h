@@ -103,6 +103,10 @@ void pt_receive(pt_client_t *client, pt_result_t *result);
 uint32_t pt_prepare(pt_client_t *client, const char *sql, const char *map, pt_result_t *result);
 /* Send EXEC without waiting. Returns 0 or -1. */
 int pt_send_exec(pt_client_t *client, uint32_t id, const plung_value_t *params, size_t count);
+/* Write the frame of EXEC without sending it. Returns its length, or 0 if `size`
+ * is too small. */
+size_t pt_make_exec(uint32_t id, const plung_value_t *params, size_t count, uint8_t *frame,
+                    size_t size);
 void pt_exec(pt_client_t *client, uint32_t id, const plung_value_t *params, size_t count,
              pt_result_t *result);
 /* Prepare, execute and close. Returns result->error. */

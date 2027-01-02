@@ -4,6 +4,8 @@
  * with a token that lacks the rights of this one, so no second account is needed;
  * CI runs the daemon against a real one as well (tests/python/sdk/test_transports.py).
  */
+#ifdef _WIN32
+
 #include <plung/plung_address.h>
 #include <plung/plung_auth.h>
 #include <plung/plung_io.h>
@@ -356,3 +358,5 @@ int main(void) {
   plung_io_cleanup();
   return pt_report();
 }
+
+#endif /* _WIN32 */

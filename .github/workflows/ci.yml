@@ -639,11 +639,11 @@ jobs:
         run: >-
           ctest --test-dir build/${{ matrix.preset }} -E 'python\.|layout_check|openssl_boundary|openssl_is_static' --output-on-failure
           --overwrite MemoryCheckCommand=/usr/bin/valgrind
-          --overwrite "MemoryCheckCommandOptions=-q --fair-sched=yes --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99"
+          --overwrite "MemoryCheckCommandOptions=-q --suppressions=${{ github.workspace }}/tests/valgrind.supp --fair-sched=yes --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99"
           -T memcheck
       - name: Run the plung executables under valgrind memcheck
         env:
-          PLUNG_TEST_WRAPPER: valgrind -q --fair-sched=yes --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99
+          PLUNG_TEST_WRAPPER: valgrind -q --suppressions=${{ github.workspace }}/tests/valgrind.supp --fair-sched=yes --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99
         run: ctest --test-dir build/${{ matrix.preset }} -R '^python\.(daemon|ctl|canary)$' --no-tests=error --output-on-failure
       - name: Upload memcheck logs
         if: failure()

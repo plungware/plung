@@ -334,7 +334,13 @@ void pt_thread_join(pt_thread_t *thread) {
 
 static const char *chosen_transport;
 
-void pt_use_transport(int argc, char **argv) { chosen_transport = (argc > 1) ? argv[1] : NULL; }
+void pt_use_transport(int argc, char **argv) {
+  chosen_transport = (argc > 1) ? argv[1] : NULL;
+  if (pt_transport() == PLUNG_TRANSPORT_TLS) {
+    /* Now, before there are threads and before a test counts its memory. */
+    (void)pt_tls_context(PLUNG_TLS_CLIENT);
+  }
+}
 
 plung_transport_t pt_transport(void) {
   const char *name = chosen_transport;
@@ -409,8 +415,14 @@ int pt_local_address(plung_address_t *out) {
 
 #ifdef PLUNG_TEST_WITH_OPENSSL
 
+static plung_tls_context_t *contexts[2];
+
+static void remove_contexts(void) {
+  contexts[PLUNG_TLS_SERVER]->ops->destroy(contexts[PLUNG_TLS_SERVER]);
+  contexts[PLUNG_TLS_CLIENT]->ops->destroy(contexts[PLUNG_TLS_CLIENT]);
+}
+
 const plung_tls_context_t *pt_tls_context(plung_tls_role_t role) {
-  static plung_tls_context_t *contexts[2];
   static pt_pki_t pki;
 
   if (contexts[0] == NULL) {
@@ -426,7 +438,8 @@ const plung_tls_context_t *pt_tls_context(plung_tls_role_t role) {
         plung_bytes(pki.client.key, strlen(pki.client.key)), authority};
 
     if (plung_tls_context_create(PLUNG_TLS_SERVER, &server, &contexts[PLUNG_TLS_SERVER]) != 0 ||
-        plung_tls_context_create(PLUNG_TLS_CLIENT, &client, &contexts[PLUNG_TLS_CLIENT]) != 0) {
+        plung_tls_context_create(PLUNG_TLS_CLIENT, &client, &contexts[PLUNG_TLS_CLIENT]) != 0 ||
+        atexit(remove_contexts) != 0) {
       (void)fputs("FAIL: cannot make certificates\n", stderr);
       pt_give_up();
     }
