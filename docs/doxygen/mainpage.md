@@ -47,6 +47,8 @@ For people who change plung, review it or write an SDK for it.
 - [Reproducible builds](../reproducible-builds.md): how to build the same bytes again.
 - [Wire specification](../v1/wire-spec.md): the exact bytes on the wire.
 - [SDK integration model](../v1/integration.md): how an SDK has to be built.
+- [Re-encryption after a key change](../v1.1.0/README.md): its design, and the
+  [control messages](../v1.1.0/control.md) of protocol version 1.1.
 - [All v1 documents](../v1/README.md) and the [roadmap](../v1/roadmap/README.md).
 - [Contributing](../../CONTRIBUTING.md): rules for every change.
 
@@ -58,10 +60,9 @@ use an SDK that speaks the wire protocol.
 
 ### Proposals for later releases
 
-These describe planned work that v1.0.0 does not have. The [backlog](../backlog.md) has
+These describe planned work that v1.1.0 does not have. The [backlog](../backlog.md) has
 one line about each.
 
-- [v1.1.0](../v1.1.0/README.md): key rotation with re-encryption.
 - [v1.2.0](../v1.2.0/README.md): Unix domain sockets, named pipes and TLS.
 - [v1.3.0](../v1.3.0/README.md): deterministic encryption out of experimental.
 - [v1.4.0](../v1.4.0/README.md): Go, Node, Dart and PHP SDKs.

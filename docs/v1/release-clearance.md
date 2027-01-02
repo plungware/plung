@@ -105,25 +105,27 @@ v1 is cleared for release only when:
 2. Every SDK marked **IN v1** passes **Gate 5**.
 3. Nothing is waived. If a gate cannot pass, the gate is changed first, in a change of this document that is reviewed on its own.
 
+Every release of 1.x is cleared this way, and a minor version also by the gates of its own document, such as [v1.1.0](../v1.1.0/README.md#release-gates). The record of an older release is in this file at its tag.
+
 The record below is the sign-off. The release pipeline reads it from the tagged commit and publishes nothing without it (`check-clearance` in `.github/scripts/release-gate.sh`).
 
 ```text
 clearance record
-release: v1.0.0
-candidate: 633f1c42aa391bb58346f75381263603ec04ba2b
-gate 1: green | fajarbesari | 2027-01-02 | https://github.com/plungware/plung/actions/runs/53223729761/job/164820275830 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275975
-gate 2: green | fajarbesari | 2027-01-02 | https://github.com/plungware/plung/actions/runs/53223729761/job/164820275830 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275975 https://github.com/plungware/plung/actions/runs/53223729761/job/164820276005
-gate 3: green | fajarbesari | 2027-01-02 | https://github.com/plungware/plung/actions/runs/53223729761/job/164820275830 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275975 https://github.com/plungware/plung/actions/runs/53223729761/job/164825470041
-gate 4: green | fajarbesari | 2027-01-02 | https://github.com/plungware/plung/actions/runs/53223729761/job/164820275830 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275975 https://github.com/plungware/plung/actions/runs/53223729761/job/164820276133 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275890 https://github.com/plungware/plung/actions/runs/53223729761/job/164820276045 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275965
-gate 5: green | fajarbesari | 2027-01-02 | https://github.com/plungware/plung/actions/runs/53223729761/job/164820275899 https://github.com/plungware/plung/actions/runs/53223729761/job/164820276029 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275830 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275975 https://github.com/plungware/plung/actions/runs/53223729761/job/164825470041
-gate 6: green | fajarbesari | 2027-01-02 | https://github.com/plungware/plung/actions/runs/53223729761/job/164820276011 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275921 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275888 https://github.com/plungware/plung/actions/runs/53223729761/job/164820276005 https://github.com/plungware/plung/actions/runs/53223729761/job/164820276133 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275890 https://github.com/plungware/plung/actions/runs/53223729761/job/164820276045 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275965 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275940 https://github.com/plungware/plung/actions/runs/53223729761/job/164820276196 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275840 https://github.com/plungware/plung/actions/runs/53223729761/job/164820275981
-signed: fajarbesari | 2027-01-02
+release: open
+candidate: open
+gate 1: open
+gate 2: open
+gate 3: open
+gate 4: open
+gate 5: open
+gate 6: open
+signed: open
 end of record
 ```
 
 How to fill it in:
 
-- `release:` is the tag, `v1.0.0`. `candidate:` is the full commit that the gates were checked on. It has the version, the documentation and the notes of the release already.
+- `release:` is the tag, for example `v1.1.0`. `candidate:` is the full commit that the gates were checked on. It has the version, the documentation and the notes of the release already.
 - `gate N:` becomes `gate N: green | LOGIN | YYYY-MM-DD | URL`: who has checked the gate, when, and the evidence. Evidence is one or more links into this repository, separated by spaces, such as `https://github.com/plungware/plung/actions/runs/…`. A gate without evidence stays `open`.
 - `signed:` becomes `signed: LOGIN | YYYY-MM-DD`, when all six are green. Only the owner of the project signs.
 - The record has these eleven lines and no others. Put remarks outside of it.

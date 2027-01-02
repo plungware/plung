@@ -8,12 +8,12 @@
 /** Major version of the plung release line. */
 #define PLUNG_VERSION_MAJOR 1
 /** Minor version of the plung release line. */
-#define PLUNG_VERSION_MINOR 0
+#define PLUNG_VERSION_MINOR 1
 /** Patch version of the plung release line. */
 #define PLUNG_VERSION_PATCH 0
 
 /** Version of this source; changed for each release. */
-#define PLUNG_VERSION_STRING "1.0.0"
+#define PLUNG_VERSION_STRING "1.1.0"
 
 #ifdef __cplusplus
 extern "C" {

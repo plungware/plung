@@ -1,6 +1,6 @@
 # plung v1.1.0 — Key rotation with re-encryption
 
-> **Status: implemented, not released.** Decision 17 is accepted. The v1.0 documents
+> **Status: released in v1.1.0.** Decision 17 is accepted. The v1.0 documents
 > in [docs/v1](../v1/README.md) stay in force for everything else.
 
 ## Scope

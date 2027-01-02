@@ -4,8 +4,8 @@ This page checks the promises of the [security model](v1/security.md) against th
 code. For each promise it names the code that keeps it and the test that fails
 when it is broken. It also lists what plung does not protect against.
 
-The review was done by the project itself, before the first release. It does not replace
-one by somebody independent.
+The review was done by the project itself before v1.0.0, and extended for
+[what v1.1.0 adds](#what-v110-adds). It does not replace one by somebody independent.
 
 How to read it:
 
@@ -140,14 +140,14 @@ decimal number in its own types, as the [guide](python.md) explains.
 
 | Promise | Verdict and code | Test |
 | --- | --- | --- |
-| One writer | Holds. Only `writer_main` (`src/core/engine.c`) has a connection that can write, and it also runs policy changes and appends to the audit log. Readers are opened read-only. `plungctl` changes data only under an exclusive lock on the file. | `unit.test_statement`: `test_reader_cannot_write`; `integration.test_engine`: `test_transaction`, `test_change_and_transaction`, `test_mixed`; `integration.test_auditor`: `test_order`; `python.ctl`: `test_daemon_keeps_changes_away`, `test_change_keeps_the_daemon_away` |
+| One writer | Holds. Only the thread of `writer_main` (`src/core/engine.c`) uses connections that can write: one for clients, policy changes and the audit log, and one without triggers for re-encryption. Readers are opened read-only. `plungctl` changes data only under an exclusive lock on the file. | `unit.test_statement`: `test_reader_cannot_write`; `integration.test_engine`: `test_transaction`, `test_change_and_transaction`, `test_mixed`; `integration.test_auditor`: `test_order`; `python.ctl`: `test_daemon_keeps_changes_away`, `test_change_keeps_the_daemon_away` |
 | Readers see one policy (RCU) | Holds. `src/policy/registry.c` uses hazard pointers: a reader announces a snapshot and checks that it is still the current one; the writer frees a snapshot only when nobody has announced it. Publishing goes with the commit, and each transaction compares the version in the database with the snapshot. | `unit.test_registry`: `test_swap_under_readers`, `test_held`, `test_wiped`; `integration.test_engine`: `test_policy_change_under_load`, `test_failed_change`; both also under ThreadSanitizer |
 | A changed policy stops the daemon's work | Holds. Each row and the whole set with the keys are signed (`src/policy/policy_store.c`). Rows of an unknown kind are refused. | `unit.test_policy`: `test_every_byte`, `test_changed_rows`, `test_wrong_key`; `integration.test_engine`: `test_tampered_while_running`; the fuzz target `fuzz_policy_loader` |
 | Loopback only | Holds. `loopback_address` (`src/transport/plung_io.c`) knows two addresses and no other. On Windows nobody else can bind the port at the same time. | `integration.test_io`: `test_listener_is_loopback_and_exclusive`; `python.daemon`: `test_only_loopback_is_reachable`, `test_port_in_use` |
 | Nothing without the token | Holds. `on_auth` (`src/transport/plung_conn.c`) is the only way to the ready state. | `unit.test_conn`: `test_no_single_bit_mutation_authenticates`, `test_handshake_order` |
 | The token is compared in constant time | Holds. `plung_auth_verify` (`src/transport/plung_auth.c`) visits all 32 bytes. Only the length, which is no secret, ends it early. | `unit.test_constant_time`, when it runs under valgrind: it marks the token as undefined, and valgrind reports any branch that depends on it |
 | Other secret comparisons | Argued. Tags are compared by OpenSSL, signatures of the policy by `same_mac`, which is written like the token comparison. The key files are decoded without branches on valid characters. | results only |
-| No value, SQL or key in logs, events and errors | Holds. Error texts are literals, and `plung_error_format` accepts numbers only. An event has no field for a value. | `python.canary`, for all 12 error codes and, with `integration.test_auditor`: `test_encrypt_fail`, all 11 events; `unit.test_error_frame`: `test_messages_cannot_carry_strings`; `fuzz_sql_parser`, which knows every text |
+| No value, SQL or key in logs, events and errors | Holds. Error texts are literals, and `plung_error_format` accepts numbers only. An event has no field for a value. | `python.canary`, for all 12 error codes and, with `integration.test_auditor`: `test_encrypt_fail`, all 12 events; `unit.test_error_frame`: `test_messages_cannot_carry_strings`; `fuzz_sql_parser`, which knows every text |
 | Key files of others are refused | Holds. The checks look at the opened file, so it cannot be exchanged after them. Linux: no link, regular file, mode `0600`, own or root's. Windows: owner and every entry of the access list are checked, no link; besides the user, the system and administrators, only the account of a service named `plung` may be in the list. Content: exactly 44 characters. | `unit.test_key_file`; `unit.test_auth`: `test_load_refuses_bad_files`, `test_load_refuses_bad_content`; `python.daemon`: `test_refuses_missing_directory_and_readable_secret` |
 
 ## Memory-safety checklist
@@ -306,9 +306,30 @@ the same rights. This is the boundary of the security model.
   locked, not that they never reach a disk.
 - Permissions of directories (risk 4), and another program on the daemon's port (risk 9).
 
+## What v1.1.0 adds
+
+`plungctl rotate --reencrypt` is the first command that changes data through the running
+daemon. So there is a new way in, and a new job that rewrites stored values.
+
+| Promise | Verdict and code | Test |
+| --- | --- | --- |
+| The token is not enough to start or stop the job | Holds. Such a request needs an HMAC with a key that comes from the master key, over a random challenge that is used once (`src/transport/plung_control.c`, `reencrypt_control` in `src/core/reencrypt.c`). The comparison is written like the one of the token. | `integration.test_reencrypt`: `test_proof`; `unit.test_control`: `test_proof`; `python.ctl`: `test_who_may_start_it` |
+| A damaged request harms nothing | Holds. The sizes are checked before anything is used, and the connection is closed. | `unit.test_control`: `test_bad_requests`; `integration.test_reencrypt`: `test_malformed_control`; the fuzz target `fuzz_frame_parser` |
+| The job never writes plaintext or overwrites newer data | Holds. A value is replaced only if it is still the one that was read, under the same policy, and only by a new ciphertext (`store_batch`). | `integration.test_reencrypt`: `test_client_wins`, `test_under_load`, `test_policy_changes` |
+| A crash loses nothing | Holds. Each step is one transaction. | `integration.test_reencrypt`: `test_crash`; `python.ctl`: `test_reencryption_survives_kills` |
+| A value that fails verification stays as it was | Holds. It is counted and reported. | `integration.test_reencrypt`: `test_damaged_values` |
+
+**Accepted:** every client with the token can ask how the job is doing. The answer has
+names of columns, numbers, and the row numbers of values that cannot be decrypted. Such a
+client can read the tables anyway.
+
+One more defect was found and fixed: a statement that arrived at the moment its transaction
+passed a time limit never got an answer. Nothing was written wrongly, but the client waited
+until it gave up (`integration.test_engine`: `test_late_statement`).
+
 ## Results on GitHub
 
 The jobs for sanitizers, fuzzing (30 minutes for each target), clang-tidy and valgrind, and
-the comparison of the golden results between Linux and Windows, passed in
+the comparison of the golden results between Linux and Windows, passed for v1.0.0 in
 [the complete run for 354fa68](https://github.com/plungware/plung/actions/runs/53218744664).
 The evidence for a release is in its [clearance record](v1/release-clearance.md#5-sign-off).

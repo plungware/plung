@@ -39,7 +39,7 @@ which needs a GitHub account for the check: run `gh auth login` once.
 ### Download and check on Linux
 
 ```sh
-version=1.0.0
+version=1.1.0
 file=plung-$version-linux-x64.tar.gz
 gh release download "v$version" --repo plungware/plung --pattern "$file"
 gh attestation verify "$file" --repo plungware/plung \
@@ -62,7 +62,7 @@ Continue in this directory with [Set up and start on Linux](#set-up-and-start-on
 In PowerShell:
 
 ```powershell
-$version = "1.0.0"
+$version = "1.1.0"
 $file = "plung-$version-windows-x64.zip"
 gh release download "v$version" --repo plungware/plung --pattern $file
 gh attestation verify $file --repo plungware/plung `
@@ -102,7 +102,7 @@ plung is linked with a pinned version of OpenSSL, which
 vcpkg at the commit that plung expects:
 
 ```sh
-git clone --branch v1.0.0 https://github.com/plungware/plung
+git clone --branch v1.1.0 https://github.com/plungware/plung
 cd plung
 export VCPKG_ROOT=$HOME/vcpkg
 baseline=$(sed -n 's/.*"builtin-baseline": "\([0-9a-f]*\)".*/\1/p' vcpkg.json)
@@ -141,7 +141,7 @@ development with C++", which includes CMake. Run all commands in the
 As on Linux, vcpkg builds the pinned OpenSSL:
 
 ```powershell
-git clone --branch v1.0.0 https://github.com/plungware/plung
+git clone --branch v1.1.0 https://github.com/plungware/plung
 cd plung
 $env:VCPKG_ROOT = "$HOME\vcpkg"
 $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
@@ -271,7 +271,7 @@ plung --database data.db --master-key-file plung.key --token-file plung.token --
 The daemon prints one line and keeps running in the foreground:
 
 ```text
-plung 1.0.0 listening on 127.0.0.1 port 7000
+plung 1.1.0 listening on 127.0.0.1 port 7000
 ```
 
 It listens on loopback only, so clients have to run on the same machine.

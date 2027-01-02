@@ -12,7 +12,7 @@ if(CMAKE_HOST_WIN32)
 endif()
 
 project(plung
-  VERSION 1.0.0
+  VERSION 1.1.0
   DESCRIPTION "Open-source field-level-encryption security middleware"
   LANGUAGES C)
 

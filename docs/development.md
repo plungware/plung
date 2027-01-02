@@ -2,8 +2,9 @@
 
 ## Status
 
-v1.0.0 is the first release. It has the daemon, its tool `plungctl` and the Python SDK.
-This is what each phase has built; the [backlog](backlog.md) says what may come next.
+plung has the daemon, its tool `plungctl` and the Python SDK. This is what each phase has
+built for v1.0.0. v1.1.0 adds [re-encryption after a key change](v1.1.0/README.md). The
+[backlog](backlog.md) says what may come next.
 
 - **Phase 0 (foundation)**: build system, CI, coding standards and test
   harness, and the pipeline for the API documentation and the container image,

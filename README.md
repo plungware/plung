@@ -25,7 +25,7 @@ The core is Apache-2.0 licensed and the SDKs are MIT, so everything that
 protects your data can be read, checked, and forked.
 
 Before you trust plung with real data, read
-[what it does not protect against](docs/releases/v1.0.0.md#what-it-does-not-protect-against).
+[what it does not protect against](docs/releases/v1.1.0.md#what-it-does-not-protect-against).
 Nobody independent has reviewed plung. Deterministic encryption is experimental.
 
 ## Quickstart
@@ -35,15 +35,15 @@ The quickest way needs no build:
 - **Programs for Linux and Windows** on x86-64 are files of every
   [release](https://github.com/plungware/plung/releases). The installation guide shows
   how to [download and check](docs/installation.md#use-a-release) them, and how to go on.
-- **The container image** is `ghcr.io/plungware/plung:1.0.0`. The
+- **The container image** is `ghcr.io/plungware/plung:1.1.0`. The
   [container guide](docs/container.md) shows how to check and use it.
 
 This runs the daemon together with a demo application in Docker Compose:
 
 ```sh
-git clone --branch v1.0.0 https://github.com/plungware/plung
+git clone --branch v1.1.0 https://github.com/plungware/plung
 cd plung/packaging/container
-export PLUNG_IMAGE=ghcr.io/plungware/plung:1.0.0
+export PLUNG_IMAGE=ghcr.io/plungware/plung:1.1.0
 docker compose run --rm protect
 docker compose up
 ```
@@ -172,7 +172,7 @@ instead of answering wrongly. In `data.db` neither value can be read.
 
 ## Changelog
 
-### Not released yet
+### v1.1.0
 
 - `plungctl rotate --reencrypt` lets the daemon
   [encrypt old values again](docs/installation.md#encrypt-old-values-again) after a key

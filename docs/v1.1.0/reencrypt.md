@@ -1,6 +1,6 @@
 # Re-encryption design (v1.1.0)
 
-> **Status: implemented, not released.** See [README.md](README.md) for scope, decision
+> **Status: released in v1.1.0.** See [README.md](README.md) for scope, decision
 > and gates, and [control.md](control.md) for the messages.
 
 ## 1. Why rotate stored data

@@ -1,11 +1,10 @@
-# Backlog after v1.0
+# Backlog after v1.1
 
-What is planned after v1.0.0, and where it is described. v1.0.0 has none of it, and the
-order can change. v1.1.0 is implemented and not released yet.
+What is planned after v1.1.0, and where it is described. v1.1.0 has none of it, and the
+order can change.
 
 | Proposal | In one line |
 | --- | --- |
-| [v1.1.0](v1.1.0/README.md) | Key rotation that encrypts existing values again, in small steps while the daemon runs |
 | [v1.2.0](v1.2.0/README.md) | Other ways to connect on the same machine: Unix domain sockets, named pipes, and optional TLS |
 | [v1.3.0](v1.3.0/README.md) | The conditions under which deterministic encryption stops being experimental, or is given up |
 | [v1.4.0](v1.4.0/README.md) | More SDKs, one after the other: Go, Node, Dart, PHP |
