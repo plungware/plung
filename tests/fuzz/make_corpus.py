@@ -205,6 +205,8 @@ AUDIT_CHANGES = {
     "gap": bytes([1, 4]),
     "newest-gone": bytes([1, 6]),
     "all-gone": b"".join(bytes([1, i]) for i in range(1, 7)),
+    # Nobody can tell this from the log of a new database.
+    "like-a-new-log": b"".join(bytes([1, i]) for i in range(1, 7)) + bytes([5, 32]) + bytes(32),
     "changed-hash": bytes([2, 4, 31, 1]),
     "changed-link": bytes([3, 4, 0, 255]),
     "short-hash": bytes([4, 4, 5]) + b"short",

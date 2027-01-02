@@ -6,7 +6,9 @@
  * which lets the fuzzer look behind the hashes. Then changes to a good log
  * follow, see apply(). They are rolled back afterwards. Checked besides memory
  * safety:
- *   - only an unchanged or a recomputed chain is intact;
+ *   - only an unchanged, a recomputed or an empty chain is intact. The log of a new
+ *     database is empty, and its head is zero. So deleting everything and writing
+ *     that head is the one recomputation that needs no hash;
  *   - the first problem has a place, and continuing the chain neither removes
  *     it nor makes a new one;
  *   - metadata that can be read stays the same when it is written again.
@@ -357,7 +359,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   }
   fingerprint(now);
   report = verify();
-  REQUIRE(report.fault != PLUNG_AUDIT_INTACT || again || memcmp(now, original, HASH_LEN) == 0);
+  REQUIRE(report.fault != PLUNG_AUDIT_INTACT || again || report.entries == 0U ||
+          memcmp(now, original, HASH_LEN) == 0);
   REQUIRE(plung_audit_read(db, 0U, on_entry, &entries) == PLUNG_OK);
   REQUIRE(report.fault != PLUNG_AUDIT_INTACT || entries == report.entries);
   rc = plung_audit_check_end(db);

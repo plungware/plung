@@ -644,7 +644,7 @@ jobs:
       - name: Run the plung executables under valgrind memcheck
         env:
           PLUNG_TEST_WRAPPER: valgrind -q --suppressions=${{ github.workspace }}/tests/valgrind.supp --fair-sched=yes --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99
-        run: ctest --test-dir build/${{ matrix.preset }} -R '^python\.(daemon|ctl|canary)$' --no-tests=error --output-on-failure
+        run: ctest --test-dir build/${{ matrix.preset }} -R '^python\.(daemon|ctl|canary|transports)$' --no-tests=error --output-on-failure
       - name: Upload memcheck logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
