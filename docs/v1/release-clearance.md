@@ -111,15 +111,15 @@ The record below is the sign-off. The release pipeline reads it from the tagged 
 
 ```text
 clearance record
-release: open
-candidate: open
-gate 1: open
-gate 2: open
-gate 3: open
-gate 4: open
-gate 5: open
-gate 6: open
-signed: open
+release: v1.2.0
+candidate: 748e85b1e235044392f21552923d2b4988a0d5a4
+gate 1: green | fajarbesari | 2027-01-03 | https://github.com/plungware/plung/actions/runs/53328761535/job/165154121232 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121388
+gate 2: green | fajarbesari | 2027-01-03 | https://github.com/plungware/plung/actions/runs/53328761535/job/165154121232 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121388 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121300
+gate 3: green | fajarbesari | 2027-01-03 | https://github.com/plungware/plung/actions/runs/53328761535/job/165154121232 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121388 https://github.com/plungware/plung/actions/runs/53328761535/job/165163119053
+gate 4: green | fajarbesari | 2027-01-03 | https://github.com/plungware/plung/actions/runs/53328761535/job/165154121232 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121388 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121270 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121246 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121387 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121368 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121429
+gate 5: green | fajarbesari | 2027-01-03 | https://github.com/plungware/plung/actions/runs/53328761535/job/165154121496 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121154 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121232 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121388 https://github.com/plungware/plung/actions/runs/53328761535/job/165163119053
+gate 6: green | fajarbesari | 2027-01-03 | https://github.com/plungware/plung/actions/runs/53328761535/job/165154121296 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121334 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121157 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121300 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121270 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121246 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121387 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121368 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121429 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121267 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121419 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121309 https://github.com/plungware/plung/actions/runs/53328761535/job/165154121423
+signed: fajarbesari | 2027-01-03
 end of record
 ```
 
